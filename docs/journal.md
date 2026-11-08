@@ -25,3 +25,7 @@
 - Docker Desktop не стартовал: на C: не хватало места для установки WSL (MSI 1603). Данные Docker перенесены на D: через `CustomWslDistroDir` в `settings-store.json` (имя ключа сверено с бинарниками Docker Desktop).
 - Где ИИ ошибся: агент ждал движок по коду возврата `docker info` — он 0 даже при ошибке сервера. Правильный признак готовности — непустой `docker version --format '{{.Server.Version}}'`.
 - Итог: postgres 18.6 и redis 8.10 healthy, `psql` и `redis-cli ping` отвечают.
+
+### 2026-11-08 — первый прогон CI
+- Где ИИ ошибся: агент взял `astral-sh/setup-uv@v10` по последнему релизу, но этот action не публикует плавающий мажорный тег — job упал на «Set up job». Закреплён `v10.3.3`.
+- Урок: для каждого action проверять, что указанный тег реально существует (`gh api repos/<owner>/<repo>/git/matching-refs/tags/vN`).
