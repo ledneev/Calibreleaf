@@ -35,12 +35,16 @@ docs/journal.md AI-assisted development log
 
 ## Commands (fill in as the scaffolding is created)
 - Install: `pnpm install` and `uv sync`
-- Dev stack: `docker compose up -d` then per-app dev commands
+- Dev stack: `docker compose up -d` (Postgres 18, Redis 8), then:
+  - API: `uv run uvicorn benchpress_api.main:app --reload` (health: `GET /health`)
+  - Web: `pnpm --filter web dev`
 - Backend tests: `uv run pytest`
-- Backend lint/types: `uv run ruff check . && uv run pyright`
+- Backend lint/types: `uv run ruff check . && uv run ruff format --check . && uv run pyright`
 - Frontend tests: `pnpm --filter web test`
 - Frontend lint/types: `pnpm --filter web lint && pnpm --filter web typecheck`
-- Regenerate API client: `pnpm --filter api-client generate`
+- All TS checks at once (same as CI): `pnpm turbo run lint typecheck test`
+- Regenerate API client: `pnpm --filter api-client generate` (package not created yet, see ADR-0002)
+- All Python commands run from the repo root (uv workspace); `apps/api` is a workspace member.
 
 ## Conventions
 - API changes: update Pydantic schemas first, regenerate the client, then the UI.
