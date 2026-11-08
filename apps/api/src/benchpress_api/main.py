@@ -1,13 +1,38 @@
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from fastapi.routing import APIRoute
 from pydantic import BaseModel
+
+from benchpress_api.db import create_engine, create_session_factory
+from benchpress_api.settings import Settings
+
+
+def operation_id(route: APIRoute) -> str:
+    """Use the handler name as operationId, so generated client functions read well."""
+    return route.name
 
 
 class HealthResponse(BaseModel):
     status: str
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="BenchPress API")
+def create_app(settings: Settings | None = None) -> FastAPI:
+    app_settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        engine = create_engine(app_settings.database_url.get_secret_value())
+        app.state.session_factory = create_session_factory(engine)
+        try:
+            yield
+        finally:
+            await engine.dispose()
+
+    app = FastAPI(
+        title="BenchPress API", lifespan=lifespan, generate_unique_id_function=operation_id
+    )
 
     @app.get("/health")
     async def health() -> HealthResponse:

@@ -7,13 +7,14 @@ the cheapest model that passes your tests.
 ## Requirements
 - Node 24 (see `.nvmrc`) with corepack (`corepack enable`) for pnpm
 - [uv](https://docs.astral.sh/uv/) (installs Python 3.13 from `.python-version`)
-- Docker with Compose
+- Docker with Compose (also needed for backend tests: Testcontainers)
 
 ## Quick start
 ```sh
 pnpm install
 uv sync
 docker compose up -d
+uv run alembic -c apps/api/alembic.ini upgrade head
 uv run uvicorn benchpress_api.main:app --reload   # http://localhost:8000/health
 pnpm --filter web dev                              # http://localhost:5173
 ```
@@ -22,10 +23,13 @@ pnpm --filter web dev                              # http://localhost:5173
 ```sh
 uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest
 pnpm turbo run lint typecheck test
+pnpm --filter api-client generate && git status --porcelain -- packages/api-client  # must be empty
 ```
 
 ## Layout
 - `apps/web` — React + Vite + TypeScript
-- `apps/api` — FastAPI
+- `apps/api` — FastAPI, SQLAlchemy (async), Alembic migrations in `apps/api/migrations`
+- `packages/api-client` — TS client generated from the OpenAPI schema (never edit by hand)
+- `docker/postgres/init` — database roles (owner for migrations, app for runtime)
 - `docs/adr` — architecture decision records
 - `docs/journal.md` — AI-assisted development log
