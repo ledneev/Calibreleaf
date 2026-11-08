@@ -50,6 +50,10 @@ docs/journal.md AI-assisted development log
 - API changes: update Pydantic schemas first, regenerate the client, then the UI.
 - Every endpoint has an integration test against a real Postgres (Testcontainers), no DB mocks.
 - Every tenant-scoped query filters by organization id. Missing filter = bug.
+- Every new tenant-scoped table ships in the same migration as its RLS policy
+  (`ENABLE` + `FORCE ROW LEVEL SECURITY`), see ADR-0004.
+- Tests connect to the database as the `benchpress_app` role, never as a superuser
+  or table owner: those bypass RLS and would hide isolation bugs.
 - User-provided provider API keys are encrypted at rest and never logged or returned by the API.
 - All external input is validated with Pydantic / Zod. No raw SQL string building.
 - Errors: typed domain errors in the service layer, mapped to HTTP in one place.
