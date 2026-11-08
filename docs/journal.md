@@ -20,3 +20,8 @@
 - Где ИИ ошибся и как я это заметил: агент оставил в скрипте лишний `python3 -` — на Windows это заглушка Store, команда зависла; задачу остановили.
 - Неочевидное: README из initial commit был в UTF-16 (PowerShell `echo >`), ломал `ruff format`; latest TypeScript 7 не поддерживается typescript-eslint — закреплён 6.0.x.
 - Что изменил в процессе: версии пакетов, образов и actions сверяются с реестрами, а не по памяти (план предлагал Postgres 17 / Redis 7, актуальны 18 / 8).
+
+### 2026-11-08 — проверка docker compose
+- Docker Desktop не стартовал: на C: не хватало места для установки WSL (MSI 1603). Данные Docker перенесены на D: через `CustomWslDistroDir` в `settings-store.json` (имя ключа сверено с бинарниками Docker Desktop).
+- Где ИИ ошибся: агент ждал движок по коду возврата `docker info` — он 0 даже при ошибке сервера. Правильный признак готовности — непустой `docker version --format '{{.Server.Version}}'`.
+- Итог: postgres 18.6 и redis 8.10 healthy, `psql` и `redis-cli ping` отвечают.
