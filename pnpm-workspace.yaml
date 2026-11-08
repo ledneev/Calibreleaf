@@ -1,3 +1,7 @@
 packages:
   - apps/web
   - packages/*
+# Install scripts are blocked unless listed here. esbuild (via orval) works
+# from its platform-specific optional dependency without its postinstall.
+allowBuilds:
+  esbuild: false
