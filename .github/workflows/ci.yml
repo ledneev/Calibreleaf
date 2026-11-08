@@ -58,3 +58,41 @@ jobs:
 
       - name: Lint, typecheck, test
         run: pnpm turbo run lint typecheck test
+
+  contract:
+    name: API contract (generated client is up to date)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # setup-uv publishes only exact version tags, no floating major tag.
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      # Version comes from the packageManager field in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Regenerate client from the OpenAPI schema
+        run: pnpm --filter api-client generate
+
+      # status --porcelain also catches new untracked files, unlike git diff.
+      - name: Fail if the committed client is out of date
+        run: |
+          if [ -n "$(git status --porcelain -- packages/api-client)" ]; then
+            git status --short -- packages/api-client
+            git diff -- packages/api-client
+            echo "::error::packages/api-client is out of date. Run 'pnpm --filter api-client generate' and commit the result."
+            exit 1
+          fi
