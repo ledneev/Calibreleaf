@@ -1,0 +1,88 @@
+"""Tenant context: who is acting and in which organization (ADR-0004, "Тенанты").
+
+Two independent layers protect tenant data:
+1. code: tenant-scoped repository functions take an `OrgContext` (or `UserContext`)
+   argument and filter by it explicitly;
+2. database: `app.org_id` / `app.user_id` are set for the current transaction and
+   row-level security policies filter by them.
+
+The context objects are obtained from the `enter_*` functions, which set the database
+side at the same time, so holding a context means the policies see the same values.
+"""
+
+import enum
+import uuid
+from dataclasses import dataclass
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from benchpress_api.errors import NotFound
+from benchpress_api.models import Membership
+
+
+class Role(enum.StrEnum):
+    OWNER = "owner"
+    ADMIN = "admin"
+    MEMBER = "member"
+
+    @property
+    def rank(self) -> int:
+        return _RANK[self]
+
+    def at_least(self, other: "Role") -> bool:
+        return self.rank >= other.rank
+
+
+_RANK = {Role.MEMBER: 0, Role.ADMIN: 1, Role.OWNER: 2}
+
+
+@dataclass(frozen=True, slots=True)
+class UserContext:
+    user_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class OrgContext:
+    org_id: uuid.UUID
+    user_id: uuid.UUID
+    role: Role
+
+
+class TenantContextMissing(RuntimeError):
+    """A query that must see a tenant row saw none: the context was not set. A bug, not a 404."""
+
+
+_SET_CONFIG = text("select set_config(:name, :value, true)")
+
+
+async def _set_local(session: AsyncSession, name: str, value: str) -> None:
+    # is_local => true: the value lives until the end of the current transaction only,
+    # so it never leaks to the next user of a pooled connection.
+    await session.execute(_SET_CONFIG, {"name": name, "value": value})
+
+
+async def enter_user_context(session: AsyncSession, user_id: uuid.UUID) -> UserContext:
+    """Set `app.user_id` for the current transaction (after the session was verified)."""
+    await _set_local(session, "app.user_id", str(user_id))
+    return UserContext(user_id=user_id)
+
+
+async def enter_org_context(
+    session: AsyncSession, user: UserContext, org_id: uuid.UUID
+) -> OrgContext:
+    """Check membership, then set `app.org_id` for the current transaction.
+
+    Non-members get `NotFound`, not a permission error, so organization ids cannot be
+    probed. The membership lookup works before `app.org_id` is set thanks to the
+    "own memberships" policy.
+    """
+    role = await session.scalar(
+        select(Membership.role).where(
+            Membership.org_id == org_id, Membership.user_id == user.user_id
+        )
+    )
+    if role is None:
+        raise NotFound
+    await _set_local(session, "app.org_id", str(org_id))
+    return OrgContext(org_id=org_id, user_id=user.user_id, role=Role(role))

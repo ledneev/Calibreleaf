@@ -1,14 +1,14 @@
 from collections.abc import AsyncIterator, Callable
-from typing import Annotated, Any
+from typing import Any
 
 import pytest
-from fastapi import Depends
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import event, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.orm import Session
 
-from benchpress_api.db import create_engine, get_session
+from benchpress_api.db import DbSession, create_engine
 from benchpress_api.main import create_app
 from benchpress_api.settings import Settings
 
@@ -83,11 +83,11 @@ async def test_app_refuses_to_start_as_table_owner(
 
 
 @pytest.mark.anyio
-async def test_get_session_dependency_yields_working_session(settings: Settings) -> None:
+async def test_db_session_dependency_yields_working_session(settings: Settings) -> None:
     app = create_app(settings)
 
     @app.get("/_test/db")
-    async def probe(session: Annotated[AsyncSession, Depends(get_session)]) -> int:
+    async def probe(session: DbSession) -> int:
         return (await session.execute(text("select 1"))).scalar_one()
 
     async with app.router.lifespan_context(app):
@@ -97,3 +97,24 @@ async def test_get_session_dependency_yields_working_session(settings: Settings)
 
     assert response.status_code == 200
     assert response.json() == 1
+
+
+@pytest.mark.anyio
+async def test_failed_commit_is_not_reported_as_success(settings: Settings) -> None:
+    app = create_app(settings)
+
+    def fail_commit(_session: Session) -> None:
+        raise RuntimeError("commit failed")
+
+    @app.post("/_test/commit")
+    async def handler(session: DbSession) -> str:
+        event.listen(session.sync_session, "before_commit", fail_commit)
+        return "ok"
+
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app, raise_app_exceptions=False)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post("/_test/commit")
+
+    # With the default request scope the commit would run after "ok" was sent.
+    assert response.status_code == 500

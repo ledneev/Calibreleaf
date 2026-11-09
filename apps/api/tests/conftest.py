@@ -6,7 +6,8 @@ of them would pass even with broken policies. Rules:
 
 - `app_engine` and `settings.database_url` are the only ways to get an app connection;
   `app_engine` re-checks the role on every new connection.
-- the owner role is used only by Alembic (`settings.migrations_database_url`).
+- the owner role is used only by Alembic (`alembic_config`) and by `clean_db`, which
+  truncates tables between tests and never reads data or asserts anything.
 - the container superuser is reachable only through `superuser_database_url`, which
   exists for negative-control tests that prove RLS tests would catch a bypass.
 """
@@ -16,18 +17,21 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from pydantic import SecretStr
-from sqlalchemy import event
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from testcontainers.community.postgres import PostgresContainer
 
-from benchpress_api.db import create_engine
+from benchpress_api.db import create_engine, create_session_factory
 from benchpress_api.settings import Settings
 
 # Keep in sync with docker-compose.yml.
 POSTGRES_IMAGE = "postgres:18-alpine"
 # Same role setup as docker-compose (ADR-0004).
 INIT_DIR = Path(__file__).resolve().parents[3] / "docker" / "postgres" / "init"
+ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
 APP_ROLE = "benchpress_app"
 OWNER_ROLE = "benchpress_owner"
@@ -104,3 +108,47 @@ async def app_engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
         yield engine
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+def app_sessions(app_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    return create_session_factory(app_engine)
+
+
+@pytest.fixture
+def alembic_config(settings: Settings) -> Config:
+    config = Config(ALEMBIC_INI)
+    config.attributes["database_url"] = settings.migrations_database_url.get_secret_value()
+    return config
+
+
+# Sync on purpose: migrations/env.py calls asyncio.run(), which cannot run inside the
+# event loop of an async test or fixture.
+@pytest.fixture(scope="session")
+def migrated(settings: Settings) -> None:
+    config = Config(ALEMBIC_INI)
+    config.attributes["database_url"] = settings.migrations_database_url.get_secret_value()
+    command.upgrade(config, "head")
+
+
+@pytest.fixture
+async def clean_db(migrated: None, settings: Settings) -> AsyncIterator[None]:
+    """Schema at head and every table empty. Truncation needs the owner role: the app
+    role has no TRUNCATE and, under RLS, could not see other tenants' rows to delete."""
+    engine = create_engine(settings.migrations_database_url.get_secret_value())
+    try:
+        async with engine.begin() as conn:
+            tables = (
+                await conn.scalars(
+                    text(
+                        "select quote_ident(tablename) from pg_tables"
+                        " where schemaname = 'public' and tablename <> 'alembic_version'"
+                    )
+                )
+            ).all()
+            if tables:
+                # Identifiers come from the catalog, quoted by quote_ident.
+                await conn.execute(text(f"truncate {', '.join(tables)} cascade"))
+    finally:
+        await engine.dispose()
+    yield

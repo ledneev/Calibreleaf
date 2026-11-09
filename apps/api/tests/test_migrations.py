@@ -1,19 +1,5 @@
-from pathlib import Path
-
-import pytest
 from alembic import command
 from alembic.config import Config
-
-from benchpress_api.settings import Settings
-
-ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
-
-
-@pytest.fixture
-def alembic_config(settings: Settings) -> Config:
-    config = Config(ALEMBIC_INI)
-    config.attributes["database_url"] = settings.migrations_database_url.get_secret_value()
-    return config
 
 
 # Sync tests on purpose: migrations/env.py calls asyncio.run(), which cannot run

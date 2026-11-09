@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator
-from typing import cast
+from typing import Annotated, cast
 
-from fastapi import Request
+from fastapi import Depends, Request
 from sqlalchemy import MetaData, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -71,7 +71,17 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    """FastAPI dependency: one session per request, closed afterwards."""
+    """One session and one transaction per request, committed when the handler returns.
+
+    Use it through `DbSession`, never `Depends(get_session)` directly. Services must not
+    commit: tenant context is set with `set_config(..., is_local => true)` and a commit
+    mid-request would silently drop it (ADR-0004).
+    """
     session_factory = cast(async_sessionmaker[AsyncSession], request.app.state.session_factory)
-    async with session_factory() as session:
+    async with session_factory() as session, session.begin():
         yield session
+
+
+# scope="function" makes FastAPI run the commit before sending the response. With the
+# default request scope it runs after, so a failed commit would follow a 200 already sent.
+DbSession = Annotated[AsyncSession, Depends(get_session, scope="function")]
