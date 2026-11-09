@@ -48,6 +48,12 @@ export const Role = {
   member: "member",
 } as const;
 
+export interface MyOrganization {
+  id: string;
+  name: string;
+  role: Role;
+}
+
 export interface OrganizationOut {
   id: string;
   name: string;
@@ -462,4 +468,77 @@ export const revokeSession = async (
 
   const data: revokeSessionResponse["data"] = body ? JSON.parse(body) : undefined;
   return { data, status: res.status, headers: res.headers } as revokeSessionResponse;
+};
+
+export type listMyOrganizationsResponse200 = {
+  data: MyOrganization[];
+  status: 200;
+};
+
+export type listMyOrganizationsResponseSuccess = listMyOrganizationsResponse200 & {
+  headers: Headers;
+};
+export type listMyOrganizationsResponse = listMyOrganizationsResponseSuccess;
+
+export const getListMyOrganizationsUrl = () => {
+  return `/api/orgs`;
+};
+
+/**
+ * The signed-in user's organizations; works without an organization context.
+ * @summary List My Organizations
+ */
+export const listMyOrganizations = async (
+  options?: RequestInit,
+): Promise<listMyOrganizationsResponse> => {
+  const res = await fetch(getListMyOrganizationsUrl(), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listMyOrganizationsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as listMyOrganizationsResponse;
+};
+
+export type getOrganizationResponse200 = {
+  data: MyOrganization;
+  status: 200;
+};
+
+export type getOrganizationResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type getOrganizationResponseSuccess = getOrganizationResponse200 & {
+  headers: Headers;
+};
+export type getOrganizationResponseError = getOrganizationResponse422 & {
+  headers: Headers;
+};
+
+export type getOrganizationResponse = getOrganizationResponseSuccess | getOrganizationResponseError;
+
+export const getGetOrganizationUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}`;
+};
+
+/**
+ * @summary Get Organization
+ */
+export const getOrganization = async (
+  orgId: string,
+  options?: RequestInit,
+): Promise<getOrganizationResponse> => {
+  const res = await fetch(getGetOrganizationUrl(orgId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getOrganizationResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as getOrganizationResponse;
 };

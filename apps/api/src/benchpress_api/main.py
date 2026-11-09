@@ -13,6 +13,7 @@ from benchpress_api.db import (
     create_session_factory,
 )
 from benchpress_api.routers import auth as auth_router
+from benchpress_api.routers import orgs as orgs_router
 from benchpress_api.security.csrf import FetchMetadataMiddleware
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.security.rate_limit import RateLimiter
@@ -62,6 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return HealthResponse(status="ok")
 
     app.include_router(auth_router.router)
+    app.include_router(orgs_router.router)
 
     return app
 

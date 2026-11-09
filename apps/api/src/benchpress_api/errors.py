@@ -15,6 +15,12 @@ class NotFound(DomainError):
     code = "not_found"
 
 
+class Forbidden(DomainError):
+    """A member whose role is too low. Non-members get NotFound instead."""
+
+    code = "forbidden"
+
+
 class Conflict(DomainError):
     code = "conflict"
 
