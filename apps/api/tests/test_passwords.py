@@ -58,6 +58,9 @@ async def test_dummy_verification_needs_startup_init() -> None:
         await hasher.verify_dummy(GOOD)
     await hasher.init_dummy_hash()
     await hasher.verify_dummy(GOOD)
+    # Same cost as a real check: the dummy hash uses the configured parameters.
+    dummy = hasher._dummy_hash  # pyright: ignore[reportPrivateUsage]
+    assert dummy is not None and dummy.startswith("$argon2id$v=19$m=65536,t=3,p=4$")
 
 
 async def test_full_queue_is_rejected_immediately() -> None:

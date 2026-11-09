@@ -1,3 +1,5 @@
+from typing import cast
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
@@ -78,6 +80,27 @@ async def test_failures_are_indistinguishable_and_always_hash(
     # One verification each: the real hash, then the startup dummy hash.
     assert len(verify_calls) == 2
     assert verify_calls[0] != verify_calls[1]
+
+
+async def test_full_hashing_queue_answers_503_with_retry_after(
+    alice: World, settings: Settings
+) -> None:
+    app = create_app(settings.model_copy(update={"hash_concurrency": 1, "hash_queue_limit": 0}))
+    async with app.router.lifespan_context(app):
+        hasher = cast(PasswordHasher, app.state.password_hasher)
+        async with (
+            AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url="http://test",
+                headers={"Sec-Fetch-Site": "same-origin"},
+            ) as client,
+            hasher.slot(),  # the only slot is busy
+        ):
+            response = await login(client, "alice@example.com")
+
+    assert response.status_code == 503
+    assert response.json() == {"error": {"code": "hashing_busy"}}
+    assert int(response.headers["Retry-After"]) >= 1
 
 
 async def test_rejected_before_hashing(

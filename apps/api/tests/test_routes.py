@@ -10,14 +10,15 @@ from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.auth import require_csrf_token
 from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
 from benchpress_api.main import create_app
-from benchpress_api.models import UserSession
+from benchpress_api.models import User, UserSession
 from benchpress_api.org_access import MEMBERSHIP_CHECKS
 from benchpress_api.security.csrf import SAFE_METHODS
 
@@ -88,16 +89,24 @@ def test_every_org_route_checks_membership() -> None:
 
 
 @pytest.mark.anyio
-async def test_get_requests_cannot_write(app: FastAPI) -> None:
+async def test_get_requests_cannot_write(
+    app: FastAPI, app_sessions: async_sessionmaker[AsyncSession]
+) -> None:
     @app.get("/_test/sneaky-write")
-    async def sneaky(db: DbSession) -> None:
-        await db.execute(text("insert into users (email, password_hash) values ('x@y.z', 'x')"))
+    async def sneaky(db: DbSession) -> str:
+        try:
+            await db.execute(text("insert into users (email, password_hash) values ('x@y.z', 'x')"))
+        except DBAPIError as exc:
+            return str(exc.orig)
+        return "written"
 
-    transport = ASGITransport(app=app, raise_app_exceptions=False)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/_test/sneaky-write")
 
-    assert response.status_code == 500  # read-only transaction
+    # Rejected by Postgres for the right reason, not by some unrelated failure.
+    assert "read-only transaction" in response.json()
+    async with app_sessions() as s:
+        assert await s.scalar(select(func.count()).select_from(User)) == 0
 
 
 @pytest.mark.anyio
