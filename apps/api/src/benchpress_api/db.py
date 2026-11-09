@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase
 
+from benchpress_api.security.csrf import SAFE_METHODS
+
 # Deterministic constraint names, so Alembic autogenerate can diff and drop them.
 NAMING_CONVENTION = {
     "ix": "ix_%(column_0_label)s",
@@ -79,6 +81,9 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     """
     session_factory = cast(async_sessionmaker[AsyncSession], request.app.state.session_factory)
     async with session_factory() as session, session.begin():
+        if request.method in SAFE_METHODS:
+            # GET never changes state (ADR-0004); Postgres enforces it, not only a test.
+            await session.execute(text("SET TRANSACTION READ ONLY"))
         yield session
 
 

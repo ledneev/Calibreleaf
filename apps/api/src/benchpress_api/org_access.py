@@ -15,6 +15,9 @@ from benchpress_api.db import DbSession
 from benchpress_api.errors import Forbidden
 from benchpress_api.tenancy import OrgContext, Role, enter_org_context
 
+# Every dependency built by require_member, so the route-table test can recognise them.
+MEMBERSHIP_CHECKS: set[Callable[..., Awaitable[OrgContext]]] = set()
+
 
 def require_member(
     min_role: Role = Role.MEMBER,
@@ -29,6 +32,7 @@ def require_member(
         return ctx
 
     dependency.__name__ = f"require_{min_role.value}"
+    MEMBERSHIP_CHECKS.add(dependency)
     return dependency
 
 
