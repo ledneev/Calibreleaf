@@ -211,6 +211,15 @@ def verify_calls(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.fixture
+async def other_client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    """A second browser: its own cookie jar, same app."""
+    transport = ASGITransport(app=app)
+    headers = {"Sec-Fetch-Site": "same-origin"}
+    async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as http:
+        yield http
+
+
+@pytest.fixture
 async def bare_client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     """No Fetch Metadata or Origin headers unless a test adds them (CSRF tests)."""
     transport = ASGITransport(app=app)

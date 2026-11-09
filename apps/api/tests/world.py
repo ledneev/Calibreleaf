@@ -16,6 +16,13 @@ async def login(client: AsyncClient, email: str, password: str = PASSWORD) -> Re
     return await client.post("/api/auth/login", json={"email": email, "password": password})
 
 
+async def sign_in(client: AsyncClient, email: str, password: str = PASSWORD) -> dict[str, str]:
+    """Log in and return the headers an authenticated SPA request carries."""
+    response = await login(client, email, password)
+    assert response.status_code == 200, response.text
+    return {"X-CSRF-Token": response.json()["csrf_token"]}
+
+
 @dataclass(frozen=True)
 class World:
     org_a: uuid.UUID

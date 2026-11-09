@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     session_absolute_timeout: timedelta = timedelta(days=7)
     # last_seen_at is written at most this often, not on every request.
     session_touch_interval: timedelta = timedelta(minutes=5)
+    # Sensitive actions need a password entered in this session within this window.
+    reauthentication_window: timedelta = timedelta(minutes=15)
 
     # The single origin the SPA and API are served from (ADR-0004, "Cookie и деплой").
     # The default is the Vite dev server, which proxies /api.

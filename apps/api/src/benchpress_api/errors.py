@@ -31,6 +31,12 @@ class InvalidCredentials(DomainError):
     code = "invalid_credentials"
 
 
+class ReauthenticationRequired(DomainError):
+    """A sensitive action needs a password entered within the last 15 minutes."""
+
+    code = "reauthentication_required"
+
+
 class CsrfInvalid(DomainError):
     """Missing or wrong X-CSRF-Token. The SPA re-fetches /api/auth/session once and retries."""
 

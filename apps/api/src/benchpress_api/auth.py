@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
-from benchpress_api.errors import CsrfInvalid, NotAuthenticated
+from benchpress_api.errors import CsrfInvalid, NotAuthenticated, ReauthenticationRequired
 from benchpress_api.security.csrf import issue_token, verify_token
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.security.rate_limit import RateLimiter
@@ -84,6 +84,19 @@ async def require_csrf_token(request: Request, current: CurrentSessionDep) -> Cu
 
 # Every authenticated state-changing route takes this instead of CurrentSessionDep.
 CsrfProtectedSession = Annotated[CurrentSession, Depends(require_csrf_token)]
+
+
+async def require_recent_authentication(
+    request: Request, current: CsrfProtectedSession
+) -> CurrentSession:
+    """For sensitive actions: the password was entered in this session within 15 minutes."""
+    window = get_settings(request).reauthentication_window
+    if utc_now() - current.reauthenticated_at > window:
+        raise ReauthenticationRequired
+    return current
+
+
+RecentlyAuthenticatedSession = Annotated[CurrentSession, Depends(require_recent_authentication)]
 
 
 def new_csrf_token(settings: Settings, session_id: uuid.UUID) -> str:

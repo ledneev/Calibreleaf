@@ -74,6 +74,28 @@ async def resolve(
     return row
 
 
+async def list_live(
+    db: AsyncSession, user_id: uuid.UUID, *, now: datetime, settings: Settings
+) -> list[UserSession]:
+    rows = await db.scalars(
+        select(UserSession)
+        .where(
+            UserSession.user_id == user_id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+            UserSession.last_seen_at > now - settings.session_idle_timeout,
+        )
+        .order_by(UserSession.last_seen_at.desc(), UserSession.id)
+    )
+    return list(rows)
+
+
+async def mark_reauthenticated(db: AsyncSession, session_id: uuid.UUID, now: datetime) -> None:
+    await db.execute(
+        update(UserSession).where(UserSession.id == session_id).values(reauthenticated_at=now)
+    )
+
+
 async def delete_session(db: AsyncSession, session_id: uuid.UUID) -> None:
     """Logout: the row is gone, not just the cookie."""
     await db.execute(delete(UserSession).where(UserSession.id == session_id))
