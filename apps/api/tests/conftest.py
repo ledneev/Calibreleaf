@@ -19,12 +19,15 @@ from typing import Any
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from testcontainers.community.postgres import PostgresContainer
 
 from benchpress_api.db import create_engine, create_session_factory
+from benchpress_api.main import create_app
 from benchpress_api.settings import Settings
 
 from world import World, seed_world
@@ -159,3 +162,18 @@ async def clean_db(migrated: None, settings: Settings) -> AsyncIterator[None]:
 @pytest.fixture
 async def world(clean_db: None, app_sessions: async_sessionmaker[AsyncSession]) -> World:
     return await seed_world(app_sessions)
+
+
+@pytest.fixture
+async def app(clean_db: None, settings: Settings) -> AsyncIterator[FastAPI]:
+    """The application with its lifespan running (role check, dummy hash, engine)."""
+    application = create_app(settings)
+    async with application.router.lifespan_context(application):
+        yield application
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as http:
+        yield http

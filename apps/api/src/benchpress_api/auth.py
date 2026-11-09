@@ -1,0 +1,75 @@
+"""HTTP side of authentication: the session cookie and the current-session dependency."""
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Annotated, cast
+
+from fastapi import Depends, Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from benchpress_api.db import DbSession
+from benchpress_api.errors import NotAuthenticated
+from benchpress_api.services import sessions
+from benchpress_api.settings import Settings
+from benchpress_api.tenancy import UserContext, enter_user_context
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def get_settings(request: Request) -> Settings:
+    return cast(Settings, request.app.state.settings)
+
+
+@dataclass(frozen=True, slots=True)
+class CurrentSession:
+    id: uuid.UUID
+    reauthenticated_at: datetime
+    user: UserContext
+
+
+async def current_session(request: Request, db: DbSession) -> CurrentSession:
+    """Resolve the session cookie and set `app.user_id` in the request transaction.
+
+    The lookup and the occasional last_seen_at update run in their own short
+    transaction, so the request transaction stays free of writes it did not ask for.
+    """
+    settings = get_settings(request)
+    token = request.cookies.get(settings.session_cookie_name)
+    if not token:
+        raise NotAuthenticated
+    factory = cast(async_sessionmaker[AsyncSession], request.app.state.session_factory)
+    async with factory() as s, s.begin():
+        row = await sessions.resolve(s, token, now=utc_now(), settings=settings)
+        if row is None:
+            raise NotAuthenticated
+        session_id, user_id, reauthenticated_at = row.id, row.user_id, row.reauthenticated_at
+    user = await enter_user_context(db, user_id)
+    return CurrentSession(id=session_id, reauthenticated_at=reauthenticated_at, user=user)
+
+
+CurrentSessionDep = Annotated[CurrentSession, Depends(current_session)]
+
+
+def set_session_cookie(response: Response, token: str, settings: Settings) -> None:
+    response.set_cookie(
+        settings.session_cookie_name,
+        token,
+        max_age=int(settings.session_absolute_timeout.total_seconds()),
+        path="/",
+        secure=settings.session_cookie_secure,
+        httponly=True,
+        samesite="strict",
+    )
+
+
+def clear_session_cookie(response: Response, settings: Settings) -> None:
+    response.delete_cookie(
+        settings.session_cookie_name,
+        path="/",
+        secure=settings.session_cookie_secure,
+        httponly=True,
+        samesite="strict",
+    )

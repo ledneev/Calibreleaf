@@ -1,3 +1,6 @@
+from datetime import timedelta
+from typing import Literal
+
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -9,6 +12,9 @@ class Settings(BaseSettings):
     """
 
     model_config = SettingsConfigDict(env_prefix="BENCHPRESS_")
+
+    # "prod" enables the strict cookie (__Host- prefix, Secure); "dev" allows plain http.
+    environment: Literal["dev", "prod"] = "dev"
 
     # Application connection: benchpress_app role, subject to row-level security.
     database_url: SecretStr = SecretStr(
@@ -32,3 +38,19 @@ class Settings(BaseSettings):
     hash_concurrency: int = Field(default=4, ge=1)
     hash_queue_limit: int = Field(default=32, ge=0)
     hash_queue_timeout: float = Field(default=2.0, gt=0)
+
+    # Sessions (ADR-0004, "Сессии"): deliberately longer than OWASP's low-risk examples,
+    # compensated by revocation and re-authentication for sensitive actions.
+    session_idle_timeout: timedelta = timedelta(hours=12)
+    session_absolute_timeout: timedelta = timedelta(days=7)
+    # last_seen_at is written at most this often, not on every request.
+    session_touch_interval: timedelta = timedelta(minutes=5)
+
+    @property
+    def session_cookie_name(self) -> str:
+        # __Host- requires Secure, which a plain-http dev server cannot set.
+        return "__Host-session" if self.environment == "prod" else "session"
+
+    @property
+    def session_cookie_secure(self) -> bool:
+        return self.environment == "prod"

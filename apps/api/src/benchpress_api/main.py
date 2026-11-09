@@ -44,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="BenchPress API", lifespan=lifespan, generate_unique_id_function=operation_id
     )
 
+    app.state.settings = app_settings
     http_errors.install(app)
 
     @app.get("/health")

@@ -19,6 +19,12 @@ class Conflict(DomainError):
     code = "conflict"
 
 
+class NotAuthenticated(DomainError):
+    """No valid session: missing, unknown, expired or revoked token (indistinguishable)."""
+
+    code = "not_authenticated"
+
+
 class WeakPassword(DomainError):
     """The new password violates the policy; `reason` says which rule (safe to show)."""
 
