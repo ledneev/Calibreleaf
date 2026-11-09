@@ -11,6 +11,7 @@ from benchpress_api.db import (
     create_engine,
     create_session_factory,
 )
+from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.settings import Settings
 
 
@@ -31,11 +32,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = create_engine(app_settings.database_url.get_secret_value())
         try:
             await assert_role_subject_to_rls(engine)
-        except BaseException:
-            await engine.dispose()
-            raise
-        app.state.session_factory = create_session_factory(engine)
-        try:
+            hasher = PasswordHasher(app_settings)
+            await hasher.init_dummy_hash()
+            app.state.session_factory = create_session_factory(engine)
+            app.state.password_hasher = hasher
             yield
         finally:
             await engine.dispose()

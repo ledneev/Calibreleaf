@@ -17,3 +17,27 @@ class NotFound(DomainError):
 
 class Conflict(DomainError):
     code = "conflict"
+
+
+class WeakPassword(DomainError):
+    """The new password violates the policy; `reason` says which rule (safe to show)."""
+
+    code = "weak_password"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class RetryLater(DomainError):
+    """The request may succeed after `retry_after` seconds."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(retry_after)
+        self.retry_after = retry_after
+
+
+class HashingBusy(RetryLater):
+    """All password-hashing slots are busy and the wait queue is full or timed out."""
+
+    code = "hashing_busy"
