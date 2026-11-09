@@ -5,7 +5,11 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
-from benchpress_api.db import create_engine, create_session_factory
+from benchpress_api.db import (
+    assert_role_subject_to_rls,
+    create_engine,
+    create_session_factory,
+)
 from benchpress_api.settings import Settings
 
 
@@ -24,6 +28,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         engine = create_engine(app_settings.database_url.get_secret_value())
+        try:
+            await assert_role_subject_to_rls(engine)
+        except BaseException:
+            await engine.dispose()
+            raise
         app.state.session_factory = create_session_factory(engine)
         try:
             yield
