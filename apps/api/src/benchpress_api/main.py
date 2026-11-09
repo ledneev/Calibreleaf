@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
+from benchpress_api import http_errors
 from benchpress_api.db import (
     assert_role_subject_to_rls,
     create_engine,
@@ -42,6 +43,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="BenchPress API", lifespan=lifespan, generate_unique_id_function=operation_id
     )
+
+    http_errors.install(app)
 
     @app.get("/health")
     async def health() -> HealthResponse:
