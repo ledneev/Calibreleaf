@@ -17,7 +17,7 @@ from benchpress_api.routers import orgs as orgs_router
 from benchpress_api.security.csrf import FetchMetadataMiddleware
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.security.rate_limit import RateLimiter
-from benchpress_api.settings import Settings
+from benchpress_api.settings import Settings, load_settings
 
 
 def operation_id(route: APIRoute) -> str:
@@ -30,7 +30,12 @@ class HealthResponse(BaseModel):
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    app_settings = settings or Settings()
+    """Application factory; run with `uvicorn benchpress_api.main:create_app --factory`.
+
+    There is no module-level app: importing this module must not read the environment,
+    which is required (BENCHPRESS_ENVIRONMENT has no default).
+    """
+    app_settings = settings or load_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -71,6 +76,3 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(orgs_router.router)
 
     return app
-
-
-app = create_app()

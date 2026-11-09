@@ -3,6 +3,7 @@ from pathlib import Path
 
 from benchpress_api.export_openapi import main, render_schema
 from benchpress_api.main import create_app
+from benchpress_api.settings import Settings
 
 
 def test_export_writes_schema_with_lf_endings(tmp_path: Path) -> None:
@@ -13,7 +14,7 @@ def test_export_writes_schema_with_lf_endings(tmp_path: Path) -> None:
     raw = out.read_bytes()
     assert b"\r\n" not in raw
     assert raw.endswith(b"\n")
-    assert json.loads(raw) == create_app().openapi()
+    assert json.loads(raw) == create_app(Settings(environment="dev")).openapi()
 
 
 def test_render_is_deterministic() -> None:

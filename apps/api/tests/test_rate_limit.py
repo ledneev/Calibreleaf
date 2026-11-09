@@ -50,7 +50,7 @@ def test_prod_rejects_the_dev_key_secret() -> None:
 
 def test_wildcard_proxy_is_rejected() -> None:
     with pytest.raises(ValidationError, match="not allowed"):
-        Settings(forwarded_allow_ips=["*"])
+        Settings(environment="dev", forwarded_allow_ips=["*"])
 
 
 # --- through the login endpoint -------------------------------------------------------

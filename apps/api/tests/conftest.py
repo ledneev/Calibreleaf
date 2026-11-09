@@ -79,6 +79,7 @@ def _database_url(container: PostgresContainer, role: str) -> str:
 @pytest.fixture(scope="session")
 def settings(_postgres_container: PostgresContainer) -> Settings:
     return Settings(
+        environment="dev",
         database_url=SecretStr(_database_url(_postgres_container, APP_ROLE)),
         migrations_database_url=SecretStr(_database_url(_postgres_container, OWNER_ROLE)),
     )

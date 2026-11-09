@@ -122,7 +122,7 @@ async def test_rejected_before_hashing(
 async def test_outdated_hash_is_upgraded_on_login(
     world: World, client: AsyncClient, app_sessions: Sessions
 ) -> None:
-    weak = PasswordHasher(Settings(argon2_time_cost=1, argon2_memory_cost=8192))
+    weak = PasswordHasher(Settings(environment="dev", argon2_time_cost=1, argon2_memory_cost=8192))
     await set_password_hash(app_sessions, world.alice, await weak.hash(PASSWORD))
 
     assert (await login(client, "alice@example.com")).status_code == 200

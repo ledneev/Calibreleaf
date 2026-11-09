@@ -16,8 +16,10 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="BENCHPRESS_")
 
-    # "prod" enables the strict cookie (__Host- prefix, Secure); "dev" allows plain http.
-    environment: Literal["dev", "prod"] = "dev"
+    # Required, no default (security review of PR #6, MEDIUM-1): a deployment that forgot
+    # it must not start with dev secrets and a plain-http cookie. "prod" enables the strict
+    # cookie (__Host- prefix, Secure) and rejects dev secrets; "dev" allows plain http.
+    environment: Literal["dev", "prod"]
 
     # Application connection: benchpress_app role, subject to row-level security.
     database_url: SecretStr = SecretStr(
@@ -91,10 +93,16 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _no_dev_secrets_in_prod(self) -> Self:
         if self.environment == "prod":
-            for name in ("csrf_secret", "rate_limit_key_secret"):
-                value = cast(SecretStr, getattr(self, name)).get_secret_value()
+            for name in ("csrf_secret", "csrf_previous_secret", "rate_limit_key_secret"):
+                secret = cast(SecretStr | None, getattr(self, name))
+                if secret is None:  # only csrf_previous_secret is optional
+                    continue
+                value = secret.get_secret_value()
                 if value == DEV_ONLY_SECRET or len(value) < 32:
                     raise ValueError(f"{name} must be set to a random value of 32+ chars in prod")
+            if not self.allowed_origin.startswith("https://"):
+                # Also catches the dev default left in place.
+                raise ValueError("allowed_origin must be the https:// origin of the SPA in prod")
         return self
 
     @property
@@ -112,3 +120,20 @@ class Settings(BaseSettings):
     @property
     def session_cookie_secure(self) -> bool:
         return self.environment == "prod"
+
+
+def load_settings() -> Settings:
+    """Settings from BENCHPRESS_* environment variables; fails if BENCHPRESS_ENVIRONMENT
+    is not set. The checker cannot see that required fields come from the environment."""
+    return Settings()  # pyright: ignore[reportCallIssue]
+
+
+class MigrationSettings(BaseSettings):
+    """What Alembic needs: only the owner-role URL, so migrations do not depend on the
+    application's environment and secrets."""
+
+    model_config = SettingsConfigDict(env_prefix="BENCHPRESS_", extra="ignore")
+
+    migrations_database_url: SecretStr = SecretStr(
+        "postgresql+asyncpg://benchpress_owner:benchpress_owner@127.0.0.1:5432/benchpress"
+    )

@@ -103,11 +103,13 @@ def test_malformed_or_tampered_tokens_are_rejected(mangle: str) -> None:
 
 def test_secret_rotation() -> None:
     sid = uuid.uuid4()
-    old = Settings(csrf_secret=SecretStr("old" * 11))
+    old = Settings(environment="dev", csrf_secret=SecretStr("old" * 11))
     rotating = Settings(
-        csrf_secret=SecretStr("new" * 11), csrf_previous_secret=SecretStr("old" * 11)
+        environment="dev",
+        csrf_secret=SecretStr("new" * 11),
+        csrf_previous_secret=SecretStr("old" * 11),
     )
-    rotated = Settings(csrf_secret=SecretStr("new" * 11))
+    rotated = Settings(environment="dev", csrf_secret=SecretStr("new" * 11))
 
     token_before = new_csrf_token(old, sid)
     token_during = new_csrf_token(rotating, sid)
@@ -123,6 +125,15 @@ def test_prod_rejects_the_dev_secret() -> None:
         Settings(environment="prod")
     with pytest.raises(ValidationError, match="csrf_secret"):
         Settings(environment="prod", csrf_secret=SecretStr("short"))
+    # The previous secret, used during rotation, must meet the same rules.
+    with pytest.raises(ValidationError, match="csrf_previous_secret"):
+        Settings(
+            environment="prod",
+            csrf_secret=SecretStr("x" * 32),
+            csrf_previous_secret=SecretStr("dev-only-secret-do-not-use-in-production"),
+            rate_limit_key_secret=SecretStr("y" * 32),
+            allowed_origin="https://bench.example",
+        )
 
 
 @pytest.fixture

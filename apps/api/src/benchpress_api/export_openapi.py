@@ -10,10 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from benchpress_api.main import create_app
+from benchpress_api.settings import Settings
 
 
 def render_schema() -> str:
-    schema: dict[str, Any] = create_app().openapi()
+    # The schema does not depend on settings; "dev" just satisfies the required field.
+    schema: dict[str, Any] = create_app(Settings(environment="dev")).openapi()
     return json.dumps(schema, indent=2, ensure_ascii=False) + "\n"
 
 

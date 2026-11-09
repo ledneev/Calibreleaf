@@ -21,6 +21,7 @@ from benchpress_api.main import create_app
 from benchpress_api.models import User, UserSession
 from benchpress_api.org_access import MEMBERSHIP_CHECKS
 from benchpress_api.security.csrf import SAFE_METHODS
+from benchpress_api.settings import Settings
 
 from world import World, sign_in
 
@@ -48,7 +49,7 @@ def _api_routes() -> list[_Route]:
             methods=frozenset(ctx.methods or ()),
             dependant=cast(Dependant, ctx.dependant),
         )
-        for ctx in iter_route_contexts(create_app().routes)
+        for ctx in iter_route_contexts(create_app(Settings(environment="dev")).routes)
         if isinstance(ctx.original_route, APIRoute)
     ]
     # Guard against the check passing on an empty or partial list.

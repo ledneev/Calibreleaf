@@ -15,18 +15,18 @@ GOOD = "correct horse battery staple"
 
 
 def test_default_parameters_are_the_ones_in_adr_0004() -> None:
-    s = Settings()
+    s = Settings(environment="dev")
     assert (s.argon2_time_cost, s.argon2_memory_cost, s.argon2_parallelism) == (3, 65536, 4)
     assert (s.argon2_hash_len, s.argon2_salt_len) == (32, 16)
 
 
 async def test_hash_uses_argon2id_with_configured_parameters() -> None:
-    hashed = await PasswordHasher(Settings()).hash(GOOD)
+    hashed = await PasswordHasher(Settings(environment="dev")).hash(GOOD)
     assert hashed.startswith("$argon2id$v=19$m=65536,t=3,p=4$")
 
 
 async def test_verify_accepts_only_the_exact_password() -> None:
-    hasher = PasswordHasher(Settings())
+    hasher = PasswordHasher(Settings(environment="dev"))
     long_password = "ü" * MAX_LENGTH  # non-ASCII and at the upper limit
     hashed = await hasher.hash(long_password)
 
@@ -37,12 +37,14 @@ async def test_verify_accepts_only_the_exact_password() -> None:
 
 
 async def test_verify_treats_a_malformed_stored_hash_as_mismatch() -> None:
-    assert not (await PasswordHasher(Settings()).verify("not-a-hash", GOOD)).ok
+    assert not (await PasswordHasher(Settings(environment="dev")).verify("not-a-hash", GOOD)).ok
 
 
 async def test_outdated_parameters_produce_a_new_hash() -> None:
-    old = await PasswordHasher(Settings(argon2_time_cost=1, argon2_memory_cost=8192)).hash(GOOD)
-    current = PasswordHasher(Settings())
+    old = await PasswordHasher(
+        Settings(environment="dev", argon2_time_cost=1, argon2_memory_cost=8192)
+    ).hash(GOOD)
+    current = PasswordHasher(Settings(environment="dev"))
 
     result = await current.verify(old, GOOD)
 
@@ -53,7 +55,7 @@ async def test_outdated_parameters_produce_a_new_hash() -> None:
 
 
 async def test_dummy_verification_needs_startup_init() -> None:
-    hasher = PasswordHasher(Settings())
+    hasher = PasswordHasher(Settings(environment="dev"))
     with pytest.raises(RuntimeError):
         await hasher.verify_dummy(GOOD)
     await hasher.init_dummy_hash()
@@ -64,7 +66,7 @@ async def test_dummy_verification_needs_startup_init() -> None:
 
 
 async def test_full_queue_is_rejected_immediately() -> None:
-    hasher = PasswordHasher(Settings(hash_concurrency=1, hash_queue_limit=0))
+    hasher = PasswordHasher(Settings(environment="dev", hash_concurrency=1, hash_queue_limit=0))
     async with hasher.slot():
         with pytest.raises(HashingBusy) as exc:
             await hasher.hash(GOOD)
@@ -73,7 +75,7 @@ async def test_full_queue_is_rejected_immediately() -> None:
 
 async def test_waiting_longer_than_the_timeout_is_rejected() -> None:
     hasher = PasswordHasher(
-        Settings(hash_concurrency=1, hash_queue_limit=1, hash_queue_timeout=0.1)
+        Settings(environment="dev", hash_concurrency=1, hash_queue_limit=1, hash_queue_timeout=0.1)
     )
     async with hasher.slot():
         with anyio.fail_after(5), pytest.raises(HashingBusy):
@@ -81,7 +83,7 @@ async def test_waiting_longer_than_the_timeout_is_rejected() -> None:
 
 
 async def test_a_waiter_gets_the_slot_when_it_frees_up() -> None:
-    hasher = PasswordHasher(Settings(hash_concurrency=1, hash_queue_limit=1))
+    hasher = PasswordHasher(Settings(environment="dev", hash_concurrency=1, hash_queue_limit=1))
     results: list[str] = []
 
     async def hash_in_background() -> None:

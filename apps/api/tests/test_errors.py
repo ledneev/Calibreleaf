@@ -3,6 +3,7 @@ from httpx import ASGITransport, AsyncClient
 
 from benchpress_api.errors import Conflict, DomainError, HashingBusy, NotFound, WeakPassword
 from benchpress_api.main import create_app
+from benchpress_api.settings import Settings
 
 
 class _Unmapped(DomainError):
@@ -16,7 +17,7 @@ class _Unmapped(DomainError):
 )
 async def test_domain_errors_map_to_http(error: DomainError, status: int, code: str) -> None:
     # No lifespan: this app never touches the database.
-    app = create_app()
+    app = create_app(Settings(environment="dev"))
 
     @app.get("/_test/error")
     async def raise_error() -> None:
@@ -32,7 +33,7 @@ async def test_domain_errors_map_to_http(error: DomainError, status: int, code: 
 
 @pytest.mark.anyio
 async def test_retry_later_sets_retry_after_and_weak_password_has_reason() -> None:
-    app = create_app()
+    app = create_app(Settings(environment="dev"))
 
     @app.get("/_test/busy")
     async def busy() -> None:

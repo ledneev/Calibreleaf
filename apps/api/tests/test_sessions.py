@@ -4,7 +4,7 @@ from datetime import timedelta
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -13,7 +13,7 @@ from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
 from benchpress_api.models import UserSession
 from benchpress_api.services import sessions
-from benchpress_api.settings import Settings
+from benchpress_api.settings import Settings, load_settings
 
 from world import World
 
@@ -164,12 +164,31 @@ async def test_dependency_requires_a_live_session_and_sets_user_context(
     assert (await client.get("/_test/whoami")).status_code == 401
 
 
+def test_environment_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No silent dev mode: a deployment that forgot the variable does not start."""
+    monkeypatch.delenv("BENCHPRESS_ENVIRONMENT", raising=False)
+    with pytest.raises(ValidationError, match="environment"):
+        load_settings()
+    monkeypatch.setenv("BENCHPRESS_ENVIRONMENT", "dev")
+    assert load_settings().environment == "dev"
+
+
+def test_prod_requires_an_https_origin() -> None:
+    with pytest.raises(ValidationError, match="allowed_origin"):
+        Settings(
+            environment="prod",
+            csrf_secret=SecretStr("x" * 32),
+            rate_limit_key_secret=SecretStr("y" * 32),
+        )  # allowed_origin left at the http://localhost dev default
+
+
 def test_cookie_is_strict_in_prod_and_plain_in_dev() -> None:
     prod = Settings(
         environment="prod",
         csrf_secret=SecretStr("x" * 32),
         rate_limit_key_secret=SecretStr("y" * 32),
+        allowed_origin="https://bench.example",
     )
-    dev = Settings()
+    dev = Settings(environment="dev")
     assert (prod.session_cookie_name, prod.session_cookie_secure) == ("__Host-session", True)
     assert (dev.session_cookie_name, dev.session_cookie_secure) == ("session", False)
