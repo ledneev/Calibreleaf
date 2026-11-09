@@ -83,6 +83,34 @@ async def test_app_refuses_to_start_as_table_owner(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("granted", "problem"),
+    [("benchpress_owner", "owner of relations"), ("_bypass_probe", "BYPASSRLS")],
+)
+async def test_app_refuses_to_start_as_member_of_a_privileged_role(
+    migrated: None, settings: Settings, superuser_database_url: str, granted: str, problem: str
+) -> None:
+    """Membership counts: the app role could SET ROLE to the granted role (review LOW-1)."""
+    superuser = create_engine(superuser_database_url)
+    try:
+        async with superuser.begin() as conn:
+            if granted == "_bypass_probe":
+                await conn.execute(text("create role _bypass_probe nologin bypassrls"))
+            await conn.execute(text(f"grant {granted} to benchpress_app"))  # fixed names only
+        try:
+            with pytest.raises(RuntimeError, match=problem):
+                await _start_app(settings)
+        finally:
+            async with superuser.begin() as conn:
+                await conn.execute(text(f"revoke {granted} from benchpress_app"))
+                if granted == "_bypass_probe":
+                    await conn.execute(text("drop role _bypass_probe"))
+    finally:
+        await superuser.dispose()
+    await _start_app(settings)  # and starts again once the grant is gone
+
+
+@pytest.mark.anyio
 async def test_db_session_dependency_yields_working_session(settings: Settings) -> None:
     app = create_app(settings)
 
@@ -114,7 +142,7 @@ async def test_failed_commit_is_not_reported_as_success(settings: Settings) -> N
     async with app.router.lifespan_context(app):
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.post("/_test/commit")
+            response = await client.post("/_test/commit", headers={"Sec-Fetch-Site": "same-origin"})
 
     # With the default request scope the commit would run after "ok" was sent.
     assert response.status_code == 500

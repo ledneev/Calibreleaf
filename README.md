@@ -15,9 +15,15 @@ pnpm install
 uv sync
 docker compose up -d
 uv run alembic -c apps/api/alembic.ini upgrade head
-uv run uvicorn benchpress_api.main:app --reload   # http://localhost:8000/health
-pnpm --filter web dev                              # http://localhost:5173
+export BENCHPRESS_ENVIRONMENT=dev   # required; PowerShell: $env:BENCHPRESS_ENVIRONMENT="dev"
+uv run uvicorn benchpress_api.main:create_app --factory --reload --no-proxy-headers
+                                    # http://localhost:8000/health
+pnpm --filter web dev               # http://localhost:5173
 ```
+
+`BENCHPRESS_ENVIRONMENT=prod` additionally requires `BENCHPRESS_CSRF_SECRET`,
+`BENCHPRESS_RATE_LIMIT_KEY_SECRET` (random, 32+ chars) and an `https://`
+`BENCHPRESS_ALLOWED_ORIGIN`; the app refuses to start otherwise.
 
 ## Checks
 ```sh

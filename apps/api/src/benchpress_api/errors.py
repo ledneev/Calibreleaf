@@ -15,5 +15,65 @@ class NotFound(DomainError):
     code = "not_found"
 
 
+class Forbidden(DomainError):
+    """A member whose role is too low. Non-members get NotFound instead."""
+
+    code = "forbidden"
+
+
 class Conflict(DomainError):
     code = "conflict"
+
+
+class NotAuthenticated(DomainError):
+    """No valid session: missing, unknown, expired or revoked token (indistinguishable)."""
+
+    code = "not_authenticated"
+
+
+class InvalidCredentials(DomainError):
+    """Wrong e-mail or password; deliberately does not say which."""
+
+    code = "invalid_credentials"
+
+
+class ReauthenticationRequired(DomainError):
+    """A sensitive action needs a password entered within the last 15 minutes."""
+
+    code = "reauthentication_required"
+
+
+class CsrfInvalid(DomainError):
+    """Missing or wrong X-CSRF-Token. The SPA re-fetches /api/auth/session once and retries."""
+
+    code = "csrf_invalid"
+
+
+class WeakPassword(DomainError):
+    """The new password violates the policy; `reason` says which rule (safe to show)."""
+
+    code = "weak_password"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class RetryLater(DomainError):
+    """The request may succeed after `retry_after` seconds."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(retry_after)
+        self.retry_after = retry_after
+
+
+class RateLimited(RetryLater):
+    """Too many failed logins for this account or IP; wait instead of a hard lockout."""
+
+    code = "rate_limited"
+
+
+class HashingBusy(RetryLater):
+    """All password-hashing slots are busy and the wait queue is full or timed out."""
+
+    code = "hashing_busy"

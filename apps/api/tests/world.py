@@ -1,12 +1,30 @@
 """Two organizations and three users, seeded as benchpress_app with the right context."""
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from sqlalchemy import text
+from httpx import AsyncClient, Response
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.models import Membership, Organization, User
+
+PASSWORD = "correct horse battery staple"
+
+# make_client fixture: (client_ip="203.0.113.7", **setting_overrides) -> AsyncClient
+ClientFactory = Callable[..., Awaitable[AsyncClient]]
+
+
+async def login(client: AsyncClient, email: str, password: str = PASSWORD) -> Response:
+    return await client.post("/api/auth/login", json={"email": email, "password": password})
+
+
+async def sign_in(client: AsyncClient, email: str, password: str = PASSWORD) -> dict[str, str]:
+    """Log in and return the headers an authenticated SPA request carries."""
+    response = await login(client, email, password)
+    assert response.status_code == 200, response.text
+    return {"X-CSRF-Token": response.json()["csrf_token"]}
 
 
 @dataclass(frozen=True)
@@ -38,3 +56,10 @@ async def seed_world(sessions: async_sessionmaker[AsyncSession]) -> World:
                 ]
             )
     return w
+
+
+async def set_password_hash(
+    sessions: async_sessionmaker[AsyncSession], user_id: uuid.UUID, password_hash: str
+) -> None:
+    async with sessions() as s, s.begin():
+        await s.execute(update(User).where(User.id == user_id).values(password_hash=password_hash))

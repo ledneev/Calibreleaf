@@ -37,7 +37,13 @@ docs/journal.md AI-assisted development log
 - Install: `pnpm install` and `uv sync`
 - Dev stack: `docker compose up -d` (Postgres 18, Redis 8), then:
   - Migrations: `uv run alembic -c apps/api/alembic.ini upgrade head`
-  - API: `uv run uvicorn benchpress_api.main:app --reload` (health: `GET /health`)
+  - API: `BENCHPRESS_ENVIRONMENT=dev uv run uvicorn benchpress_api.main:create_app --factory
+    --reload --no-proxy-headers` (PowerShell: `$env:BENCHPRESS_ENVIRONMENT="dev"` first).
+    Health: `GET /health`. The app applies proxy headers itself from
+    `BENCHPRESS_FORWARDED_ALLOW_IPS`.
+- `BENCHPRESS_ENVIRONMENT` (`dev` | `prod`) is required, there is no default. Prod refuses to
+  start without `BENCHPRESS_CSRF_SECRET` and `BENCHPRESS_RATE_LIMIT_KEY_SECRET` (random, 32+
+  chars) and an `https://` `BENCHPRESS_ALLOWED_ORIGIN`.
   - Web: `pnpm --filter web dev`
 - DB roles are created by `docker/postgres/init/` only on an empty volume; after changing
   it, run `docker compose down -v` (wipes local data).

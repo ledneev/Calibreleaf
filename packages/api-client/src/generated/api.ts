@@ -4,8 +4,88 @@
  * BenchPress API
  * OpenAPI spec version: 0.1.0
  */
+export interface ChangePasswordRequest {
+  /** @maxLength 512 */
+  new_password: string;
+}
+
+export type ValidationErrorCtx = { [key: string]: unknown };
+
+export interface ValidationError {
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+  input?: unknown;
+  ctx?: ValidationErrorCtx;
+}
+
+export interface HTTPValidationError {
+  detail?: ValidationError[];
+}
+
 export interface HealthResponse {
   status: string;
+}
+
+export interface LoginRequest {
+  /**
+   * @minLength 3
+   * @maxLength 320
+   */
+  email: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  password: string;
+}
+
+export type Role = (typeof Role)[keyof typeof Role];
+
+export const Role = {
+  owner: "owner",
+  admin: "admin",
+  member: "member",
+} as const;
+
+export interface MyOrganization {
+  id: string;
+  name: string;
+  role: Role;
+}
+
+export interface OrganizationOut {
+  id: string;
+  name: string;
+  role: Role;
+}
+
+export interface PasswordRequest {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  password: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  created_at: string;
+  last_seen_at: string;
+  user_agent: string | null;
+  ip: string | null;
+  current: boolean;
+}
+
+export interface UserOut {
+  id: string;
+  email: string;
+}
+
+export interface SessionOut {
+  user: UserOut;
+  organizations: OrganizationOut[];
+  csrf_token: string;
 }
 
 export type healthResponse200 = {
@@ -35,4 +115,432 @@ export const health = async (options?: RequestInit): Promise<healthResponse> => 
 
   const data: healthResponse["data"] = body ? JSON.parse(body) : {};
   return { data, status: res.status, headers: res.headers } as healthResponse;
+};
+
+export type loginResponse200 = {
+  data: SessionOut;
+  status: 200;
+};
+
+export type loginResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type loginResponseSuccess = loginResponse200 & {
+  headers: Headers;
+};
+export type loginResponseError = loginResponse422 & {
+  headers: Headers;
+};
+
+export type loginResponse = loginResponseSuccess | loginResponseError;
+
+export const getLoginUrl = () => {
+  return `/api/auth/login`;
+};
+
+/**
+ * Order of checks (ADR-0004), cheap to expensive: Fetch Metadata (middleware), body
+ * validation, rate limit (429, no hashing), password hash (503 if the queue is full),
+ * then the attempt is recorded. Every credential failure is the same 401.
+ *
+ * The request transaction (`db`) is first used only after the password check.
+ * @summary Login
+ */
+export const login = async (
+  loginRequest: LoginRequest,
+  options?: RequestInit,
+): Promise<loginResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getLoginUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(loginRequest),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: loginResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as loginResponse;
+};
+
+export type logoutResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type logoutResponseSuccess = logoutResponse204 & {
+  headers: Headers;
+};
+export type logoutResponse = logoutResponseSuccess;
+
+export const getLogoutUrl = () => {
+  return `/api/auth/logout`;
+};
+
+/**
+ * @summary Logout
+ */
+export const logout = async (options?: RequestInit): Promise<logoutResponse> => {
+  const res = await fetch(getLogoutUrl(), {
+    ...options,
+    method: "POST",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: logoutResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as logoutResponse;
+};
+
+export type getSessionResponse200 = {
+  data: SessionOut;
+  status: 200;
+};
+
+export type getSessionResponseSuccess = getSessionResponse200 & {
+  headers: Headers;
+};
+export type getSessionResponse = getSessionResponseSuccess;
+
+export const getGetSessionUrl = () => {
+  return `/api/auth/session`;
+};
+
+/**
+ * @summary Get Session
+ */
+export const getSession = async (options?: RequestInit): Promise<getSessionResponse> => {
+  const res = await fetch(getGetSessionUrl(), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getSessionResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as getSessionResponse;
+};
+
+export type reauthenticateResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type reauthenticateResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type reauthenticateResponseSuccess = reauthenticateResponse204 & {
+  headers: Headers;
+};
+export type reauthenticateResponseError = reauthenticateResponse422 & {
+  headers: Headers;
+};
+
+export type reauthenticateResponse = reauthenticateResponseSuccess | reauthenticateResponseError;
+
+export const getReauthenticateUrl = () => {
+  return `/api/auth/reauthenticate`;
+};
+
+/**
+ * Confirm the password of the signed-in user, opening the 15-minute window for
+ * sensitive actions. Same rate limit, hashing queue and CSRF checks as login.
+ * @summary Reauthenticate
+ */
+export const reauthenticate = async (
+  passwordRequest: PasswordRequest,
+  options?: RequestInit,
+): Promise<reauthenticateResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getReauthenticateUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(passwordRequest),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: reauthenticateResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as reauthenticateResponse;
+};
+
+export type changePasswordResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type changePasswordResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type changePasswordResponseSuccess = changePasswordResponse204 & {
+  headers: Headers;
+};
+export type changePasswordResponseError = changePasswordResponse422 & {
+  headers: Headers;
+};
+
+export type changePasswordResponse = changePasswordResponseSuccess | changePasswordResponseError;
+
+export const getChangePasswordUrl = () => {
+  return `/api/auth/password`;
+};
+
+/**
+ * Needs recent re-authentication; revokes every other session of the user.
+ * @summary Change Password
+ */
+export const changePassword = async (
+  changePasswordRequest: ChangePasswordRequest,
+  options?: RequestInit,
+): Promise<changePasswordResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getChangePasswordUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(changePasswordRequest),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: changePasswordResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as changePasswordResponse;
+};
+
+export type listSessionsResponse200 = {
+  data: SessionInfo[];
+  status: 200;
+};
+
+export type listSessionsResponseSuccess = listSessionsResponse200 & {
+  headers: Headers;
+};
+export type listSessionsResponse = listSessionsResponseSuccess;
+
+export const getListSessionsUrl = () => {
+  return `/api/auth/sessions`;
+};
+
+/**
+ * @summary List Sessions
+ */
+export const listSessions = async (options?: RequestInit): Promise<listSessionsResponse> => {
+  const res = await fetch(getListSessionsUrl(), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listSessionsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as listSessionsResponse;
+};
+
+export type revokeOtherSessionsResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type revokeOtherSessionsResponseSuccess = revokeOtherSessionsResponse204 & {
+  headers: Headers;
+};
+export type revokeOtherSessionsResponse = revokeOtherSessionsResponseSuccess;
+
+export const getRevokeOtherSessionsUrl = () => {
+  return `/api/auth/sessions`;
+};
+
+/**
+ * Sign out everywhere else; the current session stays.
+ * @summary Revoke Other Sessions
+ */
+export const revokeOtherSessions = async (
+  options?: RequestInit,
+): Promise<revokeOtherSessionsResponse> => {
+  const res = await fetch(getRevokeOtherSessionsUrl(), {
+    ...options,
+    method: "DELETE",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: revokeOtherSessionsResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as revokeOtherSessionsResponse;
+};
+
+export type revokeSessionResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type revokeSessionResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type revokeSessionResponseSuccess = revokeSessionResponse204 & {
+  headers: Headers;
+};
+export type revokeSessionResponseError = revokeSessionResponse422 & {
+  headers: Headers;
+};
+
+export type revokeSessionResponse = revokeSessionResponseSuccess | revokeSessionResponseError;
+
+export const getRevokeSessionUrl = (sessionId: string) => {
+  return `/api/auth/sessions/${sessionId}`;
+};
+
+/**
+ * Revoke one of the user's own sessions; someone else's session is a 404.
+ * @summary Revoke Session
+ */
+export const revokeSession = async (
+  sessionId: string,
+  options?: RequestInit,
+): Promise<revokeSessionResponse> => {
+  const res = await fetch(getRevokeSessionUrl(sessionId), {
+    ...options,
+    method: "DELETE",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: revokeSessionResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as revokeSessionResponse;
+};
+
+export type listMyOrganizationsResponse200 = {
+  data: MyOrganization[];
+  status: 200;
+};
+
+export type listMyOrganizationsResponseSuccess = listMyOrganizationsResponse200 & {
+  headers: Headers;
+};
+export type listMyOrganizationsResponse = listMyOrganizationsResponseSuccess;
+
+export const getListMyOrganizationsUrl = () => {
+  return `/api/orgs`;
+};
+
+/**
+ * The signed-in user's organizations; works without an organization context.
+ * @summary List My Organizations
+ */
+export const listMyOrganizations = async (
+  options?: RequestInit,
+): Promise<listMyOrganizationsResponse> => {
+  const res = await fetch(getListMyOrganizationsUrl(), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listMyOrganizationsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as listMyOrganizationsResponse;
+};
+
+export type getOrganizationResponse200 = {
+  data: MyOrganization;
+  status: 200;
+};
+
+export type getOrganizationResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type getOrganizationResponseSuccess = getOrganizationResponse200 & {
+  headers: Headers;
+};
+export type getOrganizationResponseError = getOrganizationResponse422 & {
+  headers: Headers;
+};
+
+export type getOrganizationResponse = getOrganizationResponseSuccess | getOrganizationResponseError;
+
+export const getGetOrganizationUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}`;
+};
+
+/**
+ * @summary Get Organization
+ */
+export const getOrganization = async (
+  orgId: string,
+  options?: RequestInit,
+): Promise<getOrganizationResponse> => {
+  const res = await fetch(getGetOrganizationUrl(orgId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getOrganizationResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as getOrganizationResponse;
 };

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from benchpress_api import http_errors
 from benchpress_api.db import (
@@ -11,7 +12,12 @@ from benchpress_api.db import (
     create_engine,
     create_session_factory,
 )
-from benchpress_api.settings import Settings
+from benchpress_api.routers import auth as auth_router
+from benchpress_api.routers import orgs as orgs_router
+from benchpress_api.security.csrf import FetchMetadataMiddleware
+from benchpress_api.security.passwords import PasswordHasher
+from benchpress_api.security.rate_limit import RateLimiter
+from benchpress_api.settings import Settings, load_settings
 
 
 def operation_id(route: APIRoute) -> str:
@@ -24,18 +30,29 @@ class HealthResponse(BaseModel):
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    app_settings = settings or Settings()
+    """Application factory; run with `uvicorn benchpress_api.main:create_app --factory`.
+
+    There is no module-level app: importing this module must not read the environment,
+    which is required (BENCHPRESS_ENVIRONMENT has no default).
+    """
+    app_settings = settings or load_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-        engine = create_engine(app_settings.database_url.get_secret_value())
+        engine = create_engine(
+            app_settings.database_url.get_secret_value(),
+            pool_size=app_settings.database_pool_size,
+            max_overflow=app_settings.database_max_overflow,
+            pool_timeout=app_settings.database_pool_timeout,
+        )
         try:
             await assert_role_subject_to_rls(engine)
-        except BaseException:
-            await engine.dispose()
-            raise
-        app.state.session_factory = create_session_factory(engine)
-        try:
+            hasher = PasswordHasher(app_settings)
+            await hasher.init_dummy_hash()
+            session_factory = create_session_factory(engine)
+            app.state.session_factory = session_factory
+            app.state.password_hasher = hasher
+            app.state.rate_limiter = RateLimiter(app_settings, session_factory)
             yield
         finally:
             await engine.dispose()
@@ -44,13 +61,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="BenchPress API", lifespan=lifespan, generate_unique_id_function=operation_id
     )
 
+    app.state.settings = app_settings
     http_errors.install(app)
+    app.add_middleware(FetchMetadataMiddleware, allowed_origin=app_settings.allowed_origin)
+    # Added last, so it runs first: every later layer sees the real client address.
+    # Only the listed proxies are trusted; settings reject '*'.
+    app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=app_settings.forwarded_allow_ips)
 
     @app.get("/health")
     async def health() -> HealthResponse:
         return HealthResponse(status="ok")
 
+    app.include_router(auth_router.router)
+    app.include_router(orgs_router.router)
+
     return app
-
-
-app = create_app()

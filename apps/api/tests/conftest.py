@@ -12,22 +12,27 @@ of them would pass even with broken policies. Rules:
   exists for negative-control tests that prove RLS tests would catch a bypass.
 """
 
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from testcontainers.community.postgres import PostgresContainer
 
 from benchpress_api.db import create_engine, create_session_factory
+from benchpress_api.main import create_app
+from benchpress_api.security.passwords import PasswordHasher, VerifyResult
 from benchpress_api.settings import Settings
 
-from world import World, seed_world
+from world import PASSWORD, ClientFactory, World, seed_world, set_password_hash
 
 # Keep in sync with docker-compose.yml.
 POSTGRES_IMAGE = "postgres:18-alpine"
@@ -74,6 +79,7 @@ def _database_url(container: PostgresContainer, role: str) -> str:
 @pytest.fixture(scope="session")
 def settings(_postgres_container: PostgresContainer) -> Settings:
     return Settings(
+        environment="dev",
         database_url=SecretStr(_database_url(_postgres_container, APP_ROLE)),
         migrations_database_url=SecretStr(_database_url(_postgres_container, OWNER_ROLE)),
     )
@@ -159,3 +165,85 @@ async def clean_db(migrated: None, settings: Settings) -> AsyncIterator[None]:
 @pytest.fixture
 async def world(clean_db: None, app_sessions: async_sessionmaker[AsyncSession]) -> World:
     return await seed_world(app_sessions)
+
+
+@pytest.fixture
+async def app(clean_db: None, settings: Settings) -> AsyncIterator[FastAPI]:
+    """The application with its lifespan running (role check, dummy hash, engine)."""
+    application = create_app(settings)
+    async with application.router.lifespan_context(application):
+        yield application
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    """Behaves like the SPA's browser: every request is marked same-origin."""
+    transport = ASGITransport(app=app)
+    headers = {"Sec-Fetch-Site": "same-origin"}
+    async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as http:
+        yield http
+
+
+def _hasher(application: FastAPI) -> PasswordHasher:
+    return cast(PasswordHasher, application.state.password_hasher)
+
+
+@pytest.fixture
+async def alice(
+    app: FastAPI, world: World, app_sessions: async_sessionmaker[AsyncSession]
+) -> World:
+    """The world, with alice's real password set to PASSWORD."""
+    await set_password_hash(app_sessions, world.alice, await _hasher(app).hash(PASSWORD))
+    return world
+
+
+@pytest.fixture
+def verify_calls(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Records the stored hash of every password verification, real or dummy."""
+    hasher = _hasher(app)
+    original: Callable[[str, str], Awaitable[VerifyResult]] = hasher.verify
+    calls: list[str] = []
+
+    async def spy(stored_hash: str, password: str) -> VerifyResult:
+        calls.append(stored_hash)
+        return await original(stored_hash, password)
+
+    monkeypatch.setattr(hasher, "verify", spy)
+    return calls
+
+
+@pytest.fixture
+async def make_client(alice: World, settings: Settings) -> AsyncIterator[ClientFactory]:
+    """A client for an app built with setting overrides, connecting from `client_ip`."""
+    async with AsyncExitStack() as stack:
+
+        async def make(client_ip: str = "203.0.113.7", **overrides: Any) -> AsyncClient:
+            application = create_app(settings.model_copy(update=overrides))
+            await stack.enter_async_context(application.router.lifespan_context(application))
+            transport = ASGITransport(app=application, client=(client_ip, 40000))
+            return await stack.enter_async_context(
+                AsyncClient(
+                    transport=transport,
+                    base_url="http://test",
+                    headers={"Sec-Fetch-Site": "same-origin"},
+                )
+            )
+
+        yield make
+
+
+@pytest.fixture
+async def other_client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    """A second browser: its own cookie jar, same app."""
+    transport = ASGITransport(app=app)
+    headers = {"Sec-Fetch-Site": "same-origin"}
+    async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as http:
+        yield http
+
+
+@pytest.fixture
+async def bare_client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    """No Fetch Metadata or Origin headers unless a test adds them (CSRF tests)."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as http:
+        yield http

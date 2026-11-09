@@ -7,7 +7,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from benchpress_api.models import metadata
-from benchpress_api.settings import Settings
+from benchpress_api.settings import MigrationSettings
 
 config = context.config
 
@@ -24,7 +24,7 @@ def database_url() -> str:
     url = config.attributes.get("database_url")
     if isinstance(url, str):
         return url
-    return Settings().migrations_database_url.get_secret_value()
+    return MigrationSettings().migrations_database_url.get_secret_value()
 
 
 def run_migrations_offline() -> None:

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("migrated")]
 
 # Tables that do not belong to an organization; access goes through the auth layer.
-NON_TENANT = frozenset({"alembic_version", "users"})
+NON_TENANT = frozenset({"alembic_version", "login_attempts", "sessions", "users"})
 
 _TABLES = text(
     """
