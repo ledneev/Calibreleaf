@@ -13,6 +13,7 @@ from benchpress_api.db import DbSession
 from benchpress_api.errors import CsrfInvalid, NotAuthenticated
 from benchpress_api.security.csrf import issue_token, verify_token
 from benchpress_api.security.passwords import PasswordHasher
+from benchpress_api.security.rate_limit import RateLimiter
 from benchpress_api.services import sessions
 from benchpress_api.settings import Settings
 from benchpress_api.tenancy import UserContext, enter_user_context
@@ -26,8 +27,18 @@ def get_password_hasher(request: Request) -> PasswordHasher:
     return cast(PasswordHasher, request.app.state.password_hasher)
 
 
+def get_rate_limiter(request: Request) -> RateLimiter:
+    return cast(RateLimiter, request.app.state.rate_limiter)
+
+
+def client_ip(request: Request) -> str | None:
+    """The client address, already resolved through trusted proxies by the middleware."""
+    return request.client.host if request.client else None
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 HasherDep = Annotated[PasswordHasher, Depends(get_password_hasher)]
+RateLimiterDep = Annotated[RateLimiter, Depends(get_rate_limiter)]
 
 
 @dataclass(frozen=True, slots=True)

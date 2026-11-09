@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import Literal, Self, cast
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Placeholder for secrets in local development; rejected when environment is "prod".
@@ -58,10 +58,31 @@ class Settings(BaseSettings):
     csrf_secret: SecretStr = SecretStr(DEV_ONLY_SECRET)
     csrf_previous_secret: SecretStr | None = None
 
+    # Login rate limit (ADR-0004, "Защита входа"). Counters are keyed by an HMAC of the
+    # e-mail / IP with this secret, so neither is stored.
+    rate_limit_key_secret: SecretStr = SecretStr(DEV_ONLY_SECRET)
+    login_account_free_failures: int = Field(default=5, ge=1)
+    login_account_window: timedelta = timedelta(hours=24)
+    login_ip_free_failures: int = Field(default=50, ge=1)
+    login_ip_window: timedelta = timedelta(hours=1)
+    login_max_delay: timedelta = timedelta(minutes=15)
+
+    # Reverse proxies whose X-Forwarded-For is trusted (ADR-0004, "IP клиента за reverse
+    # proxy"). Applied by the app itself; run uvicorn with --no-proxy-headers.
+    forwarded_allow_ips: list[str] = Field(default_factory=lambda: ["127.0.0.1", "::1"])
+
+    @field_validator("forwarded_allow_ips")
+    @classmethod
+    def _no_wildcard_proxy(cls, value: list[str]) -> list[str]:
+        if "*" in value:
+            # With '*' uvicorn takes the leftmost X-Forwarded-For entry, which any client forges.
+            raise ValueError("'*' is not allowed: list the reverse proxy addresses")
+        return value
+
     @model_validator(mode="after")
     def _no_dev_secrets_in_prod(self) -> Self:
         if self.environment == "prod":
-            for name in ("csrf_secret",):
+            for name in ("csrf_secret", "rate_limit_key_secret"):
                 value = cast(SecretStr, getattr(self, name)).get_secret_value()
                 if value == DEV_ONLY_SECRET or len(value) < 32:
                     raise ValueError(f"{name} must be set to a random value of 32+ chars in prod")

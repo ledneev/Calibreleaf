@@ -15,7 +15,7 @@ pnpm install
 uv sync
 docker compose up -d
 uv run alembic -c apps/api/alembic.ini upgrade head
-uv run uvicorn benchpress_api.main:app --reload   # http://localhost:8000/health
+uv run uvicorn benchpress_api.main:app --reload --no-proxy-headers   # http://localhost:8000/health
 pnpm --filter web dev                              # http://localhost:5173
 ```
 

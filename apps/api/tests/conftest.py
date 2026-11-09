@@ -12,9 +12,9 @@ of them would pass even with broken policies. Rules:
   exists for negative-control tests that prove RLS tests would catch a bypass.
 """
 
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from alembic import command
@@ -28,9 +28,10 @@ from testcontainers.community.postgres import PostgresContainer
 
 from benchpress_api.db import create_engine, create_session_factory
 from benchpress_api.main import create_app
+from benchpress_api.security.passwords import PasswordHasher, VerifyResult
 from benchpress_api.settings import Settings
 
-from world import World, seed_world
+from world import PASSWORD, World, seed_world, set_password_hash
 
 # Keep in sync with docker-compose.yml.
 POSTGRES_IMAGE = "postgres:18-alpine"
@@ -179,6 +180,34 @@ async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     headers = {"Sec-Fetch-Site": "same-origin"}
     async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as http:
         yield http
+
+
+def _hasher(application: FastAPI) -> PasswordHasher:
+    return cast(PasswordHasher, application.state.password_hasher)
+
+
+@pytest.fixture
+async def alice(
+    app: FastAPI, world: World, app_sessions: async_sessionmaker[AsyncSession]
+) -> World:
+    """The world, with alice's real password set to PASSWORD."""
+    await set_password_hash(app_sessions, world.alice, await _hasher(app).hash(PASSWORD))
+    return world
+
+
+@pytest.fixture
+def verify_calls(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Records the stored hash of every password verification, real or dummy."""
+    hasher = _hasher(app)
+    original: Callable[[str, str], Awaitable[VerifyResult]] = hasher.verify
+    calls: list[str] = []
+
+    async def spy(stored_hash: str, password: str) -> VerifyResult:
+        calls.append(stored_hash)
+        return await original(stored_hash, password)
+
+    monkeypatch.setattr(hasher, "verify", spy)
+    return calls
 
 
 @pytest.fixture

@@ -27,7 +27,7 @@
       "post": {
         "tags": ["auth"],
         "summary": "Login",
-        "description": "Order of checks (ADR-0004): Fetch Metadata (middleware), body validation, then\nthe password hash. Every failure is the same 401 invalid_credentials.",
+        "description": "Order of checks (ADR-0004), cheap to expensive: Fetch Metadata (middleware), body\nvalidation, rate limit (429, no hashing), password hash (503 if the queue is full),\nthen the attempt is recorded. Every credential failure is the same 401.",
         "operationId": "login",
         "requestBody": {
           "content": {

@@ -3,10 +3,17 @@
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import text
+from httpx import AsyncClient, Response
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.models import Membership, Organization, User
+
+PASSWORD = "correct horse battery staple"
+
+
+async def login(client: AsyncClient, email: str, password: str = PASSWORD) -> Response:
+    return await client.post("/api/auth/login", json={"email": email, "password": password})
 
 
 @dataclass(frozen=True)
@@ -38,3 +45,10 @@ async def seed_world(sessions: async_sessionmaker[AsyncSession]) -> World:
                 ]
             )
     return w
+
+
+async def set_password_hash(
+    sessions: async_sessionmaker[AsyncSession], user_id: uuid.UUID, password_hash: str
+) -> None:
+    async with sessions() as s, s.begin():
+        await s.execute(update(User).where(User.id == user_id).values(password_hash=password_hash))

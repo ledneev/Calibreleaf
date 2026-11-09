@@ -165,7 +165,11 @@ async def test_dependency_requires_a_live_session_and_sets_user_context(
 
 
 def test_cookie_is_strict_in_prod_and_plain_in_dev() -> None:
-    prod = Settings(environment="prod", csrf_secret=SecretStr("x" * 32))
+    prod = Settings(
+        environment="prod",
+        csrf_secret=SecretStr("x" * 32),
+        rate_limit_key_secret=SecretStr("y" * 32),
+    )
     dev = Settings()
     assert (prod.session_cookie_name, prod.session_cookie_secure) == ("__Host-session", True)
     assert (dev.session_cookie_name, dev.session_cookie_secure) == ("session", False)

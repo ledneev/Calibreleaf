@@ -1,67 +1,26 @@
-from collections.abc import Awaitable, Callable
-from typing import cast
-
 import pytest
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient, Response
+from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.auth import CSRF_HEADER
 from benchpress_api.main import create_app
 from benchpress_api.models import User, UserSession
-from benchpress_api.security.passwords import PasswordHasher, VerifyResult
+from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.settings import Settings
 
-from world import World
+from world import PASSWORD, World, login, set_password_hash
 
 pytestmark = pytest.mark.anyio
 
-PASSWORD = "correct horse battery staple"
 Sessions = async_sessionmaker[AsyncSession]
-
-
-def _hasher(app: FastAPI) -> PasswordHasher:
-    return cast(PasswordHasher, app.state.password_hasher)
-
-
-async def _set_password(db: Sessions, world: World, password_hash: str) -> None:
-    async with db() as s, s.begin():
-        await s.execute(
-            update(User).where(User.id == world.alice).values(password_hash=password_hash)
-        )
-
-
-@pytest.fixture
-async def alice(app: FastAPI, world: World, app_sessions: Sessions) -> World:
-    await _set_password(app_sessions, world, await _hasher(app).hash(PASSWORD))
-    return world
-
-
-@pytest.fixture
-def verify_calls(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Records every password verification, real or dummy."""
-    hasher = _hasher(app)
-    original: Callable[[str, str], Awaitable[VerifyResult]] = hasher.verify
-    calls: list[str] = []
-
-    async def spy(stored_hash: str, password: str) -> VerifyResult:
-        calls.append(stored_hash)
-        return await original(stored_hash, password)
-
-    monkeypatch.setattr(hasher, "verify", spy)
-    return calls
-
-
-async def _login(client: AsyncClient, email: str, password: str = PASSWORD) -> Response:
-    return await client.post("/api/auth/login", json={"email": email, "password": password})
 
 
 async def test_login_sets_a_strict_cookie_and_returns_the_session(
     alice: World, client: AsyncClient, settings: Settings
 ) -> None:
-    response = await _login(client, "  Alice@Example.COM ")
+    response = await login(client, "  Alice@Example.COM ")
 
     assert response.status_code == 200
     body = response.json()
@@ -81,7 +40,7 @@ async def test_session_endpoint_needs_a_cookie_and_issues_new_valid_tokens(
 ) -> None:
     assert (await client.get("/api/auth/session")).status_code == 401
 
-    login_token = (await _login(client, "alice@example.com")).json()["csrf_token"]
+    login_token = (await login(client, "alice@example.com")).json()["csrf_token"]
     again = await client.get("/api/auth/session")
 
     assert again.status_code == 200
@@ -95,9 +54,9 @@ async def test_session_endpoint_needs_a_cookie_and_issues_new_valid_tokens(
 async def test_every_login_creates_a_new_session(
     alice: World, client: AsyncClient, app_sessions: Sessions, settings: Settings
 ) -> None:
-    await _login(client, "alice@example.com")
+    await login(client, "alice@example.com")
     first = client.cookies.get(settings.session_cookie_name)
-    await _login(client, "alice@example.com")
+    await login(client, "alice@example.com")
     second = client.cookies.get(settings.session_cookie_name)
 
     assert first and second and first != second
@@ -108,8 +67,8 @@ async def test_every_login_creates_a_new_session(
 async def test_failures_are_indistinguishable_and_always_hash(
     alice: World, client: AsyncClient, verify_calls: list[str]
 ) -> None:
-    wrong_password = await _login(client, "alice@example.com", "not the password at all")
-    unknown_user = await _login(client, "nobody@example.com")
+    wrong_password = await login(client, "alice@example.com", "not the password at all")
+    unknown_user = await login(client, "nobody@example.com")
 
     assert wrong_password.status_code == unknown_user.status_code == 401
     assert (
@@ -127,7 +86,7 @@ async def test_rejected_before_hashing(
     cross_site = await bare_client.post(
         "/api/auth/login", json={"email": "alice@example.com", "password": PASSWORD}
     )
-    too_long = await _login(client, "alice@example.com", "x" * 129)
+    too_long = await login(client, "alice@example.com", "x" * 129)
 
     assert cross_site.status_code == 403  # login CSRF
     assert too_long.status_code == 422
@@ -138,9 +97,9 @@ async def test_outdated_hash_is_upgraded_on_login(
     world: World, client: AsyncClient, app_sessions: Sessions
 ) -> None:
     weak = PasswordHasher(Settings(argon2_time_cost=1, argon2_memory_cost=8192))
-    await _set_password(app_sessions, world, await weak.hash(PASSWORD))
+    await set_password_hash(app_sessions, world.alice, await weak.hash(PASSWORD))
 
-    assert (await _login(client, "alice@example.com")).status_code == 200
+    assert (await login(client, "alice@example.com")).status_code == 200
 
     async with app_sessions() as s:
         stored = await s.scalar(select(User.password_hash).where(User.id == world.alice))
@@ -150,7 +109,7 @@ async def test_outdated_hash_is_upgraded_on_login(
 async def test_logout_needs_csrf_and_deletes_the_session_on_the_server(
     alice: World, client: AsyncClient, app_sessions: Sessions, settings: Settings
 ) -> None:
-    token = (await _login(client, "alice@example.com")).json()["csrf_token"]
+    token = (await login(client, "alice@example.com")).json()["csrf_token"]
     cookie = client.cookies.get(settings.session_cookie_name)
 
     assert (await client.post("/api/auth/logout")).status_code == 403
@@ -176,7 +135,7 @@ async def test_prod_cookie_uses_the_host_prefix_and_secure(
         async with AsyncClient(
             transport=transport, base_url="https://test", headers={"Sec-Fetch-Site": "same-origin"}
         ) as client:
-            response = await _login(client, "alice@example.com")
+            response = await login(client, "alice@example.com")
 
     assert response.status_code == 200
     cookie = response.headers["set-cookie"].lower()

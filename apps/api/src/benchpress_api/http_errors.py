@@ -13,6 +13,7 @@ from benchpress_api.errors import (
     InvalidCredentials,
     NotAuthenticated,
     NotFound,
+    RateLimited,
     RetryLater,
     WeakPassword,
 )
@@ -25,6 +26,7 @@ STATUS_BY_ERROR: tuple[tuple[type[DomainError], int], ...] = (
     (NotFound, 404),
     (Conflict, 409),
     (WeakPassword, 422),
+    (RateLimited, 429),
     (HashingBusy, 503),
 )
 

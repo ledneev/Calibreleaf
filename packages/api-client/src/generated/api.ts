@@ -113,8 +113,9 @@ export const getLoginUrl = () => {
 };
 
 /**
- * Order of checks (ADR-0004): Fetch Metadata (middleware), body validation, then
- * the password hash. Every failure is the same 401 invalid_credentials.
+ * Order of checks (ADR-0004), cheap to expensive: Fetch Metadata (middleware), body
+ * validation, rate limit (429, no hashing), password hash (503 if the queue is full),
+ * then the attempt is recorded. Every credential failure is the same 401.
  * @summary Login
  */
 export const login = async (

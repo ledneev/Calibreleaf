@@ -55,6 +55,12 @@ class RetryLater(DomainError):
         self.retry_after = retry_after
 
 
+class RateLimited(RetryLater):
+    """Too many failed logins for this account or IP; wait instead of a hard lockout."""
+
+    code = "rate_limited"
+
+
 class HashingBusy(RetryLater):
     """All password-hashing slots are busy and the wait queue is full or timed out."""
 
