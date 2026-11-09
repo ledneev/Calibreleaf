@@ -1,0 +1,40 @@
+"""Two organizations and three users, seeded as benchpress_app with the right context."""
+
+import uuid
+from dataclasses import dataclass
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from benchpress_api.models import Membership, Organization, User
+
+
+@dataclass(frozen=True)
+class World:
+    org_a: uuid.UUID
+    org_b: uuid.UUID
+    alice: uuid.UUID  # owner of A only
+    bob: uuid.UUID  # owner of B only
+    carol: uuid.UUID  # member of A and B
+
+
+async def seed_world(sessions: async_sessionmaker[AsyncSession]) -> World:
+    w = World(*(uuid.uuid4() for _ in range(5)))
+    async with sessions() as s, s.begin():
+        s.add_all(
+            User(id=uid, email=f"{name}@example.com", password_hash="x")
+            for uid, name in ((w.alice, "alice"), (w.bob, "bob"), (w.carol, "carol"))
+        )
+    for org_id, name, owner in ((w.org_a, "A", w.alice), (w.org_b, "B", w.bob)):
+        async with sessions() as s, s.begin():
+            # Inserting under the organization's own context exercises the INSERT policies.
+            await s.execute(text("select set_config('app.org_id', :v, true)"), {"v": str(org_id)})
+            s.add(Organization(id=org_id, name=name))
+            await s.flush()
+            s.add_all(
+                [
+                    Membership(org_id=org_id, user_id=owner, role="owner"),
+                    Membership(org_id=org_id, user_id=w.carol, role="member"),
+                ]
+            )
+    return w
