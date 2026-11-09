@@ -31,6 +31,8 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["benchpress_api"]
+# Test helper modules imported from apps/api/tests (pytest puts that dir on sys.path).
+known-local-folder = ["world"]
 
 [tool.pyright]
 include = ["apps"]

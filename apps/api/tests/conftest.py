@@ -27,6 +27,8 @@ from testcontainers.community.postgres import PostgresContainer
 from benchpress_api.db import create_engine, create_session_factory
 from benchpress_api.settings import Settings
 
+from world import World, seed_world
+
 # Keep in sync with docker-compose.yml.
 POSTGRES_IMAGE = "postgres:18-alpine"
 # Same role setup as docker-compose (ADR-0004).
@@ -152,3 +154,8 @@ async def clean_db(migrated: None, settings: Settings) -> AsyncIterator[None]:
     finally:
         await engine.dispose()
     yield
+
+
+@pytest.fixture
+async def world(clean_db: None, app_sessions: async_sessionmaker[AsyncSession]) -> World:
+    return await seed_world(app_sessions)

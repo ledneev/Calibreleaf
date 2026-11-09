@@ -5,7 +5,6 @@ context also exercises the INSERT policies.
 """
 
 import uuid
-from dataclasses import dataclass
 
 import pytest
 from sqlalchemy import delete, func, select, text, update
@@ -13,7 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from benchpress_api.errors import NotFound
-from benchpress_api.models import Membership, Organization, User
+from benchpress_api.models import Membership, Organization
 from benchpress_api.repositories import organizations
 from benchpress_api.tenancy import (
     OrgContext,
@@ -23,18 +22,11 @@ from benchpress_api.tenancy import (
     enter_user_context,
 )
 
+from world import World
+
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("clean_db")]
 
 SET_CONFIG = text("select set_config(:name, :value, true)")
-
-
-@dataclass(frozen=True)
-class World:
-    org_a: uuid.UUID
-    org_b: uuid.UUID
-    alice: uuid.UUID  # owner of A only
-    bob: uuid.UUID  # owner of B only
-    carol: uuid.UUID  # member of A and B
 
 
 async def _set(session: AsyncSession, name: str, value: uuid.UUID) -> None:
@@ -43,28 +35,6 @@ async def _set(session: AsyncSession, name: str, value: uuid.UUID) -> None:
 
 async def _count(session: AsyncSession, model: type[Organization] | type[Membership]) -> int:
     return (await session.scalar(select(func.count()).select_from(model))) or 0
-
-
-@pytest.fixture
-async def world(app_sessions: async_sessionmaker[AsyncSession]) -> World:
-    w = World(*(uuid.uuid4() for _ in range(5)))
-    async with app_sessions() as s, s.begin():
-        s.add_all(
-            User(id=uid, email=f"{name}@example.com", password_hash="x")
-            for uid, name in ((w.alice, "alice"), (w.bob, "bob"), (w.carol, "carol"))
-        )
-    for org_id, name, owner in ((w.org_a, "A", w.alice), (w.org_b, "B", w.bob)):
-        async with app_sessions() as s, s.begin():
-            await _set(s, "app.org_id", org_id)
-            s.add(Organization(id=org_id, name=name))
-            await s.flush()
-            s.add_all(
-                [
-                    Membership(org_id=org_id, user_id=owner, role="owner"),
-                    Membership(org_id=org_id, user_id=w.carol, role="member"),
-                ]
-            )
-    return w
 
 
 async def test_without_context_nothing_is_visible(
