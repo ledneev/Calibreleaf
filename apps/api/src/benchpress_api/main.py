@@ -11,6 +11,7 @@ from benchpress_api.db import (
     create_engine,
     create_session_factory,
 )
+from benchpress_api.security.csrf import FetchMetadataMiddleware
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.settings import Settings
 
@@ -46,6 +47,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.settings = app_settings
     http_errors.install(app)
+    app.add_middleware(FetchMetadataMiddleware, allowed_origin=app_settings.allowed_origin)
 
     @app.get("/health")
     async def health() -> HealthResponse:

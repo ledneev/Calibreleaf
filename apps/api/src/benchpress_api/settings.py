@@ -1,8 +1,11 @@
 from datetime import timedelta
-from typing import Literal
+from typing import Literal, Self, cast
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Placeholder for secrets in local development; rejected when environment is "prod".
+DEV_ONLY_SECRET = "dev-only-secret-do-not-use-in-production"
 
 
 class Settings(BaseSettings):
@@ -45,6 +48,31 @@ class Settings(BaseSettings):
     session_absolute_timeout: timedelta = timedelta(days=7)
     # last_seen_at is written at most this often, not on every request.
     session_touch_interval: timedelta = timedelta(minutes=5)
+
+    # The single origin the SPA and API are served from (ADR-0004, "Cookie и деплой").
+    # The default is the Vite dev server, which proxies /api.
+    allowed_origin: str = "http://localhost:5173"
+
+    # CSRF token HMAC key. Tokens are issued with the current secret only and verified
+    # against both, so a rotation keeps tokens valid until the previous one is removed.
+    csrf_secret: SecretStr = SecretStr(DEV_ONLY_SECRET)
+    csrf_previous_secret: SecretStr | None = None
+
+    @model_validator(mode="after")
+    def _no_dev_secrets_in_prod(self) -> Self:
+        if self.environment == "prod":
+            for name in ("csrf_secret",):
+                value = cast(SecretStr, getattr(self, name)).get_secret_value()
+                if value == DEV_ONLY_SECRET or len(value) < 32:
+                    raise ValueError(f"{name} must be set to a random value of 32+ chars in prod")
+        return self
+
+    @property
+    def csrf_accepted_secrets(self) -> tuple[bytes, ...]:
+        current = self.csrf_secret.get_secret_value().encode()
+        if self.csrf_previous_secret is None:
+            return (current,)
+        return (current, self.csrf_previous_secret.get_secret_value().encode())
 
     @property
     def session_cookie_name(self) -> str:

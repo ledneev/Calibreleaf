@@ -174,6 +174,16 @@ async def app(clean_db: None, settings: Settings) -> AsyncIterator[FastAPI]:
 
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    """Behaves like the SPA's browser: every request is marked same-origin."""
+    transport = ASGITransport(app=app)
+    headers = {"Sec-Fetch-Site": "same-origin"}
+    async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as http:
+        yield http
+
+
+@pytest.fixture
+async def bare_client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    """No Fetch Metadata or Origin headers unless a test adds them (CSRF tests)."""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as http:
         yield http

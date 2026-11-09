@@ -9,7 +9,8 @@ from fastapi import Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.db import DbSession
-from benchpress_api.errors import NotAuthenticated
+from benchpress_api.errors import CsrfInvalid, NotAuthenticated
+from benchpress_api.security.csrf import issue_token, verify_token
 from benchpress_api.services import sessions
 from benchpress_api.settings import Settings
 from benchpress_api.tenancy import UserContext, enter_user_context
@@ -51,6 +52,25 @@ async def current_session(request: Request, db: DbSession) -> CurrentSession:
 
 
 CurrentSessionDep = Annotated[CurrentSession, Depends(current_session)]
+
+CSRF_HEADER = "X-CSRF-Token"
+
+
+async def require_csrf_token(request: Request, current: CurrentSessionDep) -> CurrentSession:
+    """The current session, after checking the session-bound CSRF token header."""
+    settings = get_settings(request)
+    token = request.headers.get(CSRF_HEADER)
+    if not token or not verify_token(token, current.id, settings.csrf_accepted_secrets):
+        raise CsrfInvalid
+    return current
+
+
+# Every authenticated state-changing route takes this instead of CurrentSessionDep.
+CsrfProtectedSession = Annotated[CurrentSession, Depends(require_csrf_token)]
+
+
+def new_csrf_token(settings: Settings, session_id: uuid.UUID) -> str:
+    return issue_token(settings.csrf_secret.get_secret_value().encode(), session_id)
 
 
 def set_session_cookie(response: Response, token: str, settings: Settings) -> None:

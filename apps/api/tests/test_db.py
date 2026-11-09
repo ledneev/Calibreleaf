@@ -114,7 +114,7 @@ async def test_failed_commit_is_not_reported_as_success(settings: Settings) -> N
     async with app.router.lifespan_context(app):
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.post("/_test/commit")
+            response = await client.post("/_test/commit", headers={"Sec-Fetch-Site": "same-origin"})
 
     # With the default request scope the commit would run after "ok" was sent.
     assert response.status_code == 500

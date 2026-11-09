@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from benchpress_api.errors import (
     Conflict,
+    CsrfInvalid,
     DomainError,
     HashingBusy,
     NotAuthenticated,
@@ -18,6 +19,7 @@ from benchpress_api.errors import (
 # Checked in order, so subclasses must come before their bases.
 STATUS_BY_ERROR: tuple[tuple[type[DomainError], int], ...] = (
     (NotAuthenticated, 401),
+    (CsrfInvalid, 403),
     (NotFound, 404),
     (Conflict, 409),
     (WeakPassword, 422),

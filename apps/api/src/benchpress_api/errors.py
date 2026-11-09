@@ -25,6 +25,12 @@ class NotAuthenticated(DomainError):
     code = "not_authenticated"
 
 
+class CsrfInvalid(DomainError):
+    """Missing or wrong X-CSRF-Token. The SPA re-fetches /api/auth/session once and retries."""
+
+    code = "csrf_invalid"
+
+
 class WeakPassword(DomainError):
     """The new password violates the policy; `reason` says which rule (safe to show)."""
 
