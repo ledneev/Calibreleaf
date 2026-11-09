@@ -39,16 +39,20 @@ def create_engine(
     )
 
 
+# Over the current role and every role it is a member of (pg_has_role includes the role
+# itself): a granted role can be assumed with SET ROLE or inherited, so membership in an
+# owner or BYPASSRLS role is as bad as being one.
 _ROLE_CHECK = text(
     """
-    select r.rolsuper, r.rolbypassrls,
-           exists (
+    select coalesce(bool_or(g.rolsuper), false) as rolsuper,
+           coalesce(bool_or(g.rolbypassrls), false) as rolbypassrls,
+           coalesce(bool_or(exists (
                select 1 from pg_class c
                join pg_namespace n on n.oid = c.relnamespace
-               where n.nspname = 'public' and c.relowner = r.oid
-           ) as owns_relations
-    from pg_roles r
-    where r.rolname = current_user
+               where n.nspname = 'public' and c.relowner = g.oid
+           )), false) as owns_relations
+    from pg_roles g
+    where pg_has_role(current_user, g.oid, 'MEMBER')
     """
 )
 
@@ -57,7 +61,8 @@ async def assert_role_subject_to_rls(engine: AsyncEngine) -> None:
     """Refuse to run as a role that row-level security does not apply to (ADR-0004).
 
     Superusers and BYPASSRLS roles ignore policies; a table owner ignores them unless
-    FORCE ROW LEVEL SECURITY is set. Any of these would silently disable tenant isolation.
+    FORCE ROW LEVEL SECURITY is set, and can drop policies or the FORCE flag. Any of
+    these, directly or through role membership, would silently disable tenant isolation.
     """
     async with engine.connect() as conn:
         row = (await conn.execute(_ROLE_CHECK)).one()
