@@ -4,9 +4,10 @@ Exponential delay instead of a hard lockout, so nobody can lock someone else out
 after `free_failures` failures in a window, each further attempt must wait
 2^(failures - free_failures) seconds (capped) after the last failure.
 
-Counters live in Postgres, one row per (kind, key HMAC, window). They are written in
-their own transaction: a failed login rolls the request transaction back, and the
-failure must be counted anyway.
+Counters live in Postgres, one row per (kind, key HMAC, window). Every attempt is
+counted as a failure up front (`reserve`, atomically, before hashing) and given back
+when the password turns out right (`confirm_success`). They use their own short
+transactions, independent of the request transaction.
 """
 
 import hashlib
@@ -16,7 +17,7 @@ import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select, tuple_
+from sqlalchemy import delete, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -93,40 +94,49 @@ class RateLimiter:
             Key(self.ip, self._hash("ip", ip_key(ip))),
         )
 
-    async def check(self, keys: tuple[Key, ...], now: datetime) -> None:
-        """Raise `RateLimited` if any key must still wait. Also trims stale counters."""
+    async def reserve(self, keys: tuple[Key, ...], now: datetime) -> None:
+        """Count this attempt as a failure before any hashing, or raise `RateLimited`.
+
+        Check and increment happen under a row lock in one transaction, so concurrent
+        attempts queue on the counter and each sees the ones before it. Checking first
+        and recording after the hash would let a parallel burst through on one stale
+        count (security review of PR #6, HIGH-2). A rejected attempt is not counted:
+        the exception rolls the transaction back. Also trims stale counters.
+        """
         async with self._sessions() as db, db.begin():
             await self._cleanup(db, now)
             wait = timedelta()
+            # Same order for every request (account, then IP), so locks cannot deadlock.
             for key in keys:
-                row = await db.get(
-                    LoginAttempt, (key.limit.kind, key.key_hash, key.limit.window_start(now))
-                )
-                if row is not None:
-                    remaining = row.last_failure_at + key.limit.delay(row.failures) - now
-                    wait = max(wait, remaining)
-        if wait > timedelta():
-            raise RateLimited(retry_after=max(1, math.ceil(wait.total_seconds())))
-
-    async def record_failure(self, keys: tuple[Key, ...], now: datetime) -> None:
-        async with self._sessions() as db, db.begin():
-            for key in keys:
-                stmt = insert(LoginAttempt).values(
-                    kind=key.limit.kind,
-                    key_hash=key.key_hash,
-                    window_start=key.limit.window_start(now),
-                    failures=1,
-                    last_failure_at=now,
-                )
+                pk = (key.limit.kind, key.key_hash, key.limit.window_start(now))
                 await db.execute(
-                    stmt.on_conflict_do_update(
-                        index_elements=["kind", "key_hash", "window_start"],
-                        set_={"failures": LoginAttempt.failures + 1, "last_failure_at": now},
+                    insert(LoginAttempt)
+                    .values(
+                        kind=pk[0],
+                        key_hash=pk[1],
+                        window_start=pk[2],
+                        failures=0,
+                        last_failure_at=now,
                     )
+                    .on_conflict_do_nothing()
                 )
+                row = await db.get(LoginAttempt, pk, with_for_update=True, populate_existing=True)
+                if row is None:  # inserted or already present just above
+                    raise RuntimeError("login_attempts row vanished under lock")
+                delay = key.limit.delay(row.failures)
+                # Only a real delay can block: a concurrent attempt may have stamped
+                # last_failure_at a moment after this request's `now`.
+                if delay > timedelta():
+                    wait = max(wait, row.last_failure_at + delay - now)
+                row.failures += 1
+                row.last_failure_at = now
+            if wait > timedelta():
+                raise RateLimited(retry_after=max(1, math.ceil(wait.total_seconds())))
 
-    async def record_success(self, account_key: Key, now: datetime) -> None:
-        """A correct password clears the account counter; the IP counter stays."""
+    async def confirm_success(self, keys: tuple[Key, ...], now: datetime) -> None:
+        """The password was right: clear the account counter and give back the IP slot
+        reserved for this attempt."""
+        account_key, ip_key_ = keys
         async with self._sessions() as db, db.begin():
             await db.execute(
                 delete(LoginAttempt).where(
@@ -134,6 +144,15 @@ class RateLimiter:
                     LoginAttempt.key_hash == account_key.key_hash,
                 )
             )
+            current = (
+                LoginAttempt.kind == ip_key_.limit.kind,
+                LoginAttempt.key_hash == ip_key_.key_hash,
+                LoginAttempt.window_start == ip_key_.limit.window_start(now),
+            )
+            await db.execute(
+                update(LoginAttempt).where(*current).values(failures=LoginAttempt.failures - 1)
+            )
+            await db.execute(delete(LoginAttempt).where(*current, LoginAttempt.failures <= 0))
 
     async def _cleanup(self, db: AsyncSession, now: datetime) -> None:
         """Delete up to CLEANUP_BATCH counters older than the longest window."""

@@ -58,22 +58,22 @@ async def verify_password(
 ) -> Account:
     """Check a password behind the login rate limit; shared by login and re-authentication.
 
-    Order (ADR-0004): rate limit first (429 without hashing), then the hash (503 if the
-    queue is full), then the attempt is recorded. Unknown account and wrong password are
+    Order (ADR-0004): rate limit first (429 without hashing; the attempt is counted
+    atomically at this point), then the hash (503 if the queue is full), then a correct
+    password gives the attempt back. Unknown account and wrong password are
     indistinguishable: same error, and a hash is verified in both cases (the startup
     dummy hash when there is no account). `key_email` is the e-mail the rate limit is
     keyed by: what the client typed at login, the account's own at re-authentication.
     """
     now = utc_now()
     keys = limiter.keys(email=key_email, ip=ip)
-    await limiter.check(keys, now)
+    # Counted as a failure now; given back below if the password is right.
+    await limiter.reserve(keys, now)
     if account is None:
         await hasher.verify_dummy(password)
-        await limiter.record_failure(keys, now)
         raise InvalidCredentials
     result = await hasher.verify(account.password_hash, password)
     if not result.ok:
-        await limiter.record_failure(keys, now)
         raise InvalidCredentials
     if result.new_hash is not None:
         async with db() as s, s.begin():
@@ -82,7 +82,7 @@ async def verify_password(
                 .where(User.id == account.id)
                 .values(password_hash=result.new_hash, updated_at=now)
             )
-    await limiter.record_success(keys[0], now)
+    await limiter.confirm_success(keys, now)
     return account
 
 

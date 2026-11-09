@@ -11,7 +11,7 @@ import anyio
 import pytest
 from httpx import AsyncClient
 
-from world import ClientFactory, login, sign_in
+from world import ClientFactory, World, login, sign_in
 
 pytestmark = pytest.mark.anyio
 
@@ -40,6 +40,20 @@ async def test_parallel_logins_do_not_exhaust_the_pool(make_client: ClientFactor
         return (await login(client, f"nobody{i}@example.com", "wrong password 123")).status_code
 
     assert await _parallel(PARALLEL, attempt) == [401] * PARALLEL
+
+
+async def test_parallel_guesses_cannot_outrun_the_account_limit(
+    alice: World, client: AsyncClient, verify_calls: list[str]
+) -> None:
+    """HIGH-2: with 5 free failures, a burst of 7 parallel guesses gets 5 hashes, not 7."""
+
+    async def guess(_: int) -> int:
+        return (await login(client, "alice@example.com", "wrong password 123")).status_code
+
+    codes = await _parallel(7, guess)
+
+    assert codes == [401] * 5 + [429] * 2
+    assert len(verify_calls) == 5
 
 
 async def test_parallel_authenticated_reads_do_not_exhaust_the_pool(
