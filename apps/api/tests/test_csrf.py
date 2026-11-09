@@ -6,7 +6,8 @@ from httpx import AsyncClient
 from pydantic import SecretStr, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from benchpress_api.auth import CSRF_HEADER, CsrfProtectedSession, new_csrf_token, utc_now
+from benchpress_api.auth import CSRF_HEADER, CsrfProtectedSession, new_csrf_token
+from benchpress_api.clock import utc_now
 from benchpress_api.security.csrf import issue_token, verify_token
 from benchpress_api.services import sessions
 from benchpress_api.settings import Settings

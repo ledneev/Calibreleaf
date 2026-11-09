@@ -10,6 +10,7 @@ from benchpress_api.errors import (
     CsrfInvalid,
     DomainError,
     HashingBusy,
+    InvalidCredentials,
     NotAuthenticated,
     NotFound,
     RetryLater,
@@ -19,6 +20,7 @@ from benchpress_api.errors import (
 # Checked in order, so subclasses must come before their bases.
 STATUS_BY_ERROR: tuple[tuple[type[DomainError], int], ...] = (
     (NotAuthenticated, 401),
+    (InvalidCredentials, 401),
     (CsrfInvalid, 403),
     (NotFound, 404),
     (Conflict, 409),

@@ -25,6 +25,12 @@ class NotAuthenticated(DomainError):
     code = "not_authenticated"
 
 
+class InvalidCredentials(DomainError):
+    """Wrong e-mail or password; deliberately does not say which."""
+
+    code = "invalid_credentials"
+
+
 class CsrfInvalid(DomainError):
     """Missing or wrong X-CSRF-Token. The SPA re-fetches /api/auth/session once and retries."""
 

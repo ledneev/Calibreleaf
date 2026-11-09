@@ -2,26 +2,32 @@
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, cast
 
 from fastapi import Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
 from benchpress_api.errors import CsrfInvalid, NotAuthenticated
 from benchpress_api.security.csrf import issue_token, verify_token
+from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.services import sessions
 from benchpress_api.settings import Settings
 from benchpress_api.tenancy import UserContext, enter_user_context
 
 
-def utc_now() -> datetime:
-    return datetime.now(UTC)
-
-
 def get_settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
+
+
+def get_password_hasher(request: Request) -> PasswordHasher:
+    return cast(PasswordHasher, request.app.state.password_hasher)
+
+
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+HasherDep = Annotated[PasswordHasher, Depends(get_password_hasher)]
 
 
 @dataclass(frozen=True, slots=True)

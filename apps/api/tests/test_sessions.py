@@ -8,7 +8,8 @@ from pydantic import SecretStr
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from benchpress_api.auth import CurrentSessionDep, utc_now
+from benchpress_api.auth import CurrentSessionDep
+from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
 from benchpress_api.models import UserSession
 from benchpress_api.services import sessions
