@@ -31,6 +31,12 @@ def get_rate_limiter(request: Request) -> RateLimiter:
     return cast(RateLimiter, request.app.state.rate_limiter)
 
 
+def get_session_factory(request: Request) -> async_sessionmaker[AsyncSession]:
+    """For short auxiliary transactions; never use while the request transaction is open
+    on a connection (see db.get_session)."""
+    return cast(async_sessionmaker[AsyncSession], request.app.state.session_factory)
+
+
 def client_ip(request: Request) -> str | None:
     """The client address, already resolved through trusted proxies by the middleware."""
     return request.client.host if request.client else None
@@ -39,6 +45,7 @@ def client_ip(request: Request) -> str | None:
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 HasherDep = Annotated[PasswordHasher, Depends(get_password_hasher)]
 RateLimiterDep = Annotated[RateLimiter, Depends(get_rate_limiter)]
+SessionFactoryDep = Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,13 +60,14 @@ async def current_session(request: Request, db: DbSession) -> CurrentSession:
 
     The lookup and the occasional last_seen_at update run in their own short
     transaction, so the request transaction stays free of writes it did not ask for.
+    It runs before the request transaction takes a connection; `app.user_id` is then
+    applied when it does (db.get_session), so one request holds one connection at most.
     """
     settings = get_settings(request)
     token = request.cookies.get(settings.session_cookie_name)
     if not token:
         raise NotAuthenticated
-    factory = cast(async_sessionmaker[AsyncSession], request.app.state.session_factory)
-    async with factory() as s, s.begin():
+    async with get_session_factory(request)() as s, s.begin():
         row = await sessions.resolve(s, token, now=utc_now(), settings=settings)
         if row is None:
             raise NotAuthenticated

@@ -34,7 +34,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-        engine = create_engine(app_settings.database_url.get_secret_value())
+        engine = create_engine(
+            app_settings.database_url.get_secret_value(),
+            pool_size=app_settings.database_pool_size,
+            max_overflow=app_settings.database_max_overflow,
+            pool_timeout=app_settings.database_pool_timeout,
+        )
         try:
             await assert_role_subject_to_rls(engine)
             hasher = PasswordHasher(app_settings)

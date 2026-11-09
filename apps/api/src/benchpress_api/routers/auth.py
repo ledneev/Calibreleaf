@@ -11,6 +11,7 @@ from benchpress_api.auth import (
     HasherDep,
     RateLimiterDep,
     RecentlyAuthenticatedSession,
+    SessionFactoryDep,
     SettingsDep,
     clear_session_cookie,
     client_ip,
@@ -77,14 +78,23 @@ async def login(
     db: DbSession,
     hasher: HasherDep,
     limiter: RateLimiterDep,
+    factory: SessionFactoryDep,
     settings: SettingsDep,
 ) -> SessionOut:
     """Order of checks (ADR-0004), cheap to expensive: Fetch Metadata (middleware), body
     validation, rate limit (429, no hashing), password hash (503 if the queue is full),
-    then the attempt is recorded. Every credential failure is the same 401."""
+    then the attempt is recorded. Every credential failure is the same 401.
+
+    The request transaction (`db`) is first used only after the password check."""
     ip = client_ip(request)
-    user = await auth.authenticate_rate_limited(
-        db, hasher, limiter, email=body.email, password=body.password, ip=ip
+    user = await auth.verify_password(
+        factory,
+        hasher,
+        limiter,
+        account=await auth.find_by_email(factory, body.email),
+        key_email=body.email,
+        password=body.password,
+        ip=ip,
     )
     user_agent = request.headers.get("user-agent")
     created = await sessions.create(
@@ -127,14 +137,21 @@ async def reauthenticate(
     db: DbSession,
     hasher: HasherDep,
     limiter: RateLimiterDep,
+    factory: SessionFactoryDep,
 ) -> None:
     """Confirm the password of the signed-in user, opening the 15-minute window for
     sensitive actions. Same rate limit, hashing queue and CSRF checks as login."""
-    account = await users.get(db, current.user.user_id)
+    account = await auth.find_by_id(factory, current.user.user_id)
     if account is None:
         raise NotAuthenticated
-    await auth.authenticate_rate_limited(
-        db, hasher, limiter, email=account.email, password=body.password, ip=client_ip(request)
+    await auth.verify_password(
+        factory,
+        hasher,
+        limiter,
+        account=account,
+        key_email=account.email,
+        password=body.password,
+        ip=client_ip(request),
     )
     await sessions.mark_reauthenticated(db, current.id, utc_now())
 

@@ -2,14 +2,14 @@ from collections.abc import AsyncIterator
 from typing import Annotated, cast
 
 from fastapi import Depends, Request
-from sqlalchemy import MetaData, text
+from sqlalchemy import Connection, MetaData, event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Session, SessionTransaction
 
 from benchpress_api.security.csrf import SAFE_METHODS
 
@@ -27,8 +27,16 @@ class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
-def create_engine(url: str) -> AsyncEngine:
-    return create_async_engine(url, pool_pre_ping=True)
+def create_engine(
+    url: str, *, pool_size: int = 5, max_overflow: int = 10, pool_timeout: float = 30.0
+) -> AsyncEngine:
+    return create_async_engine(
+        url,
+        pool_pre_ping=True,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        pool_timeout=pool_timeout,
+    )
 
 
 _ROLE_CHECK = text(
@@ -72,18 +80,45 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
+# Keys in Session.info of a request session (see get_session).
+PENDING_SETTINGS = "benchpress.pending_settings"  # dict: set_config name -> value
+CONNECTED = "benchpress.connected"
+_READ_ONLY = "benchpress.read_only"
+
+SET_LOCAL = text("select set_config(:name, :value, true)")
+
+
+def _on_begin(session: Session, _transaction: SessionTransaction, connection: Connection) -> None:
+    """Runs when the request transaction actually takes a pooled connection."""
+    session.info[CONNECTED] = True
+    if session.info.get(_READ_ONLY):
+        # Must be the first statement of the transaction.
+        connection.execute(text("SET TRANSACTION READ ONLY"))
+    pending: dict[str, str] = session.info.get(PENDING_SETTINGS, {})
+    for name, value in pending.items():
+        connection.execute(SET_LOCAL, {"name": name, "value": value})
+    pending.clear()
+
+
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     """One session and one transaction per request, committed when the handler returns.
 
     Use it through `DbSession`, never `Depends(get_session)` directly. Services must not
     commit: tenant context is set with `set_config(..., is_local => true)` and a commit
     mid-request would silently drop it (ADR-0004).
+
+    The transaction takes a pooled connection only at its first statement; READ ONLY
+    and tenant context recorded before that are applied then (`_on_begin`). Until that
+    point the request holds no connection, so short auxiliary transactions (session
+    lookup, rate limit) never overlap it: a request holds at most one connection at a
+    time, and concurrent requests cannot exhaust the pool by waiting for a second one.
     """
     session_factory = cast(async_sessionmaker[AsyncSession], request.app.state.session_factory)
     async with session_factory() as session, session.begin():
-        if request.method in SAFE_METHODS:
-            # GET never changes state (ADR-0004); Postgres enforces it, not only a test.
-            await session.execute(text("SET TRANSACTION READ ONLY"))
+        # GET never changes state (ADR-0004); Postgres enforces it, not only a test.
+        session.info[_READ_ONLY] = request.method in SAFE_METHODS
+        session.info[PENDING_SETTINGS] = {}
+        event.listen(session.sync_session, "after_begin", _on_begin)
         yield session
 
 

@@ -1,6 +1,7 @@
 """Two organizations and three users, seeded as benchpress_app with the right context."""
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from httpx import AsyncClient, Response
@@ -10,6 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from benchpress_api.models import Membership, Organization, User
 
 PASSWORD = "correct horse battery staple"
+
+# make_client fixture: (client_ip="203.0.113.7", **setting_overrides) -> AsyncClient
+ClientFactory = Callable[..., Awaitable[AsyncClient]]
 
 
 async def login(client: AsyncClient, email: str, password: str = PASSWORD) -> Response:

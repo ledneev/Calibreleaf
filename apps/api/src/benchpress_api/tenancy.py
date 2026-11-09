@@ -14,9 +14,10 @@ import enum
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from benchpress_api.db import CONNECTED, PENDING_SETTINGS, SET_LOCAL
 from benchpress_api.errors import NotFound
 from benchpress_api.models import Membership
 
@@ -53,13 +54,16 @@ class TenantContextMissing(RuntimeError):
     """A query that must see a tenant row saw none: the context was not set. A bug, not a 404."""
 
 
-_SET_CONFIG = text("select set_config(:name, :value, true)")
-
-
 async def _set_local(session: AsyncSession, name: str, value: str) -> None:
     # is_local => true: the value lives until the end of the current transaction only,
     # so it never leaks to the next user of a pooled connection.
-    await session.execute(_SET_CONFIG, {"name": name, "value": value})
+    pending: dict[str, str] | None = session.info.get(PENDING_SETTINGS)
+    if pending is not None and not session.info.get(CONNECTED):
+        # Request session without a connection yet: applied when it takes one
+        # (db._on_begin), so setting the context does not occupy a connection early.
+        pending[name] = value
+        return
+    await session.execute(SET_LOCAL, {"name": name, "value": value})
 
 
 async def enter_user_context(session: AsyncSession, user_id: uuid.UUID) -> UserContext:

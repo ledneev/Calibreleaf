@@ -1,22 +1,17 @@
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AsyncExitStack
 from datetime import timedelta
-from typing import Any
 
 import pytest
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.clock import utc_now
-from benchpress_api.main import create_app
 from benchpress_api.models import LoginAttempt, UserSession
 from benchpress_api.security.rate_limit import CLEANUP_BATCH, Limit, ip_key
 from benchpress_api.settings import Settings
 
-from world import PASSWORD, World, login
+from world import PASSWORD, ClientFactory, World, login
 
 pytestmark = pytest.mark.anyio
 
@@ -59,28 +54,6 @@ def test_wildcard_proxy_is_rejected() -> None:
 
 
 # --- through the login endpoint -------------------------------------------------------
-
-ClientFactory = Callable[..., Awaitable[AsyncClient]]
-
-
-@pytest.fixture
-async def make_client(alice: World, settings: Settings) -> AsyncIterator[ClientFactory]:
-    """A client for an app built with setting overrides, connecting from `client_ip`."""
-    async with AsyncExitStack() as stack:
-
-        async def make(client_ip: str = "203.0.113.7", **overrides: Any) -> AsyncClient:
-            application: FastAPI = create_app(settings.model_copy(update=overrides))
-            await stack.enter_async_context(application.router.lifespan_context(application))
-            transport = ASGITransport(app=application, client=(client_ip, 40000))
-            return await stack.enter_async_context(
-                AsyncClient(
-                    transport=transport,
-                    base_url="http://test",
-                    headers={"Sec-Fetch-Site": "same-origin"},
-                )
-            )
-
-        yield make
 
 
 async def _attempts(db: Sessions) -> list[tuple[str, int]]:

@@ -28,6 +28,13 @@ class Settings(BaseSettings):
         "postgresql+asyncpg://benchpress_owner:benchpress_owner@127.0.0.1:5432/benchpress"
     )
 
+    # Connection pool of the app role. A request holds at most one pooled connection at a
+    # time (auxiliary short transactions never overlap the request transaction), so the
+    # pool bounds concurrent DB work, not concurrent requests.
+    database_pool_size: int = Field(default=10, ge=1)
+    database_max_overflow: int = Field(default=10, ge=0)
+    database_pool_timeout: float = Field(default=10.0, gt=0)
+
     # Password hashing (ADR-0004, "Пароли"). Pinned here, not taken from argon2-cffi
     # defaults, so a library upgrade cannot change them silently. argon2id, RFC 9106
     # LOW_MEMORY profile; memory cost is in KiB.

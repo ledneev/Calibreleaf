@@ -13,6 +13,7 @@ of them would pass even with broken policies. Rules:
 """
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any, cast
 
@@ -31,7 +32,7 @@ from benchpress_api.main import create_app
 from benchpress_api.security.passwords import PasswordHasher, VerifyResult
 from benchpress_api.settings import Settings
 
-from world import PASSWORD, World, seed_world, set_password_hash
+from world import PASSWORD, ClientFactory, World, seed_world, set_password_hash
 
 # Keep in sync with docker-compose.yml.
 POSTGRES_IMAGE = "postgres:18-alpine"
@@ -208,6 +209,26 @@ def verify_calls(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(hasher, "verify", spy)
     return calls
+
+
+@pytest.fixture
+async def make_client(alice: World, settings: Settings) -> AsyncIterator[ClientFactory]:
+    """A client for an app built with setting overrides, connecting from `client_ip`."""
+    async with AsyncExitStack() as stack:
+
+        async def make(client_ip: str = "203.0.113.7", **overrides: Any) -> AsyncClient:
+            application = create_app(settings.model_copy(update=overrides))
+            await stack.enter_async_context(application.router.lifespan_context(application))
+            transport = ASGITransport(app=application, client=(client_ip, 40000))
+            return await stack.enter_async_context(
+                AsyncClient(
+                    transport=transport,
+                    base_url="http://test",
+                    headers={"Sec-Fetch-Site": "same-origin"},
+                )
+            )
+
+        yield make
 
 
 @pytest.fixture
