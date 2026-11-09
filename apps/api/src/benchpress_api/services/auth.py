@@ -13,7 +13,7 @@ from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.clock import utc_now
-from benchpress_api.errors import InvalidCredentials, NotAuthenticated
+from benchpress_api.errors import HashingBusy, InvalidCredentials, NotAuthenticated
 from benchpress_api.models import User
 from benchpress_api.repositories import users
 from benchpress_api.security.passwords import PasswordHasher, check_new_password
@@ -69,10 +69,14 @@ async def verify_password(
     keys = limiter.keys(email=key_email, ip=ip)
     # Counted as a failure now; given back below if the password is right.
     await limiter.reserve(keys, now)
-    if account is None:
-        await hasher.verify_dummy(password)
-        raise InvalidCredentials
-    result = await hasher.verify(account.password_hash, password)
+    try:
+        if account is None:
+            await hasher.verify_dummy(password)
+            raise InvalidCredentials
+        result = await hasher.verify(account.password_hash, password)
+    except HashingBusy:
+        await limiter.release(keys, now)
+        raise
     if not result.ok:
         raise InvalidCredentials
     if result.new_hash is not None:

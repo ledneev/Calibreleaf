@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.auth import CSRF_HEADER
 from benchpress_api.main import create_app
-from benchpress_api.models import User, UserSession
+from benchpress_api.models import LoginAttempt, User, UserSession
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.settings import Settings
 
@@ -83,7 +83,7 @@ async def test_failures_are_indistinguishable_and_always_hash(
 
 
 async def test_full_hashing_queue_answers_503_with_retry_after(
-    alice: World, settings: Settings
+    alice: World, settings: Settings, app_sessions: Sessions
 ) -> None:
     app = create_app(settings.model_copy(update={"hash_concurrency": 1, "hash_queue_limit": 0}))
     async with app.router.lifespan_context(app):
@@ -101,6 +101,9 @@ async def test_full_hashing_queue_answers_503_with_retry_after(
     assert response.status_code == 503
     assert response.json() == {"error": {"code": "hashing_busy"}}
     assert int(response.headers["Retry-After"]) >= 1
+    # The password was never checked, so the attempt is not counted as a failure.
+    async with app_sessions() as s:
+        assert await s.scalar(select(func.count()).select_from(LoginAttempt)) == 0
 
 
 async def test_rejected_before_hashing(

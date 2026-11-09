@@ -144,15 +144,25 @@ class RateLimiter:
                     LoginAttempt.key_hash == account_key.key_hash,
                 )
             )
-            current = (
-                LoginAttempt.kind == ip_key_.limit.kind,
-                LoginAttempt.key_hash == ip_key_.key_hash,
-                LoginAttempt.window_start == ip_key_.limit.window_start(now),
-            )
-            await db.execute(
-                update(LoginAttempt).where(*current).values(failures=LoginAttempt.failures - 1)
-            )
-            await db.execute(delete(LoginAttempt).where(*current, LoginAttempt.failures <= 0))
+            await self._give_back(db, ip_key_, now)
+
+    async def release(self, keys: tuple[Key, ...], now: datetime) -> None:
+        """The password was never checked (hashing queue full): undo the reservation, so
+        server overload does not count against the user."""
+        async with self._sessions() as db, db.begin():
+            for key in keys:
+                await self._give_back(db, key, now)
+
+    async def _give_back(self, db: AsyncSession, key: Key, now: datetime) -> None:
+        current = (
+            LoginAttempt.kind == key.limit.kind,
+            LoginAttempt.key_hash == key.key_hash,
+            LoginAttempt.window_start == key.limit.window_start(now),
+        )
+        await db.execute(
+            update(LoginAttempt).where(*current).values(failures=LoginAttempt.failures - 1)
+        )
+        await db.execute(delete(LoginAttempt).where(*current, LoginAttempt.failures <= 0))
 
     async def _cleanup(self, db: AsyncSession, now: datetime) -> None:
         """Delete up to CLEANUP_BATCH counters older than the longest window."""
