@@ -81,25 +81,53 @@ def looks_like_mojibake(text: str) -> bool:
     return any(len(p.findall(text)) >= 3 for p in _MOJIBAKE_PATTERNS)
 
 
+# Arguments of the same command: stop at ; & | and line ends, so `git checkout main && ls .`
+# is not read as `git checkout .`.
+_ARGS = r"[^;&|\n]*?"
 _GIT_DESTRUCTIVE = re.compile(
-    r"\bgit\b(?:\s+-C\s+\S+)?\s+"
-    r"(?P<verb>checkout\s+(?:--(?:\s|$)|\.(?:\s|$)|-f\b|--force\b)"
+    r"\bgit\b(?:\s+-C\s+\S+)?\s+(?P<verb>"
+    # `checkout -- f`, `checkout HEAD -- f`, `checkout .`, `checkout -f main`
+    r"checkout\b" + _ARGS + r"\s(?:--(?=\s|$)|\.(?=\s|$)|-f\b|--force\b)"
+    r"|switch\b" + _ARGS + r"\s(?:-f|--force|--discard-changes)\b"
     r"|restore\b"
-    r"|reset\s+--hard\b"
-    r"|clean\s+-\w*f"
+    r"|reset\b" + _ARGS + r"\s--(?:hard|merge)\b"
+    r"|clean\b" + _ARGS + r"\s(?:-\w*f\w*|--force)\b"
     r"|stash\s+(?:drop|clear)\b)"
 )
 
+# Text that is data, not commands: quoted strings (commit messages, sed scripts, echo) and
+# heredocs that feed a commit message, a file or gh. Without this, a commit message that
+# mentions a destructive command is blocked. Still checked: a quoted string that a shell
+# runs (`bash -c '...'`, `pwsh -Command "..."`, `eval`, `iex`) and a heredoc fed to a shell.
+_QUOTED = re.compile(r"""(?P<run>(?:\s-c|\s-Command|\beval|\biex|\bInvoke-Expression)\s+)?"""
+                     r"""(?P<q>"(?:[^"\\]|\\.)*"|'[^']*')""", re.I)
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)
+_DATA_HEREDOC_LINE = re.compile(r"\bgit\s+(?:commit|tag)\b|\bcat\s*>|\bgh\b")
+
+
+def _without_data(command: str) -> str:
+    def heredoc(match: re.Match[str]) -> str:
+        line_start = command.rfind("\n", 0, match.start()) + 1
+        intro = command[line_start : match.start()]
+        return " " if _DATA_HEREDOC_LINE.search(intro) else match.group(0)
+
+    def quoted(match: re.Match[str]) -> str:
+        return match.group(0) if match.group("run") else " Q "
+
+    return _QUOTED.sub(quoted, _HEREDOC.sub(heredoc, command))
+
 
 def classify_git(command: str) -> str | None:
-    """Return 'worktree' if the command can discard uncommitted work, 'stash' if it can
-    destroy a stash, else None."""
-    match = _GIT_DESTRUCTIVE.search(command)
+    """Return 'worktree' if the command can discard uncommitted work, 'untracked' if it can
+    delete untracked files, 'stash' if it can destroy a stash, else None."""
+    match = _GIT_DESTRUCTIVE.search(_without_data(command))
     if not match:
         return None
     verb = match.group("verb")
     if verb.startswith("stash"):
         return "stash"
+    if verb.startswith("clean"):
+        return "untracked"
     if verb.startswith("restore"):
         # `git restore --staged` only touches the index.
         if "--staged" in command and "--worktree" not in command and " -W" not in command:
@@ -137,8 +165,10 @@ def exists_on_main(root: Path, rel: str) -> bool:
     return run_git(root, "cat-file", "-e", f"{ref}:{rel}").returncode == 0
 
 
-def tree_is_dirty(root: Path) -> bool:
-    result = run_git(root, "status", "--porcelain", "--untracked-files=no")
+def tree_is_dirty(root: Path, *, untracked: bool = False) -> bool:
+    """Uncommitted changes to tracked files; with `untracked`, untracked files count too."""
+    mode = "--untracked-files=normal" if untracked else "--untracked-files=no"
+    result = run_git(root, "status", "--porcelain", mode)
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
@@ -199,6 +229,13 @@ def pre_bash(data: dict, root: Path) -> int:
         print("BLOCKED: this command permanently deletes a stash. Ask the human first.",
               file=sys.stderr)
         return 2
+    if kind == "untracked":
+        if tree_is_dirty(root, untracked=True):
+            print("BLOCKED: git clean deletes untracked files and there are some. List them "
+                  "with `git clean -n` and ask the human, or remove specific files by name.",
+                  file=sys.stderr)
+            return 2
+        return 0
     if tree_is_dirty(root):
         print("BLOCKED: this git command can discard uncommitted changes and the working tree "
               "is dirty. Commit or `git stash` first, or do the experiment in a separate "

@@ -68,13 +68,36 @@ def test_clean_text_is_not_flagged() -> None:
         ("git restore --staged --worktree x.py", "worktree"),
         ("git reset --hard HEAD~1", "worktree"),
         ("git reset --soft HEAD~1", None),
-        ("git clean -fd", "worktree"),
+        ("git clean -fd", "untracked"),
         ("git clean -n", None),
         ("git stash drop", "stash"),
         ("git stash", None),
         ("git status && git checkout -- a.py", "worktree"),
         ("git -C repo checkout -- a.py", "worktree"),
         ("git commit -m 'checkout . later'", None),
+        # forms the first version missed
+        ("git checkout HEAD -- a.py", "worktree"),
+        ("git checkout main -- a.py", "worktree"),
+        ("git switch -f main", "worktree"),
+        ("git switch --discard-changes main", "worktree"),
+        ("git switch main", None),
+        ("git reset --merge", "worktree"),
+        ("git clean -d -f", "untracked"),
+        ("git clean -xfd", "untracked"),
+        ("git checkout main && ls .", None),
+        ("git checkout -- a.py; git status", "worktree"),
+        # commit messages are data, not commands
+        ('git commit -qm "a `git checkout -- <file>` discarded changes"', None),
+        ("git commit -q -F - <<'EOF'\nnever git reset --hard\nEOF", None),
+        ("cat > notes.md <<'EOF'\ngit checkout -- x\nEOF", None),
+        ("git commit -am 'never git reset --hard'", None),
+        ("sed -i 's/git clean -fd/x/' notes.md", None),
+        ("git checkout -- 'file with spaces.py'", "worktree"),
+        # ...but text a shell runs is a command
+        ("bash <<'EOF'\ngit checkout -- x\nEOF", "worktree"),
+        ("bash -c 'git checkout -- x'", "worktree"),
+        ('pwsh -Command "git reset --hard"', "worktree"),
+        ("git commit -m msg && git checkout -- a.py", "worktree"),
     ],
 )
 def test_classify_git(command: str, expected: str | None) -> None:
@@ -145,6 +168,15 @@ def test_pre_bash_blocks_destructive_git_only_when_dirty(repo: Path) -> None:
     result = run_hook("pre-bash", payload, repo)
     assert result.returncode == 2
     assert "worktree" in result.stderr or "stash" in result.stderr
+
+
+def test_pre_bash_blocks_git_clean_only_with_untracked_files(repo: Path) -> None:
+    payload = {"tool_input": {"command": "git clean -fd"}}
+    assert run_hook("pre-bash", payload, repo).returncode == 0  # nothing to delete
+    (repo / "new_work.py").write_text("y = 1\n", encoding="utf-8")
+    result = run_hook("pre-bash", payload, repo)
+    assert result.returncode == 2
+    assert "untracked" in result.stderr
 
 
 def test_post_edit_flags_mojibake_and_invalid_utf8(repo: Path) -> None:
