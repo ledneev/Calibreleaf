@@ -9,42 +9,45 @@ for, or read from stdin with `--password-stdin`.
 import argparse
 import getpass
 import sys
+import warnings
 from collections.abc import Sequence
-from typing import Annotated, TextIO
+from typing import NoReturn, TextIO
 
 import anyio
-from pydantic import AfterValidator, BaseModel, StringConstraints, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from benchpress_api.db import assert_role_subject_to_rls, create_engine, create_session_factory
 from benchpress_api.errors import EmailTaken, WeakPassword
-from benchpress_api.repositories.users import normalize_email
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.services.owners import create_owner
 from benchpress_api.settings import Settings, load_settings
+from benchpress_api.validation import DisplayName, Email
 
 EXIT_OK = 0
 EXIT_ERROR = 1
 
 
-def _check_email(value: str) -> str:
-    value = normalize_email(value)
-    local, at, domain = value.partition("@")
-    if not (at and local and domain) or "@" in domain or any(c.isspace() for c in value):
-        raise ValueError("not an e-mail address")
-    return value
-
-
 class CreateOwnerInput(BaseModel):
-    email: Annotated[
-        str, StringConstraints(min_length=3, max_length=320), AfterValidator(_check_email)
-    ]
-    org_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    email: Email
+    org_name: DisplayName
+
+
+class _Parser(argparse.ArgumentParser):
+    """Never echoes argument values: an operator who typed the password on the command
+    line must not also find it in captured stderr (deploy logs, CI)."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: error: invalid arguments, see {self.prog} --help\n")
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="benchpress")
+    # No abbreviations: `--pass` must not silently mean `--password-stdin`.
+    parser = _Parser(prog="benchpress", allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
-    owner = commands.add_parser("create-owner", help="create an organization and its first owner")
+    owner = commands.add_parser(
+        "create-owner", help="create an organization and its first owner", allow_abbrev=False
+    )
     owner.add_argument("--email", required=True)
     owner.add_argument("--org-name", required=True)
     owner.add_argument(
@@ -55,13 +58,29 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _read_password(from_stdin: bool, stdin: TextIO) -> str | None:
+class _PasswordInputError(Exception):
+    pass
+
+
+def _read_password(from_stdin: bool, stdin: TextIO) -> str:
     if from_stdin:
+        if stdin.isatty():
+            # Typed into a terminal, the password would be shown on screen.
+            raise _PasswordInputError("--password-stdin needs piped input; omit it to be prompted")
         # Only the line break is removed: spaces are part of the password.
         return stdin.readline().removesuffix("\n").removesuffix("\r")
-    password = getpass.getpass("Password: ")
-    if getpass.getpass("Repeat password: ") != password:
-        return None
+    with warnings.catch_warnings():
+        # Without a terminal getpass falls back to echoing the input, with only a warning.
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            password = getpass.getpass("Password: ")
+            repeated = getpass.getpass("Repeat password: ")
+        except getpass.GetPassWarning:
+            raise _PasswordInputError(
+                "no terminal to prompt without echo; use --password-stdin"
+            ) from None
+    if repeated != password:
+        raise _PasswordInputError("passwords do not match")
     return password
 
 
@@ -85,9 +104,10 @@ async def run(
 
     # Before the prompt: a misconfigured environment fails without asking for a password.
     app_settings = settings or load_settings()
-    password = _read_password(args.password_stdin, stdin or sys.stdin)
-    if password is None:
-        print("error: passwords do not match", file=err)
+    try:
+        password = _read_password(args.password_stdin, stdin or sys.stdin)
+    except _PasswordInputError as exc:
+        print(f"error: {exc}", file=err)
         return EXIT_ERROR
 
     engine = create_engine(app_settings.database_url.get_secret_value(), pool_size=1)

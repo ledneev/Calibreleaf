@@ -1,0 +1,48 @@
+"""Field types for user-supplied identity data, shared by the CLI and (later) the API."""
+
+import unicodedata
+from typing import Annotated
+
+from pydantic import AfterValidator, StringConstraints
+
+from benchpress_api.repositories.users import normalize_email
+
+
+def _no_invisible(value: str) -> str:
+    # Control (Cc) and format (Cf) characters: NUL fails in Postgres, newlines and bidi
+    # overrides (U+202E) let a stored name look like something else when displayed.
+    if any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
+        raise ValueError("contains control or invisible characters")
+    return value
+
+
+def _email_shape(value: str) -> str:
+    value = normalize_email(value)
+    local, at, domain = value.partition("@")
+    labels = domain.split(".")
+    if (
+        not (at and local)
+        or "@" in domain
+        or any(c.isspace() for c in value)
+        or len(labels) < 2
+        or not all(labels)
+    ):
+        raise ValueError("not an e-mail address")
+    return value
+
+
+# Normalized (strip + lower), as stored in users.email. Shape check only: whether the
+# address exists is not checked until e-mail confirmation (ADR-0004).
+Email = Annotated[
+    str,
+    StringConstraints(min_length=3, max_length=320),
+    AfterValidator(_no_invisible),
+    AfterValidator(_email_shape),
+]
+
+# A name shown to other users (organization, later project and dataset names).
+DisplayName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(_no_invisible),
+]

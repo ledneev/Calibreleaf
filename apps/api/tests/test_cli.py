@@ -1,7 +1,9 @@
 """`benchpress create-owner` (ADR-0004, "Первый пользователь"; decision R7)."""
 
+import getpass
 import io
 import logging
+import warnings
 from pathlib import Path
 
 import anyio
@@ -113,7 +115,17 @@ async def test_weak_password_is_rejected(
 
 @pytest.mark.parametrize(
     ("email", "org_name", "field"),
-    [("not-an-email", "Acme", "email"), ("a@b@c", "Acme", "email"), ("a@b.c", "   ", "org_name")],
+    [
+        ("not-an-email", "Acme", "email"),
+        ("a@b@c.d", "Acme", "email"),
+        ("a@localhost", "Acme", "email"),
+        ("a@.b", "Acme", "email"),
+        ("a\x00b@c.d", "Acme", "email"),
+        ("a@b.c", "   ", "org_name"),
+        ("a@b.c", "Acme\x00", "org_name"),
+        ("a@b.c", "Acme\nInc", "org_name"),
+        ("a@b.c", "‮emcA", "org_name"),
+    ],
 )
 async def test_invalid_input_is_rejected_before_any_change(
     settings: Settings,
@@ -131,32 +143,91 @@ async def test_invalid_input_is_rejected_before_any_change(
 
 
 async def test_password_never_reaches_output_or_logs(
-    settings: Settings, clean_db: None, caplog: pytest.LogCaptureFixture
+    settings: Settings,
+    clean_db: None,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     caplog.set_level(logging.DEBUG)
+    argv = ["create-owner", "--email", "a@b.c", "--org-name", "A", "--password-stdin"]
+    # success, weak password (too_short), e-mail taken
+    passwords = [PASSWORD, "Sh0rt-pw", "another long passphrase"]
 
-    _, out, err = await create_owner(settings)
-    _, out2, err2 = await create_owner(settings, password="short")
+    # Real stdout/stderr, no injected streams.
+    for password in passwords:
+        await cli.run(argv, settings=settings, stdin=io.StringIO(password + "\n"))
 
-    for text in (out, err, out2, err2, caplog.text):
-        assert PASSWORD not in text
-        assert "short" not in text.replace("too_short", "")
+    captured = capsys.readouterr()
+    for text in (captured.out, captured.err, caplog.text):
+        for password in passwords:
+            assert password not in text
+    assert "already exists" in captured.err
 
 
-def test_password_cannot_be_passed_in_argv() -> None:
+@pytest.mark.parametrize(
+    "argv_password",
+    [["--password", PASSWORD], [f"--password={PASSWORD}"], ["--pass", PASSWORD], [PASSWORD]],
+)
+def test_password_in_argv_is_rejected_without_echoing_it(
+    argv_password: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
     with pytest.raises(SystemExit) as exc:
-        cli.main(["create-owner", "--email", "a@b.c", "--org-name", "A", "--password", PASSWORD])
+        cli.main(["create-owner", "--email", "a@b.c", "--org-name", "A", *argv_password])
+
     assert exc.value.code == 2
+    captured = capsys.readouterr()
+    assert PASSWORD not in captured.out + captured.err
+    assert "invalid arguments" in captured.err
 
 
-async def test_prompted_passwords_must_match(
+class _Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+async def test_password_stdin_from_a_terminal_is_refused(
+    settings: Settings, clean_db: None, app_sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    err = io.StringIO()
+
+    code = await cli.run(
+        ["create-owner", "--email", "a@b.c", "--org-name", "A", "--password-stdin"],
+        settings=settings,
+        stdin=_Terminal(PASSWORD + "\n"),
+        stderr=err,
+    )
+
+    assert code == cli.EXIT_ERROR
+    assert "piped input" in err.getvalue()
+    assert await user_count(app_sessions) == 0
+
+
+def _echoing_getpass(prompt: str = "") -> str:
+    # What getpass does without a terminal: warns, then reads with echo.
+    warnings.warn("Can not control echo on the terminal.", getpass.GetPassWarning, stacklevel=2)
+    return PASSWORD
+
+
+@pytest.mark.parametrize(
+    ("answers", "message"),
+    [
+        (None, "no terminal"),
+        ([PASSWORD, PASSWORD + "!"], "do not match"),
+    ],
+)
+async def test_prompt_problems_are_errors(
     settings: Settings,
     clean_db: None,
     app_sessions: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
+    answers: list[str] | None,
+    message: str,
 ) -> None:
-    answers = iter([PASSWORD, PASSWORD + "!"])
-    monkeypatch.setattr("getpass.getpass", lambda _prompt="": next(answers))
+    if answers is None:
+        monkeypatch.setattr("getpass.getpass", _echoing_getpass)
+    else:
+        replies = iter(answers)
+        monkeypatch.setattr("getpass.getpass", lambda _prompt="": next(replies))
     err = io.StringIO()
 
     code = await cli.run(
@@ -164,7 +235,7 @@ async def test_prompted_passwords_must_match(
     )
 
     assert code == cli.EXIT_ERROR
-    assert "do not match" in err.getvalue()
+    assert message in err.getvalue()
     assert await user_count(app_sessions) == 0
 
 
