@@ -13,6 +13,7 @@ from benchpress_api.db import (
     create_session_factory,
 )
 from benchpress_api.routers import auth as auth_router
+from benchpress_api.routers import datasets as datasets_router
 from benchpress_api.routers import invitations as invitations_router
 from benchpress_api.routers import members as members_router
 from benchpress_api.routers import orgs as orgs_router
@@ -84,5 +85,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(invitations_router.public_router)
     app.include_router(members_router.router)
     app.include_router(projects_router.router)
+    app.include_router(datasets_router.router)
 
     return app

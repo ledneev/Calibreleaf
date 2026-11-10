@@ -14,8 +14,10 @@ from benchpress_api.errors import (
     Forbidden,
     HashingBusy,
     InvalidCredentials,
+    InvalidDataset,
     NotAuthenticated,
     NotFound,
+    PayloadTooLarge,
     RateLimited,
     ReauthenticationRequired,
     RetryLater,
@@ -32,6 +34,8 @@ STATUS_BY_ERROR: tuple[tuple[type[DomainError], int], ...] = (
     (NotFound, 404),
     (Conflict, 409),
     (WeakPassword, 422),
+    (InvalidDataset, 422),
+    (PayloadTooLarge, 413),
     (RateLimited, 429),
     (HashingBusy, 503),
 )
@@ -47,7 +51,7 @@ def status_for(error: DomainError) -> int:
 async def domain_error_handler(_request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, DomainError)
     body: dict[str, Any] = {"code": exc.code}
-    if isinstance(exc, WeakPassword):
+    if isinstance(exc, WeakPassword | InvalidDataset):
         body["reason"] = exc.reason
     headers = {"Retry-After": str(exc.retry_after)} if isinstance(exc, RetryLater) else None
     return JSONResponse(status_code=status_for(exc), content={"error": body}, headers=headers)

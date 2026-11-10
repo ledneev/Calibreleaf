@@ -40,6 +40,12 @@ class NameTaken(Conflict):
     code = "name_taken"
 
 
+class ProjectHasForeignDatasets(Conflict):
+    """A member may delete their own project only while it holds no one else's datasets."""
+
+    code = "project_has_foreign_datasets"
+
+
 class LastOwner(Conflict):
     """The change would leave the organization without an owner."""
 
@@ -80,6 +86,22 @@ class CsrfInvalid(DomainError):
     """Missing or wrong X-CSRF-Token. The SPA re-fetches /api/auth/session once and retries."""
 
     code = "csrf_invalid"
+
+
+class PayloadTooLarge(DomainError):
+    """The request body exceeds the limit; detected before it is parsed."""
+
+    code = "payload_too_large"
+
+
+class InvalidDataset(DomainError):
+    """The uploaded dataset breaks a rule; `reason` says which (safe to show)."""
+
+    code = "invalid_dataset"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class WeakPassword(DomainError):

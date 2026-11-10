@@ -8,9 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.db import violated_constraint
-from benchpress_api.errors import Forbidden, NameTaken, NotFound
+from benchpress_api.errors import Forbidden, NameTaken, NotFound, ProjectHasForeignDatasets
 from benchpress_api.models import Project
-from benchpress_api.repositories import projects
+from benchpress_api.repositories import datasets, projects
 from benchpress_api.tenancy import OrgContext, Role
 
 _NAME_UNIQUE = "uq_projects_org_id_name"
@@ -77,7 +77,14 @@ async def update(
 
 
 async def delete(db: AsyncSession, ctx: OrgContext, project_id: uuid.UUID) -> None:
+    """Deleting a project deletes its datasets (cascade). An admin/owner may do that to
+    anyone's; the author, as a member, only while every dataset in it is their own
+    (projects decision 5), or a member could delete others' datasets through it."""
     project = await get(db, ctx, project_id)
     if not can_modify(ctx, project.created_by):
         raise Forbidden
+    if not ctx.role.at_least(Role.ADMIN) and await datasets.has_datasets_not_by(
+        db, ctx, project_id, ctx.user_id
+    ):
+        raise ProjectHasForeignDatasets
     await projects.delete_one(db, ctx, project_id)

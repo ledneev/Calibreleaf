@@ -62,6 +62,12 @@ class Settings(BaseSettings):
     # Invitations (ADR-0004, "Регистрация: только по приглашениям"): single use, this long.
     invitation_ttl: timedelta = timedelta(days=7)
 
+    # Dataset upload limits (ADR-0005). The body size is checked before parsing.
+    dataset_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1)
+    dataset_max_rows: int = Field(default=10_000, ge=1)
+    dataset_max_columns: int = Field(default=100, ge=1)
+    dataset_max_value_chars: int = Field(default=65_536, ge=1)
+
     # The single origin the SPA and API are served from (ADR-0004, "Cookie и деплой").
     # The default is the Vite dev server, which proxies /api.
     allowed_origin: str = "http://localhost:5173"

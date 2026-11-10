@@ -61,3 +61,10 @@ Description = Annotated[
     StringConstraints(strip_whitespace=True, max_length=2000),
     AfterValidator(_no_invisible_except_line_breaks),
 ]
+
+# A dataset column (a key of an item object).
+ColumnName = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=100),
+    AfterValidator(_no_invisible),
+]

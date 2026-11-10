@@ -1,0 +1,297 @@
+"""Datasets API: upload with limits checked before parsing, list, items, delete (R9, R10, R13).
+
+World in org A: alice owner, carol member. bob is the owner of B only.
+"""
+
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
+
+import pytest
+from fastapi.routing import APIRoute, iter_route_contexts
+from httpx import AsyncClient, Response
+
+from benchpress_api.main import create_app
+from benchpress_api.org_access import MEMBERSHIP_CHECKS
+from benchpress_api.routers.datasets import read_upload
+from benchpress_api.settings import Settings
+
+from world import World, sign_in
+
+pytestmark = pytest.mark.anyio
+
+ITEMS: list[dict[str, Any]] = [
+    {"question": "2+2?", "expected": "4", "weight": 1, "hard": False},
+    {"question": "Capital of France?", "expected": "Paris", "score": 0.5, "note": None},
+]
+
+
+def org(world: World, *rest: str) -> str:
+    return "/".join([f"/api/orgs/{world.org_a}", *rest])
+
+
+async def new_project(
+    client: AsyncClient, world: World, headers: dict[str, str], name: str = "P"
+) -> str:
+    response = await client.post(org(world, "projects"), json={"name": name}, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def upload(
+    client: AsyncClient,
+    world: World,
+    headers: dict[str, str],
+    project_id: str,
+    name: str = "Golden set",
+    items: list[dict[str, Any]] | None = None,
+) -> Response:
+    return await client.post(
+        org(world, "projects", project_id, "datasets"),
+        json={"name": name, "items": ITEMS if items is None else items},
+        headers=headers,
+    )
+
+
+async def test_upload_list_and_read_items(everyone: World, client: AsyncClient) -> None:
+    headers = await sign_in(client, "carol@example.com")  # members upload
+    project = await new_project(client, everyone, headers)
+
+    response = await upload(client, everyone, headers, project)
+
+    assert response.status_code == 201, response.text
+    dataset = response.json()
+    assert (dataset["row_count"], dataset["created_by"]) == (2, str(everyone.carol))
+    # Union of keys, in first-seen order.
+    assert dataset["columns"] == ["question", "expected", "weight", "hard", "score", "note"]
+    listed = (await client.get(org(everyone, "projects", project, "datasets"))).json()
+    assert [d["id"] for d in listed] == [dataset["id"]]
+    page = (await client.get(org(everyone, "datasets", dataset["id"], "items"))).json()
+    # Types survive the round trip: false stays false, null stays null, 1 stays 1.
+    assert page["items"] == ITEMS
+    assert page["dataset"] == dataset
+
+
+async def test_items_are_paged_in_upload_order(everyone: World, client: AsyncClient) -> None:
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, headers)
+    items = [{"n": i} for i in range(7)]
+    dataset = (await upload(client, everyone, headers, project, items=items)).json()
+    url = org(everyone, "datasets", dataset["id"], "items")
+
+    page = (await client.get(url, params={"offset": 2, "limit": 3})).json()
+
+    assert (page["offset"], page["items"]) == (2, [{"n": 2}, {"n": 3}, {"n": 4}])
+    assert (await client.get(url, params={"limit": 101})).status_code == 422
+    assert (await client.get(url, params={"offset": -1})).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        [],  # at least one item
+        [{"nested": {"a": 1}}],  # scalars only
+        [{"list": [1, 2]}],
+        [{"": "empty column name"}],
+        [{"x" * 101: "column name too long"}],
+        [{"bidi‮": "invisible character in a column name"}],
+        ["not an object"],
+    ],
+)
+async def test_shape_errors_are_422(everyone: World, client: AsyncClient, items: list[Any]) -> None:
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, headers)
+
+    response = await upload(client, everyone, headers, project, items=items)
+
+    assert response.status_code == 422
+    assert "detail" in response.json()
+
+
+@pytest.fixture
+async def limited(
+    alice: World, make_client: Callable[..., Awaitable[AsyncClient]]
+) -> tuple[AsyncClient, dict[str, str], str]:
+    """A client of an app with tiny dataset limits, signed in as alice, with a project."""
+    client = await make_client(
+        dataset_max_bytes=2000,
+        dataset_max_rows=3,
+        dataset_max_columns=2,
+        dataset_max_value_chars=10,
+    )
+    headers = await sign_in(client, "alice@example.com")
+    return client, headers, await new_project(client, alice, headers)
+
+
+@pytest.mark.parametrize(
+    ("items", "reason"),
+    [
+        ([{"a": 1}] * 4, "too_many_rows"),
+        ([{"a": 1, "b": 2}, {"c": 3}], "too_many_columns"),
+        ([{"a": "x" * 11}], "value_too_long"),
+        ([{"a": "nul\x00inside"}], "nul_character"),
+    ],
+)
+async def test_limits_have_a_reason(
+    alice: World,
+    limited: tuple[AsyncClient, dict[str, str], str],
+    items: list[dict[str, Any]],
+    reason: str,
+) -> None:
+    client, headers, project = limited
+
+    response = await upload(client, alice, headers, project, items=items)
+
+    assert response.status_code == 422
+    assert response.json() == {"error": {"code": "invalid_dataset", "reason": reason}}
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        (b'{"name": "n", "items": [{"a": NaN}]}', "non_finite_number"),
+        (b'{"name": "n", "items": [{"a": 1e999}]}', "non_finite_number"),
+        (b'{"name": "n", "items": [', "not_json"),
+        (b"\xff\xfe", "not_json"),
+    ],
+)
+async def test_raw_bodies_postgres_cannot_store(
+    alice: World, limited: tuple[AsyncClient, dict[str, str], str], raw: bytes, reason: str
+) -> None:
+    client, headers, project = limited
+
+    response = await client.post(
+        org(alice, "projects", project, "datasets"),
+        content=raw,
+        headers={**headers, "Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"error": {"code": "invalid_dataset", "reason": reason}}
+
+
+async def test_body_over_the_limit_is_413_before_parsing(
+    alice: World, limited: tuple[AsyncClient, dict[str, str], str]
+) -> None:
+    client, headers, project = limited
+    url = org(alice, "projects", project, "datasets")
+    # Not even valid JSON: rejected by size alone, it is never parsed.
+    too_big = b"{" + b"x" * 3000
+
+    declared = await client.post(url, content=too_big, headers=headers)
+
+    async def chunks() -> AsyncIterator[bytes]:  # no Content-Length: the bytes read count
+        for _ in range(30):
+            yield b"x" * 100
+
+    streamed = await client.post(url, content=chunks(), headers=headers)
+
+    for response in (declared, streamed):
+        assert response.status_code == 413
+        assert response.json() == {"error": {"code": "payload_too_large"}}
+
+
+async def test_dataset_names_are_unique_per_project_ignoring_case(
+    everyone: World, client: AsyncClient
+) -> None:
+    headers = await sign_in(client, "alice@example.com")
+    first = await new_project(client, everyone, headers, "P1")
+    second = await new_project(client, everyone, headers, "P2")
+    assert (await upload(client, everyone, headers, first, name="Set")).status_code == 201
+
+    duplicate = await upload(client, everyone, headers, first, name="SET")
+    elsewhere = await upload(client, everyone, headers, second, name="SET")
+
+    assert duplicate.status_code == 409
+    assert duplicate.json() == {"error": {"code": "name_taken"}}
+    assert elsewhere.status_code == 201
+
+
+async def test_other_organizations_get_404(
+    everyone: World, client: AsyncClient, other_client: AsyncClient
+) -> None:
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, headers)
+    dataset = (await upload(client, everyone, headers, project)).json()
+    bob = await sign_in(other_client, "bob@example.com")
+    in_b = f"/api/orgs/{everyone.org_b}"
+
+    assert (await upload(other_client, everyone, bob, project)).status_code == 404  # not in A
+    b_upload = await other_client.post(
+        f"{in_b}/projects/{project}/datasets", json={"name": "x", "items": ITEMS}, headers=bob
+    )
+    assert b_upload.status_code == 404  # A's project under B's path
+    for path in (f"{in_b}/datasets/{dataset['id']}", f"{in_b}/datasets/{dataset['id']}/items"):
+        assert (await other_client.get(path)).status_code == 404
+    deleted = await other_client.delete(f"{in_b}/datasets/{dataset['id']}", headers=bob)
+    assert deleted.status_code == 404
+    missing = await client.get(org(everyone, "projects", str(uuid.uuid4()), "datasets"))
+    assert missing.status_code == 404
+
+
+async def test_delete_follows_r13(
+    everyone: World, client: AsyncClient, other_client: AsyncClient
+) -> None:
+    owner = await sign_in(client, "alice@example.com")
+    member = await sign_in(other_client, "carol@example.com")
+    project = await new_project(client, everyone, owner)
+    alices = (await upload(client, everyone, owner, project, name="Alice's")).json()
+    carols = (await upload(other_client, everyone, member, project, name="Carol's")).json()
+
+    assert (
+        await other_client.delete(org(everyone, "datasets", alices["id"]), headers=member)
+    ).status_code == 403
+    assert (
+        await other_client.delete(org(everyone, "datasets", carols["id"]), headers=member)
+    ).status_code == 204
+    assert (await client.get(org(everyone, "datasets", carols["id"], "items"))).status_code == 404
+    # The owner deletes anyone's.
+    assert (
+        await client.delete(org(everyone, "datasets", alices["id"]), headers=owner)
+    ).status_code == 204
+
+
+async def test_member_deletes_own_project_only_without_foreign_datasets(
+    everyone: World, client: AsyncClient, other_client: AsyncClient
+) -> None:
+    owner = await sign_in(client, "alice@example.com")
+    member = await sign_in(other_client, "carol@example.com")
+    project = await new_project(other_client, everyone, member, "Carol's project")
+    await upload(other_client, everyone, member, project, name="Mine")
+    alices = (await upload(client, everyone, owner, project, name="Alice's")).json()
+    target = org(everyone, "projects", project)
+
+    refused = await other_client.delete(target, headers=member)
+
+    assert refused.status_code == 409
+    assert refused.json() == {"error": {"code": "project_has_foreign_datasets"}}
+    await client.delete(org(everyone, "datasets", alices["id"]), headers=owner)
+    assert (await other_client.delete(target, headers=member)).status_code == 204
+
+
+async def test_admin_or_owner_deletes_a_project_with_anyones_datasets(
+    everyone: World, client: AsyncClient, other_client: AsyncClient
+) -> None:
+    owner = await sign_in(client, "alice@example.com")
+    member = await sign_in(other_client, "carol@example.com")
+    project = await new_project(other_client, everyone, member, "Carol's project")
+    dataset = (await upload(other_client, everyone, member, project)).json()
+
+    assert (
+        await client.delete(org(everyone, "projects", project), headers=owner)
+    ).status_code == 204
+    assert (await client.get(org(everyone, "datasets", dataset["id"]))).status_code == 404
+
+
+def test_upload_body_is_read_before_the_membership_check() -> None:
+    # The membership check opens the request transaction (a pooled connection); a slow
+    # 10 MB upload must not hold one while it arrives.
+    (route,) = [
+        ctx.original_route
+        for ctx in iter_route_contexts(create_app(Settings(environment="dev")).routes)
+        if isinstance(ctx.original_route, APIRoute) and ctx.name == "upload_dataset"
+    ]
+    calls = [d.call for d in route.dependant.dependencies]
+    body_at = calls.index(read_upload)
+    member_at = next(i for i, call in enumerate(calls) if call in MEMBERSHIP_CHECKS)
+    assert body_at < member_at
