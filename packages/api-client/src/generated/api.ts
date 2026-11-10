@@ -116,6 +116,13 @@ export interface LoginRequest {
   password: string;
 }
 
+export interface MemberOut {
+  user_id: string;
+  email: string;
+  role: Role;
+  joined_at: string;
+}
+
 export interface MyOrganization {
   id: string;
   name: string;
@@ -134,6 +141,10 @@ export interface PasswordRequest {
    * @maxLength 128
    */
   password: string;
+}
+
+export interface RoleIn {
+  role: Role;
 }
 
 export interface SessionInfo {
@@ -962,4 +973,197 @@ export const acceptInvitation = async (
 
   const data: acceptInvitationResponse["data"] = body ? JSON.parse(body) : {};
   return { data, status: res.status, headers: res.headers } as acceptInvitationResponse;
+};
+
+export type listMembersResponse200 = {
+  data: MemberOut[];
+  status: 200;
+};
+
+export type listMembersResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type listMembersResponseSuccess = listMembersResponse200 & {
+  headers: Headers;
+};
+export type listMembersResponseError = listMembersResponse422 & {
+  headers: Headers;
+};
+
+export type listMembersResponse = listMembersResponseSuccess | listMembersResponseError;
+
+export const getListMembersUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}/members`;
+};
+
+/**
+ * @summary List Members
+ */
+export const listMembers = async (
+  orgId: string,
+  options?: RequestInit,
+): Promise<listMembersResponse> => {
+  const res = await fetch(getListMembersUrl(orgId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listMembersResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as listMembersResponse;
+};
+
+export type changeMemberRoleResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type changeMemberRoleResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type changeMemberRoleResponseSuccess = changeMemberRoleResponse204 & {
+  headers: Headers;
+};
+export type changeMemberRoleResponseError = changeMemberRoleResponse422 & {
+  headers: Headers;
+};
+
+export type changeMemberRoleResponse =
+  changeMemberRoleResponseSuccess | changeMemberRoleResponseError;
+
+export const getChangeMemberRoleUrl = (orgId: string, userId: string) => {
+  return `/api/orgs/${orgId}/members/${userId}`;
+};
+
+/**
+ * Sensitive: needs a password entered within the re-authentication window.
+ * @summary Change Member Role
+ */
+export const changeMemberRole = async (
+  orgId: string,
+  userId: string,
+  roleIn: RoleIn,
+  options?: RequestInit,
+): Promise<changeMemberRoleResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getChangeMemberRoleUrl(orgId, userId), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(roleIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: changeMemberRoleResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as changeMemberRoleResponse;
+};
+
+export type removeMemberResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type removeMemberResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type removeMemberResponseSuccess = removeMemberResponse204 & {
+  headers: Headers;
+};
+export type removeMemberResponseError = removeMemberResponse422 & {
+  headers: Headers;
+};
+
+export type removeMemberResponse = removeMemberResponseSuccess | removeMemberResponseError;
+
+export const getRemoveMemberUrl = (orgId: string, userId: string) => {
+  return `/api/orgs/${orgId}/members/${userId}`;
+};
+
+/**
+ * Sensitive: needs a password entered within the re-authentication window.
+ * @summary Remove Member
+ */
+export const removeMember = async (
+  orgId: string,
+  userId: string,
+  options?: RequestInit,
+): Promise<removeMemberResponse> => {
+  const res = await fetch(getRemoveMemberUrl(orgId, userId), {
+    ...options,
+    method: "DELETE",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: removeMemberResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as removeMemberResponse;
+};
+
+export type leaveOrganizationResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type leaveOrganizationResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type leaveOrganizationResponseSuccess = leaveOrganizationResponse204 & {
+  headers: Headers;
+};
+export type leaveOrganizationResponseError = leaveOrganizationResponse422 & {
+  headers: Headers;
+};
+
+export type leaveOrganizationResponse =
+  leaveOrganizationResponseSuccess | leaveOrganizationResponseError;
+
+export const getLeaveOrganizationUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}/leave`;
+};
+
+/**
+ * The last owner cannot leave (409 last_owner): hand ownership over first.
+ * @summary Leave Organization
+ */
+export const leaveOrganization = async (
+  orgId: string,
+  options?: RequestInit,
+): Promise<leaveOrganizationResponse> => {
+  const res = await fetch(getLeaveOrganizationUrl(orgId), {
+    ...options,
+    method: "POST",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: leaveOrganizationResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as leaveOrganizationResponse;
 };

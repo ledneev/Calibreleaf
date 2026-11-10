@@ -34,6 +34,12 @@ class InvitationEmailMismatch(Conflict):
     code = "invitation_email_mismatch"
 
 
+class LastOwner(Conflict):
+    """The change would leave the organization without an owner."""
+
+    code = "last_owner"
+
+
 class AlreadyMember(Conflict):
     """The invited e-mail already belongs to a member of the organization."""
 

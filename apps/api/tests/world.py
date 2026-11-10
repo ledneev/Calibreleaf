@@ -99,3 +99,12 @@ def token_of(link: str) -> str:
     fragment = urlsplit(link).fragment
     assert fragment.startswith("token=")
     return fragment.removeprefix("token=")
+
+
+async def add_member(
+    sessions: async_sessionmaker[AsyncSession], org_id: uuid.UUID, user_id: uuid.UUID, role: str
+) -> None:
+    """Add a membership directly, under the organization's own context."""
+    async with sessions() as s, s.begin():
+        await s.execute(text("select set_config('app.org_id', :v, true)"), {"v": str(org_id)})
+        s.add(Membership(org_id=org_id, user_id=user_id, role=role))
