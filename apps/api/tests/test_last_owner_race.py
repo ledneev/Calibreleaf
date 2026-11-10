@@ -14,13 +14,13 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from benchpress_api.errors import LastOwner
+from benchpress_api.errors import Forbidden, LastOwner
 from benchpress_api.models import Membership
 from benchpress_api.repositories import organizations
 from benchpress_api.services import members
 from benchpress_api.tenancy import OrgContext, Role, enter_org_context, enter_user_context
 
-from world import World, add_member
+from world import World, add_member, set_role
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("clean_db")]
 
@@ -77,3 +77,39 @@ async def test_concurrent_demotion_of_the_last_two_owners(
         # Without the lock both pass and the organization is left without an owner.
         assert outcomes == ["ok", "ok"]
         assert await _owners_of_a(app_sessions, world) == 0
+
+
+@pytest.mark.parametrize("action", ["remove", "promote"])
+async def test_an_actor_demoted_while_waiting_for_the_lock_is_refused(
+    world: World,
+    app_sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    # Security review of PR #11, L2: the permission check with the roles read under the
+    # lock. carol passes the pre-lock check as admin, is demoted to member while waiting,
+    # and must then be refused.
+    await set_role(app_sessions, world.org_a, world.carol, "admin")
+    await add_member(app_sessions, world.org_a, world.bob, "member")
+    original_lock: Callable[[AsyncSession, OrgContext], Awaitable[None]] = organizations.lock
+
+    async def demote_carol_then_lock(db: AsyncSession, ctx: OrgContext) -> None:
+        await set_role(app_sessions, world.org_a, world.carol, "member")  # committed
+        await original_lock(db, ctx)
+
+    monkeypatch.setattr(organizations, "lock", demote_carol_then_lock)
+
+    with pytest.raises(Forbidden):
+        async with app_sessions() as s, s.begin():
+            user = await enter_user_context(s, world.carol)
+            ctx = await enter_org_context(s, user, world.org_a)
+            assert ctx.role is Role.ADMIN  # as the request saw it
+            if action == "remove":
+                await members.remove(s, ctx, world.bob)
+            else:
+                await members.change_role(s, ctx, world.bob, Role.ADMIN)
+
+    async with app_sessions() as s, s.begin():
+        await s.execute(text("select set_config('app.org_id', :v, true)"), {"v": str(world.org_a)})
+        role = await s.scalar(select(Membership.role).where(Membership.user_id == world.bob))
+    assert role == "member"
