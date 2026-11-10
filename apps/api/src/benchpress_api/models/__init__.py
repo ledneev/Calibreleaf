@@ -1,6 +1,7 @@
 """ORM models. Importing this package registers every table on `Base.metadata`."""
 
 from benchpress_api.db import Base
+from benchpress_api.models.dataset import Dataset, DatasetItem
 from benchpress_api.models.invitation import Invitation
 from benchpress_api.models.login_attempt import LoginAttempt
 from benchpress_api.models.membership import Membership
@@ -14,6 +15,8 @@ from benchpress_api.models.user_session import UserSession
 metadata = Base.metadata
 
 __all__ = [
+    "Dataset",
+    "DatasetItem",
     "Invitation",
     "LoginAttempt",
     "Membership",
