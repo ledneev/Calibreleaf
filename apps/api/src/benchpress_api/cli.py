@@ -4,6 +4,9 @@
 пользователь"). It connects as `benchpress_app`, under the same row-level security as
 the API. The password is never taken from argv (shell history, `ps`): it is prompted
 for, or read from stdin with `--password-stdin`.
+
+`serve` runs the API. It is the only supported way to start it, in prod too: it turns
+off uvicorn's own proxy-header handling (ADR-0004, "IP клиента за reverse proxy").
 """
 
 import argparse
@@ -11,9 +14,10 @@ import getpass
 import sys
 import warnings
 from collections.abc import Sequence
-from typing import NoReturn, TextIO
+from typing import Any, NoReturn, TextIO
 
 import anyio
+import uvicorn
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -26,6 +30,8 @@ from benchpress_api.validation import DisplayName, Email
 
 EXIT_OK = 0
 EXIT_ERROR = 1
+
+APP = "benchpress_api.main:create_app"
 
 
 class CreateOwnerInput(BaseModel):
@@ -56,7 +62,31 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="read the password from the first line of stdin instead of prompting",
     )
+    server = commands.add_parser("serve", help="run the API server", allow_abbrev=False)
+    server.add_argument("--host", default="127.0.0.1")
+    server.add_argument("--port", type=int, default=8000)
+    server.add_argument("--reload", action="store_true", help="restart on code changes (dev)")
     return parser
+
+
+def uvicorn_options(*, host: str, port: int, reload: bool) -> dict[str, Any]:
+    return {
+        "app": APP,
+        "factory": True,
+        "host": host,
+        "port": port,
+        "reload": reload,
+        # The app applies X-Forwarded-For itself, trusting only the proxies listed in
+        # BENCHPRESS_FORWARDED_ALLOW_IPS ('*' rejected). uvicorn's own handling is on by
+        # default and trusts FORWARDED_ALLOW_IPS from the environment, '*' included,
+        # which would let any client forge its address past that validation.
+        "proxy_headers": False,
+    }
+
+
+def serve(args: argparse.Namespace) -> int:
+    uvicorn.run(**uvicorn_options(host=args.host, port=args.port, reload=args.reload))
+    return EXIT_OK
 
 
 class _PasswordInputError(Exception):
@@ -93,8 +123,21 @@ async def run(
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
-    """The command itself; `main` is its synchronous entry point. Returns the exit code."""
+    """`create-owner` from inside a running event loop. Returns the exit code."""
     args = _parser().parse_args(argv)
+    if args.command != "create-owner":
+        raise ValueError(f"{args.command} cannot run inside an event loop; use main()")
+    return await _create_owner(args, settings=settings, stdin=stdin, stdout=stdout, stderr=stderr)
+
+
+async def _create_owner(
+    args: argparse.Namespace,
+    *,
+    settings: Settings | None = None,
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
     out, err = stdout or sys.stdout, stderr or sys.stderr
     try:
         data = CreateOwnerInput(email=args.email, org_name=args.org_name)
@@ -139,7 +182,11 @@ async def run(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    return anyio.run(lambda: run(argv))
+    args = _parser().parse_args(argv)
+    if args.command == "serve":
+        # uvicorn starts its own event loop.
+        return serve(args)
+    return anyio.run(lambda: _create_owner(args))
 
 
 if __name__ == "__main__":

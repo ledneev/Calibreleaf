@@ -18,14 +18,16 @@ uv run alembic -c apps/api/alembic.ini upgrade head
 export BENCHPRESS_ENVIRONMENT=dev   # required; PowerShell: $env:BENCHPRESS_ENVIRONMENT="dev"
 uv run benchpress create-owner --email you@example.com --org-name Acme
                                     # first organization and its owner; prompts for a password
-uv run uvicorn benchpress_api.main:create_app --factory --reload --no-proxy-headers
-                                    # http://localhost:8000/health
+uv run benchpress serve --reload    # http://localhost:8000/health
 pnpm --filter web dev               # http://localhost:5173
 ```
 
 `BENCHPRESS_ENVIRONMENT=prod` additionally requires `BENCHPRESS_CSRF_SECRET`,
 `BENCHPRESS_RATE_LIMIT_KEY_SECRET` (random, 32+ chars) and an `https://`
-`BENCHPRESS_ALLOWED_ORIGIN`; the app refuses to start otherwise.
+`BENCHPRESS_ALLOWED_ORIGIN`; the app refuses to start otherwise. Run the API with
+`benchpress serve` in every environment, never plain `uvicorn`: it turns off uvicorn's own
+proxy-header handling, and the app applies `X-Forwarded-For` itself from
+`BENCHPRESS_FORWARDED_ALLOW_IPS` (ADR-0004).
 
 There is no sign-up: the first account is created on the server with `create-owner`
 (the password is never accepted in argv; `--password-stdin` reads it from stdin for

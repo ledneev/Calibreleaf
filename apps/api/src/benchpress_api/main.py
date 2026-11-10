@@ -30,7 +30,7 @@ class HealthResponse(BaseModel):
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    """Application factory; run with `uvicorn benchpress_api.main:create_app --factory`.
+    """Application factory; run it with `benchpress serve` (cli.py), not plain uvicorn.
 
     There is no module-level app: importing this module must not read the environment,
     which is required (BENCHPRESS_ENVIRONMENT has no default).

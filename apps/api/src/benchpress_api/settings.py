@@ -79,7 +79,7 @@ class Settings(BaseSettings):
     login_max_delay: timedelta = timedelta(minutes=15)
 
     # Reverse proxies whose X-Forwarded-For is trusted (ADR-0004, "IP клиента за reverse
-    # proxy"). Applied by the app itself; run uvicorn with --no-proxy-headers.
+    # proxy"). Applied by the app itself; `benchpress serve` keeps uvicorn's handling off.
     forwarded_allow_ips: list[str] = Field(default_factory=lambda: ["127.0.0.1", "::1"])
 
     @field_validator("forwarded_allow_ips")
