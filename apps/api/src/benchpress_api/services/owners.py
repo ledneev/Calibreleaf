@@ -42,10 +42,10 @@ async def create_owner(
             raise EmailTaken
     password_hash = await hasher.hash(password)
 
-    org_id, user_id = uuid.uuid4(), uuid.uuid4()
+    user_id = uuid.uuid4()
     try:
         async with sessions() as db, db.begin():
-            await enter_new_org_context(db, org_id)
+            org_id = await enter_new_org_context(db)
             db.add(User(id=user_id, email=email, password_hash=password_hash))
             db.add(Organization(id=org_id, name=org_name))
             await db.flush()

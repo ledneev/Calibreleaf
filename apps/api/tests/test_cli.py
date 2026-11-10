@@ -2,6 +2,7 @@
 
 import io
 import logging
+from pathlib import Path
 
 import anyio
 import pytest
@@ -9,6 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+import benchpress_api
 from benchpress_api import cli
 from benchpress_api.models import User
 from benchpress_api.settings import Settings
@@ -164,3 +166,14 @@ async def test_prompted_passwords_must_match(
     assert code == cli.EXIT_ERROR
     assert "do not match" in err.getvalue()
     assert await user_count(app_sessions) == 0
+
+
+def test_new_org_context_is_used_only_by_the_owner_service() -> None:
+    # It sets app.org_id without a membership check; request code must never reach it.
+    package = Path(benchpress_api.__file__).parent
+    referencing = sorted(
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*.py")
+        if "enter_new_org_context" in path.read_text(encoding="utf-8")
+    )
+    assert referencing == ["services/owners.py", "tenancy.py"]
