@@ -6,22 +6,29 @@ description: "Write an ADR or a development-journal entry in this repo: sourced,
 # ADRs and journal
 
 Follow the conventions already used in `docs/adr/` and `docs/journal.md`.
-Language: the existing ADRs and the journal are written in Russian, so write new ones in
-Russian too (CLAUDE.md asks for English docs; the user has not changed these two yet).
-Identifiers, commands and code stay as they are.
+Language (CLAUDE.md: docs in English, except docs/journal which may be Russian):
+- New ADRs (0005 onward) are written in English.
+- ADR-0001..0004 are still in Russian. Do not translate them piecemeal: edits to them
+  (e.g. ADR-0004 revisions in step г) stay in Russian for now. All four are translated in
+  one docs-only PR at the end of stage 1, before the repository is shown to anyone.
+- `docs/journal.md` stays in Russian: working notes. English text for the README or an
+  article is written from it later, not by translating it line by line.
+- Identifiers, commands and code stay as they are.
 
 ## ADR (`docs/adr/NNNN-slug.md`, next free number; 0001–0004 exist)
 Header, as in the existing ADRs:
 ```
-# ADR-NNNN: <заголовок>
+# ADR-NNNN: <title>
 
-Статус: <статус>
-Дата: YYYY-MM-DD (на какую дату сверены факты)
+Status: <status>
+Date: YYYY-MM-DD (the date facts were checked against)
 ```
-Sections (Russian headings used so far): `## Контекст`, `## Что проверено` (optional),
-`## Варианты` (or `## Рассмотрено`; each rejected option with the reason), `## Решение`,
-`## Последствия`, `## Вне объёма ...`, `## Источники` (numbered list, cited in the
-text as `[N]`).
+(0001..0004 use `Статус:` / `Дата:`.)
+Sections, in English for new ADRs (the Russian headings of 0001..0004 in brackets):
+`## Context` (Контекст), `## What was verified` (Что проверено, optional), `## Options`
+(Варианты / Рассмотрено; each rejected option with the reason), `## Decision` (Решение),
+`## Consequences` (Последствия), `## Out of scope` (Вне объёма), `## Sources` (Источники;
+numbered list, cited in the text as `[N]`).
 
 Rules:
 - Facts about libraries, versions, maintenance status or security behaviour come from
@@ -30,9 +37,10 @@ Rules:
 - Decisions the human must take are listed explicitly with a recommendation.
 - Pin parameters explicitly (do not rely on library defaults) and state why.
 - When the implementation deviates from an accepted ADR, update the ADR in the same PR
-  and mark the changed paragraph `(ревизия YYYY-MM-DD, ...)`, as in ADR-0004.
-- Status values in use: `принято`, `предварительно, ...` (ADR-0003); for new ones also
-  `предложено`, `принято с поправками`, `заменено ADR-NNNN`.
+  and mark the changed paragraph with the revision date: `(revision YYYY-MM-DD, ...)`, or
+  `(ревизия YYYY-MM-DD, ...)` inside the Russian ADRs, as in ADR-0004.
+- Status values for new ADRs: `proposed`, `accepted`, `accepted with amendments`,
+  `superseded by ADR-NNNN`. The Russian ADRs use `принято` and `предварительно, ...` (0003).
 - Do not mark an ADR accepted yourself; the human accepts.
 
 ## Journal entry (after any session with something non-obvious)
