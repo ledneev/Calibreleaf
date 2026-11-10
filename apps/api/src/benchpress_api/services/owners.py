@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from benchpress_api.db import violated_constraint
 from benchpress_api.errors import EmailTaken
 from benchpress_api.models import Membership, Organization, User
 from benchpress_api.repositories import users
@@ -51,13 +52,7 @@ async def create_owner(
             await db.flush()
             db.add(Membership(org_id=org_id, user_id=user_id, role=Role.OWNER.value))
     except IntegrityError as exc:
-        if _violated_constraint(exc) == "uq_users_email":
+        if violated_constraint(exc) == "uq_users_email":
             raise EmailTaken from None
         raise
     return CreatedOwner(org_id=org_id, user_id=user_id, email=email)
-
-
-def _violated_constraint(exc: IntegrityError) -> object:
-    # The asyncpg exception (cause of the DBAPI one) names the constraint; matching the
-    # message text would break with a different server language or wording.
-    return getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)

@@ -70,6 +70,31 @@ async def _session_out(
     )
 
 
+async def start_session(
+    db: AsyncSession,
+    request: Request,
+    response: Response,
+    settings: Settings,
+    user_id: uuid.UUID,
+    *,
+    ip: str | None,
+) -> SessionOut:
+    """Open a new session for a user who just proved who they are: set the cookie and
+    return what the SPA needs. Used by login and by accepting an invitation."""
+    user_agent = request.headers.get("user-agent")
+    created = await sessions.create(
+        db,
+        user_id,
+        now=utc_now(),
+        settings=settings,
+        user_agent=user_agent[:_USER_AGENT_MAX] if user_agent else None,
+        ip=ip,
+    )
+    set_session_cookie(response, created.token, settings)
+    user_ctx = await enter_user_context(db, user_id)
+    return await _session_out(db, settings, created.session.id, user_ctx)
+
+
 @router.post("/login")
 async def login(
     body: LoginRequest,
@@ -96,18 +121,7 @@ async def login(
         password=body.password,
         ip=ip,
     )
-    user_agent = request.headers.get("user-agent")
-    created = await sessions.create(
-        db,
-        user.id,
-        now=utc_now(),
-        settings=settings,
-        user_agent=user_agent[:_USER_AGENT_MAX] if user_agent else None,
-        ip=ip,
-    )
-    set_session_cookie(response, created.token, settings)
-    user_ctx = await enter_user_context(db, user.id)
-    return await _session_out(db, settings, created.session.id, user_ctx)
+    return await start_session(db, request, response, settings, user.id, ip=ip)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

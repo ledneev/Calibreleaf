@@ -1,0 +1,364 @@
+"""Accepting invitations (ADR-0004, "Принятие приглашения под RLS")."""
+
+import asyncio
+import uuid
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+from typing import cast
+
+import anyio
+import pytest
+from fastapi import FastAPI
+from httpx import AsyncClient, Response
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from benchpress_api.clock import utc_now
+from benchpress_api.models import Invitation, Membership, User
+from benchpress_api.repositories import invitations as invitation_repository
+from benchpress_api.security.passwords import PasswordHasher
+from benchpress_api.services import invitations as invitation_service
+
+from world import World, invite, login, sign_in, token_of
+
+pytestmark = pytest.mark.anyio
+
+PREVIEW = "/api/invitations/preview"
+ACCEPT_NEW = "/api/invitations/accept-new"
+ACCEPT = "/api/invitations/accept"
+NEW_PASSWORD = "a brand new and long passphrase"
+
+
+async def _token(client: AsyncClient, world: World, email: str, role: str = "member") -> str:
+    headers = await sign_in(client, "alice@example.com")
+    return token_of((await invite(client, world, headers, email, role))["link"])
+
+
+async def _accept_new(
+    client: AsyncClient, token: str, email: str = "new@example.com", password: str = NEW_PASSWORD
+) -> Response:
+    return await client.post(
+        ACCEPT_NEW, json={"token": token, "email": email, "password": password}
+    )
+
+
+async def _users(sessions: async_sessionmaker[AsyncSession], email: str) -> int:
+    async with sessions() as s:
+        return (
+            await s.scalar(select(func.count()).select_from(User).where(User.email == email)) or 0
+        )
+
+
+async def _members_of_a(sessions: async_sessionmaker[AsyncSession], world: World) -> set[uuid.UUID]:
+    async with sessions() as s, s.begin():
+        await s.execute(text("select set_config('app.org_id', :v, true)"), {"v": str(world.org_a)})
+        return set((await s.scalars(select(Membership.user_id))).all())
+
+
+async def _still_pending(client: AsyncClient, token: str) -> bool:
+    return (await client.post(PREVIEW, json={"token": token})).status_code == 200
+
+
+# ---------------------------------------------------------------- new account
+
+
+async def test_new_account_lifecycle_and_single_use(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    make_client: Callable[..., Awaitable[AsyncClient]],
+) -> None:
+    token = await _token(client, everyone, "new@example.com", "admin")
+
+    response = await _accept_new(other_client, token, email=" NEW@example.com ")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["user"]["email"] == "new@example.com"
+    assert body["organizations"] == [{"id": str(everyone.org_a), "name": "A", "role": "admin"}]
+    # Signed in right away, and the password works for a later login.
+    assert (await other_client.get("/api/auth/session")).status_code == 200
+    third = await make_client()
+    assert (await login(third, "new@example.com", NEW_PASSWORD)).status_code == 200
+    # Single use: the token is gone for preview and for both ways of accepting.
+    assert (await third.post(PREVIEW, json={"token": token})).status_code == 404
+    assert (await _accept_new(third, token, email="new@example.com")).status_code == 404
+
+
+async def test_new_account_with_another_email_is_a_mismatch_and_uses_nothing(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    token = await _token(client, everyone, "new@example.com")
+
+    response = await _accept_new(other_client, token, email="typo@example.com")
+
+    assert response.status_code == 409
+    assert response.json() == {"error": {"code": "invitation_email_mismatch"}}
+    assert await _users(app_sessions, "typo@example.com") == 0
+    assert await _still_pending(other_client, token)
+
+
+async def test_existing_account_must_sign_in_instead(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    token = await _token(client, everyone, "bob@example.com")
+
+    response = await _accept_new(other_client, token, email="bob@example.com")
+
+    assert response.status_code == 409
+    assert response.json() == {"error": {"code": "email_taken"}}
+    assert await _still_pending(other_client, token)
+    # The way that works: sign in as bob, then accept.
+    headers = await sign_in(other_client, "bob@example.com")
+    accepted = await other_client.post(ACCEPT, json={"token": token}, headers=headers)
+    assert accepted.status_code == 200
+    assert everyone.bob in await _members_of_a(app_sessions, everyone)
+
+
+async def test_weak_password_is_rejected_and_uses_nothing(
+    everyone: World, client: AsyncClient, other_client: AsyncClient
+) -> None:
+    token = await _token(client, everyone, "new@example.com")
+
+    response = await _accept_new(other_client, token, password="short")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "weak_password"
+    assert await _still_pending(other_client, token)
+
+
+async def test_a_bad_token_costs_no_password_hashing(
+    everyone: World, app: FastAPI, other_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hasher = cast(PasswordHasher, app.state.password_hasher)
+    calls: list[str] = []
+    original = hasher.hash
+
+    async def spy(password: str) -> str:
+        calls.append(password)
+        return await original(password)
+
+    monkeypatch.setattr(hasher, "hash", spy)
+
+    response = await _accept_new(other_client, "made-up-token")
+
+    assert response.status_code == 404
+    assert calls == []
+
+
+async def test_cross_site_accept_new_is_rejected(
+    everyone: World, client: AsyncClient, bare_client: AsyncClient
+) -> None:
+    token = await _token(client, everyone, "new@example.com")
+
+    response = await bare_client.post(
+        ACCEPT_NEW,
+        json={"token": token, "email": "new@example.com", "password": NEW_PASSWORD},
+        headers={"Sec-Fetch-Site": "cross-site"},
+    )
+
+    assert response.status_code == 403
+
+
+# ---------------------------------------------------------------- signed-in account
+
+
+async def test_signed_in_account_accepts(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    token = await _token(client, everyone, "bob@example.com", "admin")
+    headers = await sign_in(other_client, "bob@example.com")
+
+    response = await other_client.post(ACCEPT, json={"token": token}, headers=headers)
+
+    assert response.status_code == 200
+    assert response.json() == {"id": str(everyone.org_a), "name": "A", "role": "admin"}
+    orgs = {o["name"]: o["role"] for o in (await other_client.get("/api/orgs")).json()}
+    assert orgs == {"A": "admin", "B": "owner"}
+    assert (
+        await other_client.post(ACCEPT, json={"token": token}, headers=headers)
+    ).status_code == 404
+
+
+async def test_accept_needs_a_session(
+    everyone: World, client: AsyncClient, other_client: AsyncClient
+) -> None:
+    token = await _token(client, everyone, "bob@example.com")
+
+    response = await other_client.post(ACCEPT, json={"token": token})
+
+    assert response.status_code == 401
+    assert await _still_pending(other_client, token)
+
+
+async def test_another_signed_in_account_is_a_mismatch_and_uses_nothing(
+    everyone: World, client: AsyncClient, other_client: AsyncClient
+) -> None:
+    token = await _token(client, everyone, "dave@example.com")
+    headers = await sign_in(other_client, "bob@example.com")
+
+    response = await other_client.post(ACCEPT, json={"token": token}, headers=headers)
+
+    assert response.status_code == 409
+    assert response.json() == {"error": {"code": "invitation_email_mismatch"}}
+    assert await _still_pending(other_client, token)
+
+
+async def test_already_a_member_uses_nothing(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    token = await _token(client, everyone, "bob@example.com")
+    async with app_sessions() as s, s.begin():  # bob joined by another way meanwhile
+        await s.execute(
+            text("select set_config('app.org_id', :v, true)"), {"v": str(everyone.org_a)}
+        )
+        s.add(Membership(org_id=everyone.org_a, user_id=everyone.bob, role="member"))
+    headers = await sign_in(other_client, "bob@example.com")
+
+    response = await other_client.post(ACCEPT, json={"token": token}, headers=headers)
+
+    assert response.status_code == 409
+    assert response.json() == {"error": {"code": "already_member"}}
+    assert await _still_pending(other_client, token)
+
+
+# ---------------------------------------------------------------- races
+
+
+async def test_concurrent_accepts_of_one_token_succeed_once(
+    everyone: World,
+    client: AsyncClient,
+    make_client: Callable[..., Awaitable[AsyncClient]],
+    app_sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = await _token(client, everyone, "bob@example.com")
+    browsers = [await make_client(), await make_client()]
+    headers = [await sign_in(b, "bob@example.com") for b in browsers]
+    statuses: list[int] = []
+    # Both requests have found the pending invitation before either goes on, so the
+    # conditional UPDATE decides (security review of PR #11, L1).
+    barrier = asyncio.Barrier(2)
+    original = invitation_service.open_by_token
+
+    async def open_together(db: AsyncSession, token: str, *, now: datetime) -> Invitation:
+        invitation = await original(db, token, now=now)
+        await barrier.wait()
+        return invitation
+
+    monkeypatch.setattr(invitation_service, "open_by_token", open_together)
+
+    async def accept(i: int) -> None:
+        response = await browsers[i].post(ACCEPT, json={"token": token}, headers=headers[i])
+        statuses.append(response.status_code)
+
+    with anyio.fail_after(20):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(accept, 0)
+            tg.start_soon(accept, 1)
+
+    # The loser finds the invitation used (404) or bob already a member (409).
+    assert statuses.count(200) == 1
+    assert set(statuses) <= {200, 404, 409}
+    assert everyone.bob in await _members_of_a(app_sessions, everyone)
+
+
+async def test_mark_accepted_does_not_touch_a_used_invitation(
+    everyone: World, client: AsyncClient, app_sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    await _token(client, everyone, "new@example.com")
+    async with app_sessions() as s, s.begin():
+        await s.execute(
+            text("select set_config('app.org_id', :v, true)"), {"v": str(everyone.org_a)}
+        )
+        invitation = await s.scalar(select(Invitation))
+        assert invitation is not None
+        now = utc_now()
+        assert await invitation_repository.mark_accepted(s, invitation, now) is True
+        assert await invitation_repository.mark_accepted(s, invitation, now) is False
+
+
+async def test_concurrent_new_accounts_from_one_token_create_one_user(
+    everyone: World,
+    client: AsyncClient,
+    make_client: Callable[..., Awaitable[AsyncClient]],
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    token = await _token(client, everyone, "new@example.com")
+    browsers = [await make_client(), await make_client()]
+    statuses: list[int] = []
+
+    async def accept(i: int) -> None:
+        statuses.append((await _accept_new(browsers[i], token)).status_code)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(accept, 0)
+        tg.start_soon(accept, 1)
+
+    # The loser hits the used invitation (404) or the unique e-mail (409), never a 500.
+    assert statuses.count(200) == 1
+    assert set(statuses) <= {200, 404, 409}
+    assert await _users(app_sessions, "new@example.com") == 1
+
+
+async def test_one_password_hash_per_token_at_a_time(
+    everyone: World,
+    app: FastAPI,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    bare_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Both browsers must use the same app (make_client builds new ones, with their own
+    # hasher and in-flight set).
+    # Security review of PR #11, L5: a burst of accept-new with one valid token must not
+    # run a hash each and fill the slots that login shares.
+    token = await _token(client, everyone, "new@example.com")
+    hasher = cast(PasswordHasher, app.state.password_hasher)
+    original = hasher.hash
+    hashing, release = anyio.Event(), anyio.Event()
+    calls: list[str] = []
+
+    async def slow_hash(password: str) -> str:
+        calls.append(password)
+        hashing.set()
+        await release.wait()
+        return await original(password)
+
+    monkeypatch.setattr(hasher, "hash", slow_hash)
+    first: list[Response] = []
+    second: list[Response] = []
+
+    async def run_first() -> None:
+        first.append(await _accept_new(other_client, token))
+
+    with anyio.fail_after(20):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(run_first)
+            await hashing.wait()
+            second.append(
+                await bare_client.post(
+                    ACCEPT_NEW,
+                    json={"token": token, "email": "new@example.com", "password": NEW_PASSWORD},
+                    headers={"Sec-Fetch-Site": "same-origin"},
+                )
+            )
+            release.set()
+
+    assert second[0].status_code == 503
+    assert second[0].json() == {"error": {"code": "hashing_busy"}}
+    assert second[0].headers["Retry-After"] == "1"
+    assert first[0].status_code == 200
+    assert len(calls) == 1

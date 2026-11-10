@@ -4,9 +4,65 @@
  * BenchPress API
  * OpenAPI spec version: 0.1.0
  */
+export interface AcceptNewAccountIn {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  token: string;
+  /**
+   * @minLength 3
+   * @maxLength 320
+   */
+  email: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  password: string;
+}
+
+export type Role = (typeof Role)[keyof typeof Role];
+
+export const Role = {
+  owner: "owner",
+  admin: "admin",
+  member: "member",
+} as const;
+
+export interface AcceptedOrganization {
+  id: string;
+  name: string;
+  role: Role;
+}
+
 export interface ChangePasswordRequest {
   /** @maxLength 512 */
   new_password: string;
+}
+
+export type InvitationStatus = (typeof InvitationStatus)[keyof typeof InvitationStatus];
+
+export const InvitationStatus = {
+  pending: "pending",
+  accepted: "accepted",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+export interface InvitationOut {
+  id: string;
+  email: string;
+  role: Role;
+  status: InvitationStatus;
+  invited_by: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface CreatedInvitationOut {
+  invitation: InvitationOut;
+  link: string;
 }
 
 export type ValidationErrorCtx = { [key: string]: unknown };
@@ -27,6 +83,26 @@ export interface HealthResponse {
   status: string;
 }
 
+export interface InvitationIn {
+  /**
+   * @minLength 3
+   * @maxLength 320
+   */
+  email: string;
+  role: Role;
+}
+
+export interface InvitedOrganization {
+  id: string;
+  name: string;
+}
+
+export interface InvitationPreview {
+  organization: InvitedOrganization;
+  role: Role;
+  email: string;
+}
+
 export interface LoginRequest {
   /**
    * @minLength 3
@@ -40,13 +116,12 @@ export interface LoginRequest {
   password: string;
 }
 
-export type Role = (typeof Role)[keyof typeof Role];
-
-export const Role = {
-  owner: "owner",
-  admin: "admin",
-  member: "member",
-} as const;
+export interface MemberOut {
+  user_id: string;
+  email: string;
+  role: Role;
+  joined_at: string;
+}
 
 export interface MyOrganization {
   id: string;
@@ -68,6 +143,10 @@ export interface PasswordRequest {
   password: string;
 }
 
+export interface RoleIn {
+  role: Role;
+}
+
 export interface SessionInfo {
   id: string;
   created_at: string;
@@ -86,6 +165,14 @@ export interface SessionOut {
   user: UserOut;
   organizations: OrganizationOut[];
   csrf_token: string;
+}
+
+export interface TokenIn {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  token: string;
 }
 
 export type healthResponse200 = {
@@ -543,4 +630,546 @@ export const getOrganization = async (
 
   const data: getOrganizationResponse["data"] = body ? JSON.parse(body) : {};
   return { data, status: res.status, headers: res.headers } as getOrganizationResponse;
+};
+
+export type createInvitationResponse201 = {
+  data: CreatedInvitationOut;
+  status: 201;
+};
+
+export type createInvitationResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type createInvitationResponseSuccess = createInvitationResponse201 & {
+  headers: Headers;
+};
+export type createInvitationResponseError = createInvitationResponse422 & {
+  headers: Headers;
+};
+
+export type createInvitationResponse =
+  createInvitationResponseSuccess | createInvitationResponseError;
+
+export const getCreateInvitationUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}/invitations`;
+};
+
+/**
+ * Sensitive, like a role change: an invitation grants its role to whoever holds the
+ * link, so a stolen session without the password must not be able to mint one.
+ * @summary Create Invitation
+ */
+export const createInvitation = async (
+  orgId: string,
+  invitationIn: InvitationIn,
+  options?: RequestInit,
+): Promise<createInvitationResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getCreateInvitationUrl(orgId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(invitationIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: createInvitationResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as createInvitationResponse;
+};
+
+export type listInvitationsResponse200 = {
+  data: InvitationOut[];
+  status: 200;
+};
+
+export type listInvitationsResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type listInvitationsResponseSuccess = listInvitationsResponse200 & {
+  headers: Headers;
+};
+export type listInvitationsResponseError = listInvitationsResponse422 & {
+  headers: Headers;
+};
+
+export type listInvitationsResponse = listInvitationsResponseSuccess | listInvitationsResponseError;
+
+export const getListInvitationsUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}/invitations`;
+};
+
+/**
+ * @summary List Invitations
+ */
+export const listInvitations = async (
+  orgId: string,
+  options?: RequestInit,
+): Promise<listInvitationsResponse> => {
+  const res = await fetch(getListInvitationsUrl(orgId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listInvitationsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as listInvitationsResponse;
+};
+
+export type revokeInvitationResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type revokeInvitationResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type revokeInvitationResponseSuccess = revokeInvitationResponse204 & {
+  headers: Headers;
+};
+export type revokeInvitationResponseError = revokeInvitationResponse422 & {
+  headers: Headers;
+};
+
+export type revokeInvitationResponse =
+  revokeInvitationResponseSuccess | revokeInvitationResponseError;
+
+export const getRevokeInvitationUrl = (orgId: string, invitationId: string) => {
+  return `/api/orgs/${orgId}/invitations/${invitationId}`;
+};
+
+/**
+ * @summary Revoke Invitation
+ */
+export const revokeInvitation = async (
+  orgId: string,
+  invitationId: string,
+  options?: RequestInit,
+): Promise<revokeInvitationResponse> => {
+  const res = await fetch(getRevokeInvitationUrl(orgId, invitationId), {
+    ...options,
+    method: "DELETE",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: revokeInvitationResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as revokeInvitationResponse;
+};
+
+export type previewInvitationResponse200 = {
+  data: InvitationPreview;
+  status: 200;
+};
+
+export type previewInvitationResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type previewInvitationResponseSuccess = previewInvitationResponse200 & {
+  headers: Headers;
+};
+export type previewInvitationResponseError = previewInvitationResponse422 & {
+  headers: Headers;
+};
+
+export type previewInvitationResponse =
+  previewInvitationResponseSuccess | previewInvitationResponseError;
+
+export const getPreviewInvitationUrl = () => {
+  return `/api/invitations/preview`;
+};
+
+/**
+ * POST only to keep the token out of the URL; the transaction is READ ONLY.
+ * @summary Preview Invitation
+ */
+export const previewInvitation = async (
+  tokenIn: TokenIn,
+  options?: RequestInit,
+): Promise<previewInvitationResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getPreviewInvitationUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(tokenIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: previewInvitationResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as previewInvitationResponse;
+};
+
+export type acceptInvitationNewAccountResponse200 = {
+  data: SessionOut;
+  status: 200;
+};
+
+export type acceptInvitationNewAccountResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type acceptInvitationNewAccountResponseSuccess = acceptInvitationNewAccountResponse200 & {
+  headers: Headers;
+};
+export type acceptInvitationNewAccountResponseError = acceptInvitationNewAccountResponse422 & {
+  headers: Headers;
+};
+
+export type acceptInvitationNewAccountResponse =
+  acceptInvitationNewAccountResponseSuccess | acceptInvitationNewAccountResponseError;
+
+export const getAcceptInvitationNewAccountUrl = () => {
+  return `/api/invitations/accept-new`;
+};
+
+/**
+ * Create the account, join the organization and sign in, as login does.
+ *
+ * Order: password policy, a fast check of token and e-mail (no hashing for a bad
+ * token), hashing with no pooled connection held, then the request transaction.
+ *
+ * One hash per token at a time: a burst of requests with one valid token would
+ * otherwise run a hash each and fill the hashing slots shared with login. The others
+ * get 503 hashing_busy with Retry-After.
+ * @summary Accept Invitation New Account
+ */
+export const acceptInvitationNewAccount = async (
+  acceptNewAccountIn: AcceptNewAccountIn,
+  options?: RequestInit,
+): Promise<acceptInvitationNewAccountResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getAcceptInvitationNewAccountUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(acceptNewAccountIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: acceptInvitationNewAccountResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as acceptInvitationNewAccountResponse;
+};
+
+export type acceptInvitationResponse200 = {
+  data: AcceptedOrganization;
+  status: 200;
+};
+
+export type acceptInvitationResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type acceptInvitationResponseSuccess = acceptInvitationResponse200 & {
+  headers: Headers;
+};
+export type acceptInvitationResponseError = acceptInvitationResponse422 & {
+  headers: Headers;
+};
+
+export type acceptInvitationResponse =
+  acceptInvitationResponseSuccess | acceptInvitationResponseError;
+
+export const getAcceptInvitationUrl = () => {
+  return `/api/invitations/accept`;
+};
+
+/**
+ * The signed-in user joins the organization of the invitation.
+ * @summary Accept Invitation
+ */
+export const acceptInvitation = async (
+  tokenIn: TokenIn,
+  options?: RequestInit,
+): Promise<acceptInvitationResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getAcceptInvitationUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(tokenIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: acceptInvitationResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as acceptInvitationResponse;
+};
+
+export type listMembersResponse200 = {
+  data: MemberOut[];
+  status: 200;
+};
+
+export type listMembersResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type listMembersResponseSuccess = listMembersResponse200 & {
+  headers: Headers;
+};
+export type listMembersResponseError = listMembersResponse422 & {
+  headers: Headers;
+};
+
+export type listMembersResponse = listMembersResponseSuccess | listMembersResponseError;
+
+export const getListMembersUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}/members`;
+};
+
+/**
+ * @summary List Members
+ */
+export const listMembers = async (
+  orgId: string,
+  options?: RequestInit,
+): Promise<listMembersResponse> => {
+  const res = await fetch(getListMembersUrl(orgId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listMembersResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as listMembersResponse;
+};
+
+export type changeMemberRoleResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type changeMemberRoleResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type changeMemberRoleResponseSuccess = changeMemberRoleResponse204 & {
+  headers: Headers;
+};
+export type changeMemberRoleResponseError = changeMemberRoleResponse422 & {
+  headers: Headers;
+};
+
+export type changeMemberRoleResponse =
+  changeMemberRoleResponseSuccess | changeMemberRoleResponseError;
+
+export const getChangeMemberRoleUrl = (orgId: string, userId: string) => {
+  return `/api/orgs/${orgId}/members/${userId}`;
+};
+
+/**
+ * Sensitive: needs a password entered within the re-authentication window.
+ * @summary Change Member Role
+ */
+export const changeMemberRole = async (
+  orgId: string,
+  userId: string,
+  roleIn: RoleIn,
+  options?: RequestInit,
+): Promise<changeMemberRoleResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getChangeMemberRoleUrl(orgId, userId), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(roleIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: changeMemberRoleResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as changeMemberRoleResponse;
+};
+
+export type removeMemberResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type removeMemberResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type removeMemberResponseSuccess = removeMemberResponse204 & {
+  headers: Headers;
+};
+export type removeMemberResponseError = removeMemberResponse422 & {
+  headers: Headers;
+};
+
+export type removeMemberResponse = removeMemberResponseSuccess | removeMemberResponseError;
+
+export const getRemoveMemberUrl = (orgId: string, userId: string) => {
+  return `/api/orgs/${orgId}/members/${userId}`;
+};
+
+/**
+ * Sensitive: needs a password entered within the re-authentication window.
+ * @summary Remove Member
+ */
+export const removeMember = async (
+  orgId: string,
+  userId: string,
+  options?: RequestInit,
+): Promise<removeMemberResponse> => {
+  const res = await fetch(getRemoveMemberUrl(orgId, userId), {
+    ...options,
+    method: "DELETE",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: removeMemberResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as removeMemberResponse;
+};
+
+export type leaveOrganizationResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type leaveOrganizationResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type leaveOrganizationResponseSuccess = leaveOrganizationResponse204 & {
+  headers: Headers;
+};
+export type leaveOrganizationResponseError = leaveOrganizationResponse422 & {
+  headers: Headers;
+};
+
+export type leaveOrganizationResponse =
+  leaveOrganizationResponseSuccess | leaveOrganizationResponseError;
+
+export const getLeaveOrganizationUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}/leave`;
+};
+
+/**
+ * The last owner cannot leave (409 last_owner): hand ownership over first.
+ * @summary Leave Organization
+ */
+export const leaveOrganization = async (
+  orgId: string,
+  options?: RequestInit,
+): Promise<leaveOrganizationResponse> => {
+  const res = await fetch(getLeaveOrganizationUrl(orgId), {
+    ...options,
+    method: "POST",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: leaveOrganizationResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as leaveOrganizationResponse;
 };

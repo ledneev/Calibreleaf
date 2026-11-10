@@ -247,3 +247,14 @@ async def bare_client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as http:
         yield http
+
+
+@pytest.fixture
+async def everyone(
+    app: FastAPI, world: World, app_sessions: async_sessionmaker[AsyncSession]
+) -> World:
+    """The world, with PASSWORD set for alice, bob and carol."""
+    password_hash = await _hasher(app).hash(PASSWORD)
+    for user in (world.alice, world.bob, world.carol):
+        await set_password_hash(app_sessions, user, password_hash)
+    return world

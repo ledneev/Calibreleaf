@@ -3,6 +3,8 @@
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from benchpress_api.errors import (
@@ -51,5 +53,21 @@ async def domain_error_handler(_request: Request, exc: Exception) -> JSONRespons
     return JSONResponse(status_code=status_for(exc), content={"error": body}, headers=headers)
 
 
+async def validation_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """FastAPI's 422 body without the submitted values.
+
+    The default echoes each invalid value as `input`, which puts passwords and tokens
+    that failed validation (too long, wrong type) into responses, and from there into
+    front-end error reports, proxies and HAR files. Same shape otherwise.
+    """
+    assert isinstance(exc, RequestValidationError)
+    errors = [
+        {key: value for key, value in error.items() if key != "input"}
+        for error in jsonable_encoder(exc.errors())
+    ]
+    return JSONResponse(status_code=422, content={"detail": errors})
+
+
 def install(app: FastAPI) -> None:
     app.add_exception_handler(DomainError, domain_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)

@@ -1,0 +1,29 @@
+"""At most one operation per key at a time, inside this process.
+
+For work that must not be multiplied by concurrent requests sharing one key, without
+holding a database connection meanwhile (a Postgres advisory lock would need one for
+the whole duration). Single event loop: the check and the insert have no await between
+them, so they cannot interleave. Several API processes allow one per process each.
+"""
+
+from collections.abc import Generator
+from contextlib import contextmanager
+
+from benchpress_api.errors import HashingBusy
+
+
+class InFlight:
+    def __init__(self, retry_after: int = 1) -> None:
+        self._keys: set[bytes] = set()
+        self._retry_after = retry_after
+
+    @contextmanager
+    def hold(self, key: bytes) -> Generator[None]:
+        """Raises `HashingBusy` (503 + Retry-After) if the key is already held."""
+        if key in self._keys:
+            raise HashingBusy(self._retry_after)
+        self._keys.add(key)
+        try:
+            yield
+        finally:
+            self._keys.discard(key)

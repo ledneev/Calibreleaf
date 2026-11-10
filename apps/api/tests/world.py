@@ -3,6 +3,8 @@
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlsplit
 
 from httpx import AsyncClient, Response
 from sqlalchemy import text, update
@@ -63,3 +65,46 @@ async def set_password_hash(
 ) -> None:
     async with sessions() as s, s.begin():
         await s.execute(update(User).where(User.id == user_id).values(password_hash=password_hash))
+
+
+async def set_role(
+    sessions: async_sessionmaker[AsyncSession], org_id: uuid.UUID, user_id: uuid.UUID, role: str
+) -> None:
+    """Change a membership role directly, under the organization's own context."""
+    async with sessions() as s, s.begin():
+        await s.execute(text("select set_config('app.org_id', :v, true)"), {"v": str(org_id)})
+        await s.execute(
+            update(Membership)
+            .where(Membership.org_id == org_id, Membership.user_id == user_id)
+            .values(role=role)
+        )
+
+
+def invitations_url(org_id: uuid.UUID) -> str:
+    return f"/api/orgs/{org_id}/invitations"
+
+
+async def invite(
+    client: AsyncClient, world: World, headers: dict[str, str], email: str, role: str = "member"
+) -> Any:
+    """Invite into org A as the signed-in user; returns the 201 body (invitation + link)."""
+    response = await client.post(
+        invitations_url(world.org_a), json={"email": email, "role": role}, headers=headers
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def token_of(link: str) -> str:
+    fragment = urlsplit(link).fragment
+    assert fragment.startswith("token=")
+    return fragment.removeprefix("token=")
+
+
+async def add_member(
+    sessions: async_sessionmaker[AsyncSession], org_id: uuid.UUID, user_id: uuid.UUID, role: str
+) -> None:
+    """Add a membership directly, under the organization's own context."""
+    async with sessions() as s, s.begin():
+        await s.execute(text("select set_config('app.org_id', :v, true)"), {"v": str(org_id)})
+        s.add(Membership(org_id=org_id, user_id=user_id, role=role))

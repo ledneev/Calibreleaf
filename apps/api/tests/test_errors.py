@@ -53,3 +53,27 @@ async def test_retry_later_sets_retry_after_and_weak_password_has_reason() -> No
     assert busy_response.json() == {"error": {"code": "hashing_busy"}}
     assert weak_response.status_code == 422
     assert weak_response.json() == {"error": {"code": "weak_password", "reason": "too_common"}}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/auth/login", {"email": "a@b.c", "password": "S3CRET-" * 30}),
+        (
+            "/api/invitations/accept-new",
+            {"token": "T0KEN-" * 40, "email": "a@b.c", "password": "x"},
+        ),
+    ],
+)
+async def test_validation_errors_do_not_echo_submitted_values(
+    client: AsyncClient, path: str, body: dict[str, str]
+) -> None:
+    # Security review of PR #11, L6.
+    response = await client.post(path, json=body)
+
+    assert response.status_code == 422
+    assert "S3CRET-" not in response.text and "T0KEN-" not in response.text
+    detail = response.json()["detail"]
+    assert detail and all("input" not in error for error in detail)
+    assert {"loc", "msg", "type"} <= set(detail[0])

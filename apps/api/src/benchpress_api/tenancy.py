@@ -13,13 +13,14 @@ side at the same time, so holding a context means the policies see the same valu
 import enum
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.db import CONNECTED, PENDING_SETTINGS, SET_LOCAL
 from benchpress_api.errors import NotFound
-from benchpress_api.models import Membership
+from benchpress_api.models import Invitation, Membership
 
 
 class Role(enum.StrEnum):
@@ -70,6 +71,34 @@ async def enter_user_context(session: AsyncSession, user_id: uuid.UUID) -> UserC
     """Set `app.user_id` for the current transaction (after the session was verified)."""
     await _set_local(session, "app.user_id", str(user_id))
     return UserContext(user_id=user_id)
+
+
+async def enter_invitation_context(
+    session: AsyncSession, token_hash: bytes, now: datetime
+) -> Invitation | None:
+    """Find the pending invitation of a token and enter its organization's context.
+
+    Steps 1-3 of ADR-0004 "Принятие приглашения под RLS": set `app.invite_token_hash`,
+    read the one row the token policy shows, then set `app.org_id` from that row. There
+    is no membership check: holding the token is what the invitation grants. The row is
+    looked up here, by the hash, so nothing can enter an organization's context with an
+    invitation obtained some other way (security review of PR #11, L3).
+
+    None if the token matches no pending invitation; the context then stays unset.
+    """
+    await _set_local(session, "app.invite_token_hash", token_hash.hex())
+    invitation = await session.scalar(
+        select(Invitation).where(
+            Invitation.token_hash == token_hash,
+            Invitation.accepted_at.is_(None),
+            Invitation.revoked_at.is_(None),
+            Invitation.expires_at > now,
+        )
+    )
+    if invitation is None:
+        return None
+    await _set_local(session, "app.org_id", str(invitation.org_id))
+    return invitation
 
 
 async def enter_new_org_context(session: AsyncSession) -> uuid.UUID:
