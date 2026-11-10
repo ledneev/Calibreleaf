@@ -31,8 +31,13 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["benchpress_api"]
-# Test helper modules imported from apps/api/tests (pytest puts that dir on sys.path).
-known-local-folder = ["world"]
+# Test helper modules imported from apps/api/tests (pytest puts that dir on sys.path),
+# and the hook module imported by its tests in .claude/hooks.
+known-local-folder = ["world", "guard"]
+
+[tool.ruff.lint.per-file-ignores]
+# The guard detects mojibake: its patterns and tests contain Cyrillic look-alikes on purpose.
+".claude/hooks/*.py" = ["RUF001", "RUF003"]
 
 [tool.pyright]
 include = ["apps"]

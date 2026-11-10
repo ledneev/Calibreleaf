@@ -1,4 +1,5 @@
 """Tests for guard.py. Run:  uv run --no-project --with pytest pytest .claude/hooks"""
+
 from __future__ import annotations
 
 import json

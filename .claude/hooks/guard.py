@@ -14,8 +14,10 @@ The hook JSON arrives on stdin. Exit codes:
 
 Standard library only. Runs the same on Windows, macOS and Linux.
 """
+
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -40,8 +42,25 @@ GENERATED_DIRS: tuple[str, ...] = (
 MOJIBAKE_SAMPLES = {".claude/hooks/guard.py", ".claude/hooks/test_guard.py"}
 
 TEXT_SUFFIXES = {
-    ".py", ".md", ".txt", ".toml", ".yaml", ".yml", ".json", ".sql", ".ini", ".cfg",
-    ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".html", ".sh",
+    ".py",
+    ".md",
+    ".txt",
+    ".toml",
+    ".yaml",
+    ".yml",
+    ".json",
+    ".sql",
+    ".ini",
+    ".cfg",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".css",
+    ".html",
+    ".sh",
 }
 
 # ---------------------------------------------------------------- pure helpers
@@ -103,8 +122,11 @@ _GIT_DESTRUCTIVE = re.compile(
 # heredocs that feed a commit message, a file or gh. Without this, a commit message that
 # mentions a destructive command is blocked. Still checked: a quoted string that a shell
 # runs (`bash -c '...'`, `pwsh -Command "..."`, `eval`, `iex`) and a heredoc fed to a shell.
-_QUOTED = re.compile(r"""(?P<run>(?:\s-c|\s-Command|\beval|\biex|\bInvoke-Expression)\s+)?"""
-                     r"""(?P<q>"(?:[^"\\]|\\.)*"|'[^']*')""", re.I)
+_QUOTED = re.compile(
+    r"""(?P<run>(?:\s-c|\s-Command|\beval|\biex|\bInvoke-Expression)\s+)?"""
+    r"""(?P<q>"(?:[^"\\]|\\.)*"|'[^']*')""",
+    re.I,
+)
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)
 _DATA_HEREDOC_LINE = re.compile(r"\bgit\s+(?:commit|tag)\b|\bcat\s*>|\bgh\b")
 
@@ -132,16 +154,18 @@ def classify_git(command: str) -> str | None:
         return "stash"
     if verb.startswith("clean"):
         return "untracked"
-    if verb.startswith("restore"):
-        # `git restore --staged` only touches the index.
-        if "--staged" in command and "--worktree" not in command and " -W" not in command:
-            return None
+    # `git restore --staged` only touches the index.
+    if (
+        verb.startswith("restore")
+        and "--staged" in command
+        and "--worktree" not in command
+        and " -W" not in command
+    ):
+        return None
     return "worktree"
 
 
-_PNPM_CHANGES_DEPS = re.compile(
-    r"\bpnpm\b.*?\b(?:add|install|i|update|up|upgrade|remove|rm)\b"
-)
+_PNPM_CHANGES_DEPS = re.compile(r"\bpnpm\b.*?\b(?:add|install|i|update|up|upgrade|remove|rm)\b")
 
 
 def is_pnpm_dependency_command(command: str) -> bool:
@@ -196,8 +220,10 @@ def pre_edit(data: dict, root: Path) -> int:
     needs_git = rel.startswith(MIGRATIONS_DIR)
     reason = protected_reason(rel, in_main=exists_on_main(root, rel) if needs_git else False)
     if reason:
-        print(f"BLOCKED: {rel}: {reason}. Ask the human if you believe this edit is required.",
-              file=sys.stderr)
+        print(
+            f"BLOCKED: {rel}: {reason}. Ask the human if you believe this edit is required.",
+            file=sys.stderr,
+        )
         return 2
     return 0
 
@@ -213,15 +239,21 @@ def post_edit(data: dict, root: Path) -> int:
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        print(f"ENCODING: {file_path} is not valid UTF-8. Rewrite it as UTF-8 without BOM "
-              "(do not edit files through PowerShell).", file=sys.stderr)
+        print(
+            f"ENCODING: {file_path} is not valid UTF-8. Rewrite it as UTF-8 without BOM "
+            "(do not edit files through PowerShell).",
+            file=sys.stderr,
+        )
         return 2
     if relative_path(root, file_path) in MOJIBAKE_SAMPLES:
         return 0
     if looks_like_mojibake(text):
-        print(f"ENCODING: {file_path} contains garbled text (mojibake, for example "
-              "'РџР°СЂРѕР»Рё' instead of 'Пароли'). Restore the original text and rewrite the "
-              "file as UTF-8 using the Edit/Write tools, not PowerShell.", file=sys.stderr)
+        print(
+            f"ENCODING: {file_path} contains garbled text (mojibake, for example "
+            "'РџР°СЂРѕР»Рё' instead of 'Пароли'). Restore the original text and rewrite the "
+            "file as UTF-8 using the Edit/Write tools, not PowerShell.",
+            file=sys.stderr,
+        )
         return 2
     return 0
 
@@ -232,20 +264,27 @@ def pre_bash(data: dict, root: Path) -> int:
     if kind is None:
         return 0
     if kind == "stash":
-        print("BLOCKED: this command permanently deletes a stash. Ask the human first.",
-              file=sys.stderr)
+        print(
+            "BLOCKED: this command permanently deletes a stash. Ask the human first.",
+            file=sys.stderr,
+        )
         return 2
     if kind == "untracked":
         if tree_is_dirty(root, untracked=True):
-            print("BLOCKED: git clean deletes untracked files and there are some. List them "
-                  "with `git clean -n` and ask the human, or remove specific files by name.",
-                  file=sys.stderr)
+            print(
+                "BLOCKED: git clean deletes untracked files and there are some. List them "
+                "with `git clean -n` and ask the human, or remove specific files by name.",
+                file=sys.stderr,
+            )
             return 2
         return 0
     if tree_is_dirty(root):
-        print("BLOCKED: this git command can discard uncommitted changes and the working tree "
-              "is dirty. Commit or `git stash` first, or do the experiment in a separate "
-              "`git worktree`. Never revert files with uncommitted work.", file=sys.stderr)
+        print(
+            "BLOCKED: this git command can discard uncommitted changes and the working tree "
+            "is dirty. Commit or `git stash` first, or do the experiment in a separate "
+            "`git worktree`. Never revert files with uncommitted work.",
+            file=sys.stderr,
+        )
         return 2
     return 0
 
@@ -258,10 +297,13 @@ def post_bash(data: dict, root: Path) -> int:
     if result.returncode != 0 or not result.stdout.strip():
         return 0
     diff = result.stdout[:3000]
-    print("REVIEW: pnpm changed pnpm-workspace.yaml. Unexpected entries (for example "
-          "minimumReleaseAgeExclude or build-script allowances) weaken supply-chain "
-          "protection. Do not keep them without the human's approval: show this diff, revert "
-          "unwanted lines, and pick an older package version instead.\n" + diff, file=sys.stderr)
+    print(
+        "REVIEW: pnpm changed pnpm-workspace.yaml. Unexpected entries (for example "
+        "minimumReleaseAgeExclude or build-script allowances) weaken supply-chain "
+        "protection. Do not keep them without the human's approval: show this diff, revert "
+        "unwanted lines, and pick an older package version instead.\n" + diff,
+        file=sys.stderr,
+    )
     return 2
 
 
@@ -278,10 +320,8 @@ def main(argv: list[str]) -> int:
         print(f"usage: guard.py {{{'|'.join(HANDLERS)}}}", file=sys.stderr)
         return 1
     for stream in (sys.stdin, sys.stderr):
-        try:
+        with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
-        except (AttributeError, ValueError):
-            pass
     try:
         data = json.loads(sys.stdin.read() or "{}")
         root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or ".")
