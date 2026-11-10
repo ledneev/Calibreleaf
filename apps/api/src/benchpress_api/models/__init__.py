@@ -5,6 +5,7 @@ from benchpress_api.models.invitation import Invitation
 from benchpress_api.models.login_attempt import LoginAttempt
 from benchpress_api.models.membership import Membership
 from benchpress_api.models.organization import Organization
+from benchpress_api.models.project import Project
 from benchpress_api.models.user import User
 from benchpress_api.models.user_session import UserSession
 
@@ -17,6 +18,7 @@ __all__ = [
     "LoginAttempt",
     "Membership",
     "Organization",
+    "Project",
     "User",
     "UserSession",
     "metadata",
