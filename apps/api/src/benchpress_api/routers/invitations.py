@@ -3,14 +3,22 @@
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field
 
-from benchpress_api.auth import CsrfProtectedSession, SettingsDep
+from benchpress_api.auth import (
+    CsrfProtectedSession,
+    HasherDep,
+    SessionFactoryDep,
+    SettingsDep,
+    client_ip,
+)
 from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession, ReadOnlySession
 from benchpress_api.models import Invitation
 from benchpress_api.org_access import AdminContext
+from benchpress_api.routers.auth import SessionOut, start_session
+from benchpress_api.security.passwords import MAX_LENGTH, check_new_password
 from benchpress_api.services import invitations
 from benchpress_api.services.invitations import InvitationStatus
 from benchpress_api.tenancy import Role
@@ -112,4 +120,55 @@ async def preview_invitation(body: TokenIn, db: ReadOnlySession) -> InvitationPr
         organization=InvitedOrganization(id=found.organization.id, name=found.organization.name),
         role=Role(found.invitation.role),
         email=found.invitation.email,
+    )
+
+
+class AcceptNewAccountIn(TokenIn):
+    # Typed by the invitee and checked against the invitation (ADR-0004, "Ограничение
+    # привязки к e-mail"): protects against a wrong link or address, not more.
+    email: Email
+    password: str = Field(min_length=1, max_length=MAX_LENGTH)
+
+
+class AcceptedOrganization(BaseModel):
+    id: uuid.UUID
+    name: str
+    role: Role
+
+
+@public_router.post("/accept-new")
+async def accept_invitation_new_account(
+    body: AcceptNewAccountIn,
+    request: Request,
+    response: Response,
+    db: DbSession,
+    factory: SessionFactoryDep,
+    hasher: HasherDep,
+    settings: SettingsDep,
+) -> SessionOut:
+    """Create the account, join the organization and sign in, as login does.
+
+    Order: password policy, a fast check of token and e-mail (no hashing for a bad
+    token), hashing with no pooled connection held, then the request transaction.
+    """
+    now = utc_now()
+    check_new_password(body.password)
+    await invitations.check_new_account(factory, body.token, body.email, now=now)
+    password_hash = await hasher.hash(body.password)
+    user_id = await invitations.accept_new_account(
+        db, body.token, email=body.email, password_hash=password_hash, now=now
+    )
+    return await start_session(db, request, response, settings, user_id, ip=client_ip(request))
+
+
+@public_router.post("/accept")
+async def accept_invitation(
+    body: TokenIn, current: CsrfProtectedSession, db: DbSession
+) -> AcceptedOrganization:
+    """The signed-in user joins the organization of the invitation."""
+    invitation, organization = await invitations.accept_existing(
+        db, body.token, current.user, now=utc_now()
+    )
+    return AcceptedOrganization(
+        id=organization.id, name=organization.name, role=Role(invitation.role)
     )

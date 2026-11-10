@@ -70,3 +70,32 @@ async def get_pending(
             Invitation.org_id == ctx.org_id, Invitation.id == invitation_id, _pending(now)
         )
     )
+
+
+# Acceptance runs before the user is a member, so these take the invitation found by its
+# token (and its organization context) instead of an OrgContext.
+
+
+async def is_member(db: AsyncSession, invitation: Invitation, user_id: uuid.UUID) -> bool:
+    found = await db.scalar(
+        select(Membership.user_id).where(
+            Membership.org_id == invitation.org_id, Membership.user_id == user_id
+        )
+    )
+    return found is not None
+
+
+async def mark_accepted(db: AsyncSession, invitation: Invitation, now: datetime) -> bool:
+    """The conditional UPDATE of ADR-0004 step 4: single use is its atomicity. A concurrent
+    acceptance waits for the row lock, then sees accepted_at set and updates nothing."""
+    result = await db.execute(
+        update(Invitation)
+        .where(
+            Invitation.org_id == invitation.org_id,
+            Invitation.id == invitation.id,
+            _pending(now),
+        )
+        .values(accepted_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1  # type: ignore[attr-defined]

@@ -10,16 +10,25 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from benchpress_api.errors import AlreadyMember, Forbidden, NotFound
-from benchpress_api.models import Invitation, Organization
-from benchpress_api.repositories import invitations
+from benchpress_api.db import violated_constraint
+from benchpress_api.errors import (
+    AlreadyMember,
+    EmailTaken,
+    Forbidden,
+    InvitationEmailMismatch,
+    NotFound,
+)
+from benchpress_api.models import Invitation, Membership, Organization, User
+from benchpress_api.repositories import invitations, users
 from benchpress_api.services.sessions import hash_token
 from benchpress_api.settings import Settings
 from benchpress_api.tenancy import (
     OrgContext,
     Role,
+    UserContext,
     enter_invite_token_context,
     enter_invited_org_context,
 )
@@ -134,3 +143,81 @@ async def preview(db: AsyncSession, token: str, *, now: datetime) -> Preview:
     if organization is None:  # deleted meanwhile
         raise NotFound
     return Preview(organization=organization, invitation=invitation)
+
+
+def _check_email(invitation: Invitation, email: str) -> None:
+    if users.normalize_email(email) != invitation.email:
+        raise InvitationEmailMismatch
+
+
+async def _consume(
+    db: AsyncSession, invitation: Invitation, user_id: uuid.UUID, now: datetime
+) -> None:
+    """Mark the invitation used, then add the membership (ADR-0004 steps 4-5)."""
+    if not await invitations.mark_accepted(db, invitation, now):
+        raise NotFound  # used or revoked by a concurrent request
+    db.add(Membership(org_id=invitation.org_id, user_id=user_id, role=invitation.role))
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        if violated_constraint(exc) == "pk_memberships":
+            raise AlreadyMember from None
+        raise
+
+
+async def check_new_account(
+    sessions: async_sessionmaker[AsyncSession], token: str, email: str, *, now: datetime
+) -> None:
+    """Fail fast, before the password is hashed: token, e-mail match, e-mail not taken.
+
+    Its own short transaction, so no pooled connection is held while hashing. The
+    request transaction checks everything again; this only saves the hashing work.
+    """
+    async with sessions() as db, db.begin():
+        invitation = await open_by_token(db, token, now=now)
+        _check_email(invitation, email)
+        if await users.get_by_email(db, email) is not None:
+            raise EmailTaken
+
+
+async def accept_new_account(
+    db: AsyncSession, token: str, *, email: str, password_hash: str, now: datetime
+) -> uuid.UUID:
+    """Create the user and the membership in the request transaction; returns the user id.
+
+    An existing account must sign in and use `accept_existing` instead (EmailTaken):
+    only the token holder learns that the invited e-mail has an account (decision R8).
+    """
+    invitation = await open_by_token(db, token, now=now)
+    _check_email(invitation, email)
+    user_id = uuid.uuid4()
+    db.add(User(id=user_id, email=invitation.email, password_hash=password_hash))
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        if violated_constraint(exc) == "uq_users_email":
+            raise EmailTaken from None
+        raise
+    await _consume(db, invitation, user_id, now)
+    return user_id
+
+
+async def accept_existing(
+    db: AsyncSession, token: str, user: UserContext, *, now: datetime
+) -> tuple[Invitation, Organization]:
+    """The signed-in user accepts; the session's e-mail must be the invited one.
+
+    A mismatch or an existing membership does not use the invitation up.
+    """
+    invitation = await open_by_token(db, token, now=now)
+    account = await users.get(db, user.user_id)
+    if account is None:
+        raise NotFound
+    _check_email(invitation, account.email)
+    if await invitations.is_member(db, invitation, user.user_id):
+        raise AlreadyMember
+    await _consume(db, invitation, user.user_id, now)
+    organization = await db.get(Organization, invitation.org_id)
+    if organization is None:
+        raise NotFound
+    return invitation, organization

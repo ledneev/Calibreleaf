@@ -29,6 +29,7 @@ from world import World, sign_in
 CSRF_EXEMPT = {
     "login": "no session yet; covered by Fetch Metadata (login CSRF)",
     "preview_invitation": "no session needed, READ ONLY; covered by Fetch Metadata",
+    "accept_invitation_new_account": "no session yet (creates one, like login); Fetch Metadata",
 }
 
 

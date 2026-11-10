@@ -4,9 +4,22 @@
  * BenchPress API
  * OpenAPI spec version: 0.1.0
  */
-export interface ChangePasswordRequest {
-  /** @maxLength 512 */
-  new_password: string;
+export interface AcceptNewAccountIn {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  token: string;
+  /**
+   * @minLength 3
+   * @maxLength 320
+   */
+  email: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  password: string;
 }
 
 export type Role = (typeof Role)[keyof typeof Role];
@@ -16,6 +29,17 @@ export const Role = {
   admin: "admin",
   member: "member",
 } as const;
+
+export interface AcceptedOrganization {
+  id: string;
+  name: string;
+  role: Role;
+}
+
+export interface ChangePasswordRequest {
+  /** @maxLength 512 */
+  new_password: string;
+}
 
 export type InvitationStatus = (typeof InvitationStatus)[keyof typeof InvitationStatus];
 
@@ -807,4 +831,135 @@ export const previewInvitation = async (
 
   const data: previewInvitationResponse["data"] = body ? JSON.parse(body) : {};
   return { data, status: res.status, headers: res.headers } as previewInvitationResponse;
+};
+
+export type acceptInvitationNewAccountResponse200 = {
+  data: SessionOut;
+  status: 200;
+};
+
+export type acceptInvitationNewAccountResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type acceptInvitationNewAccountResponseSuccess = acceptInvitationNewAccountResponse200 & {
+  headers: Headers;
+};
+export type acceptInvitationNewAccountResponseError = acceptInvitationNewAccountResponse422 & {
+  headers: Headers;
+};
+
+export type acceptInvitationNewAccountResponse =
+  acceptInvitationNewAccountResponseSuccess | acceptInvitationNewAccountResponseError;
+
+export const getAcceptInvitationNewAccountUrl = () => {
+  return `/api/invitations/accept-new`;
+};
+
+/**
+ * Create the account, join the organization and sign in, as login does.
+ *
+ * Order: password policy, a fast check of token and e-mail (no hashing for a bad
+ * token), hashing with no pooled connection held, then the request transaction.
+ * @summary Accept Invitation New Account
+ */
+export const acceptInvitationNewAccount = async (
+  acceptNewAccountIn: AcceptNewAccountIn,
+  options?: RequestInit,
+): Promise<acceptInvitationNewAccountResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getAcceptInvitationNewAccountUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(acceptNewAccountIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: acceptInvitationNewAccountResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as acceptInvitationNewAccountResponse;
+};
+
+export type acceptInvitationResponse200 = {
+  data: AcceptedOrganization;
+  status: 200;
+};
+
+export type acceptInvitationResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type acceptInvitationResponseSuccess = acceptInvitationResponse200 & {
+  headers: Headers;
+};
+export type acceptInvitationResponseError = acceptInvitationResponse422 & {
+  headers: Headers;
+};
+
+export type acceptInvitationResponse =
+  acceptInvitationResponseSuccess | acceptInvitationResponseError;
+
+export const getAcceptInvitationUrl = () => {
+  return `/api/invitations/accept`;
+};
+
+/**
+ * The signed-in user joins the organization of the invitation.
+ * @summary Accept Invitation
+ */
+export const acceptInvitation = async (
+  tokenIn: TokenIn,
+  options?: RequestInit,
+): Promise<acceptInvitationResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getAcceptInvitationUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(tokenIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: acceptInvitationResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as acceptInvitationResponse;
 };
