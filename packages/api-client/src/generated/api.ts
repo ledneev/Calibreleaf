@@ -875,6 +875,10 @@ export const getAcceptInvitationNewAccountUrl = () => {
  *
  * Order: password policy, a fast check of token and e-mail (no hashing for a bad
  * token), hashing with no pooled connection held, then the request transaction.
+ *
+ * One hash per token at a time: a burst of requests with one valid token would
+ * otherwise run a hash each and fill the hashing slots shared with login. The others
+ * get 503 hashing_busy with Retry-After.
  * @summary Accept Invitation New Account
  */
 export const acceptInvitationNewAccount = async (

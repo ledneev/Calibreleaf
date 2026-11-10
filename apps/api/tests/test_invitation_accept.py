@@ -276,3 +276,54 @@ async def test_concurrent_new_accounts_from_one_token_create_one_user(
     assert statuses.count(200) == 1
     assert set(statuses) <= {200, 404, 409}
     assert await _users(app_sessions, "new@example.com") == 1
+
+
+async def test_one_password_hash_per_token_at_a_time(
+    everyone: World,
+    app: FastAPI,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    bare_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Both browsers must use the same app (make_client builds new ones, with their own
+    # hasher and in-flight set).
+    # Security review of PR #11, L5: a burst of accept-new with one valid token must not
+    # run a hash each and fill the slots that login shares.
+    token = await _token(client, everyone, "new@example.com")
+    hasher = cast(PasswordHasher, app.state.password_hasher)
+    original = hasher.hash
+    hashing, release = anyio.Event(), anyio.Event()
+    calls: list[str] = []
+
+    async def slow_hash(password: str) -> str:
+        calls.append(password)
+        hashing.set()
+        await release.wait()
+        return await original(password)
+
+    monkeypatch.setattr(hasher, "hash", slow_hash)
+    first: list[Response] = []
+    second: list[Response] = []
+
+    async def run_first() -> None:
+        first.append(await _accept_new(other_client, token))
+
+    with anyio.fail_after(20):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(run_first)
+            await hashing.wait()
+            second.append(
+                await bare_client.post(
+                    ACCEPT_NEW,
+                    json={"token": token, "email": "new@example.com", "password": NEW_PASSWORD},
+                    headers={"Sec-Fetch-Site": "same-origin"},
+                )
+            )
+            release.set()
+
+    assert second[0].status_code == 503
+    assert second[0].json() == {"error": {"code": "hashing_busy"}}
+    assert second[0].headers["Retry-After"] == "1"
+    assert first[0].status_code == 200
+    assert len(calls) == 1

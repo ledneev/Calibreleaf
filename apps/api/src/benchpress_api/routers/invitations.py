@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from benchpress_api.auth import (
     CsrfProtectedSession,
     HasherDep,
+    InvitationHashingDep,
     RecentlyAuthenticatedSession,
     SessionFactoryDep,
     SettingsDep,
@@ -22,6 +23,7 @@ from benchpress_api.routers.auth import SessionOut, start_session
 from benchpress_api.security.passwords import MAX_LENGTH, check_new_password
 from benchpress_api.services import invitations
 from benchpress_api.services.invitations import InvitationStatus
+from benchpress_api.services.sessions import hash_token
 from benchpress_api.tenancy import Role
 from benchpress_api.validation import Email
 
@@ -147,17 +149,23 @@ async def accept_invitation_new_account(
     db: DbSession,
     factory: SessionFactoryDep,
     hasher: HasherDep,
+    in_flight: InvitationHashingDep,
     settings: SettingsDep,
 ) -> SessionOut:
     """Create the account, join the organization and sign in, as login does.
 
     Order: password policy, a fast check of token and e-mail (no hashing for a bad
     token), hashing with no pooled connection held, then the request transaction.
+
+    One hash per token at a time: a burst of requests with one valid token would
+    otherwise run a hash each and fill the hashing slots shared with login. The others
+    get 503 hashing_busy with Retry-After.
     """
     now = utc_now()
     check_new_password(body.password)
-    await invitations.check_new_account(factory, body.token, body.email, now=now)
-    password_hash = await hasher.hash(body.password)
+    with in_flight.hold(hash_token(body.token)):
+        await invitations.check_new_account(factory, body.token, body.email, now=now)
+        password_hash = await hasher.hash(body.password)
     user_id = await invitations.accept_new_account(
         db, body.token, email=body.email, password_hash=password_hash, now=now
     )

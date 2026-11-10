@@ -12,6 +12,7 @@ from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
 from benchpress_api.errors import CsrfInvalid, NotAuthenticated, ReauthenticationRequired
 from benchpress_api.security.csrf import issue_token, verify_token
+from benchpress_api.security.in_flight import InFlight
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.security.rate_limit import RateLimiter
 from benchpress_api.services import sessions
@@ -25,6 +26,10 @@ def get_settings(request: Request) -> Settings:
 
 def get_password_hasher(request: Request) -> PasswordHasher:
     return cast(PasswordHasher, request.app.state.password_hasher)
+
+
+def get_invitation_hashing(request: Request) -> InFlight:
+    return cast(InFlight, request.app.state.invitation_hashing)
 
 
 def get_rate_limiter(request: Request) -> RateLimiter:
@@ -45,6 +50,7 @@ def client_ip(request: Request) -> str | None:
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 HasherDep = Annotated[PasswordHasher, Depends(get_password_hasher)]
 RateLimiterDep = Annotated[RateLimiter, Depends(get_rate_limiter)]
+InvitationHashingDep = Annotated[InFlight, Depends(get_invitation_hashing)]
 SessionFactoryDep = Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)]
 
 

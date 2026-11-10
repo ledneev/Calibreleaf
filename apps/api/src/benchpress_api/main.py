@@ -17,6 +17,7 @@ from benchpress_api.routers import invitations as invitations_router
 from benchpress_api.routers import members as members_router
 from benchpress_api.routers import orgs as orgs_router
 from benchpress_api.security.csrf import FetchMetadataMiddleware
+from benchpress_api.security.in_flight import InFlight
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.security.rate_limit import RateLimiter
 from benchpress_api.settings import Settings, load_settings
@@ -64,6 +65,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.state.settings = app_settings
+    # One password hash per invitation token at a time (accept-new).
+    app.state.invitation_hashing = InFlight()
     http_errors.install(app)
     app.add_middleware(FetchMetadataMiddleware, allowed_origin=app_settings.allowed_origin)
     # Added last, so it runs first: every later layer sees the real client address.
