@@ -74,11 +74,14 @@ async def create(
     """`email` is normalized by the caller (validation.Email).
 
     A new invitation for the same e-mail revokes the pending one: its link cannot be
-    shown again, so the inviter has no other way to replace it.
+    shown again, so the inviter has no other way to replace it. Replacing counts as
+    revoking, so it needs the same right: an admin cannot replace an owner invitation.
     """
     _check_can_grant(ctx, role)
     if await invitations.is_member_email(db, ctx, email):
         raise AlreadyMember
+    for pending_role in await invitations.pending_roles_for_email(db, ctx, email, now):
+        _check_can_grant(ctx, Role(pending_role))
     await invitations.revoke_pending_for_email(db, ctx, email, now)
     token = secrets.token_urlsafe(32)
     invitation = Invitation(

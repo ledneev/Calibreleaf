@@ -145,6 +145,27 @@ async def test_admin_cannot_revoke_an_owner_invitation(
     assert response.status_code == 403
 
 
+async def test_admin_cannot_replace_an_owner_invitation_by_reinviting(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    # Security review of PR #11, M1: re-inviting revokes, so it needs the right to revoke.
+    owner = await sign_in(client, "alice@example.com")
+    original = (await invite(client, everyone, owner, "cfo@example.com", "owner"))["invitation"]
+    await set_role(app_sessions, everyone.org_a, everyone.carol, "admin")
+    admin = await sign_in(other_client, "carol@example.com")
+
+    response = await other_client.post(
+        url(everyone), json={"email": "cfo@example.com", "role": "member"}, headers=admin
+    )
+
+    assert response.status_code == 403
+    listed = (await client.get(url(everyone))).json()
+    assert [(i["id"], i["status"]) for i in listed] == [(original["id"], "pending")]
+
+
 async def test_list_keeps_ended_invitations_for_one_lifetime_and_hides_accepted(
     everyone: World, client: AsyncClient, app_sessions: async_sessionmaker[AsyncSession]
 ) -> None:

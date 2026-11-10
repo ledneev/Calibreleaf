@@ -27,6 +27,17 @@ async def is_member_email(db: AsyncSession, ctx: OrgContext, email: str) -> bool
     return found is not None
 
 
+async def pending_roles_for_email(
+    db: AsyncSession, ctx: OrgContext, email: str, now: datetime
+) -> list[str]:
+    rows = await db.scalars(
+        select(Invitation.role).where(
+            Invitation.org_id == ctx.org_id, Invitation.email == email, _pending(now)
+        )
+    )
+    return list(rows.all())
+
+
 async def revoke_pending_for_email(
     db: AsyncSession, ctx: OrgContext, email: str, now: datetime
 ) -> None:
