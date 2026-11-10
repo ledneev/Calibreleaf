@@ -1,7 +1,9 @@
 """Accepting invitations (ADR-0004, "Принятие приглашения под RLS")."""
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import cast
 
 import anyio
@@ -11,8 +13,11 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from benchpress_api.models import Membership, User
+from benchpress_api.clock import utc_now
+from benchpress_api.models import Invitation, Membership, User
+from benchpress_api.repositories import invitations as invitation_repository
 from benchpress_api.security.passwords import PasswordHasher
+from benchpress_api.services import invitations as invitation_service
 
 from world import World, invite, login, sign_in, token_of
 
@@ -237,22 +242,52 @@ async def test_concurrent_accepts_of_one_token_succeed_once(
     client: AsyncClient,
     make_client: Callable[..., Awaitable[AsyncClient]],
     app_sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     token = await _token(client, everyone, "bob@example.com")
     browsers = [await make_client(), await make_client()]
     headers = [await sign_in(b, "bob@example.com") for b in browsers]
     statuses: list[int] = []
+    # Both requests have found the pending invitation before either goes on, so the
+    # conditional UPDATE decides (security review of PR #11, L1).
+    barrier = asyncio.Barrier(2)
+    original = invitation_service.open_by_token
+
+    async def open_together(db: AsyncSession, token: str, *, now: datetime) -> Invitation:
+        invitation = await original(db, token, now=now)
+        await barrier.wait()
+        return invitation
+
+    monkeypatch.setattr(invitation_service, "open_by_token", open_together)
 
     async def accept(i: int) -> None:
         response = await browsers[i].post(ACCEPT, json={"token": token}, headers=headers[i])
         statuses.append(response.status_code)
 
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(accept, 0)
-        tg.start_soon(accept, 1)
+    with anyio.fail_after(20):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(accept, 0)
+            tg.start_soon(accept, 1)
 
-    assert sorted(statuses) == [200, 404]
+    # The loser finds the invitation used (404) or bob already a member (409).
+    assert statuses.count(200) == 1
+    assert set(statuses) <= {200, 404, 409}
     assert everyone.bob in await _members_of_a(app_sessions, everyone)
+
+
+async def test_mark_accepted_does_not_touch_a_used_invitation(
+    everyone: World, client: AsyncClient, app_sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    await _token(client, everyone, "new@example.com")
+    async with app_sessions() as s, s.begin():
+        await s.execute(
+            text("select set_config('app.org_id', :v, true)"), {"v": str(everyone.org_a)}
+        )
+        invitation = await s.scalar(select(Invitation))
+        assert invitation is not None
+        now = utc_now()
+        assert await invitation_repository.mark_accepted(s, invitation, now) is True
+        assert await invitation_repository.mark_accepted(s, invitation, now) is False
 
 
 async def test_concurrent_new_accounts_from_one_token_create_one_user(
