@@ -191,6 +191,19 @@ def test_post_edit_flags_mojibake_and_invalid_utf8(repo: Path) -> None:
     assert run_hook("post-edit", {"tool_input": {"file_path": str(raw)}}, repo).returncode == 2
 
 
+def test_post_edit_skips_mojibake_check_for_sample_files(repo: Path) -> None:
+    hooks = repo / ".claude/hooks"
+    hooks.mkdir(parents=True)
+    sample = hooks / "guard.py"
+    sample.write_text("# 'РџР°СЂРѕР»Рё' is what the pattern looks for\n", encoding="utf-8")
+    other = repo / "notes.py"
+    other.write_text("# 'РџР°СЂРѕР»Рё'\n", encoding="utf-8")
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(sample)}}, repo).returncode == 0
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(other)}}, repo).returncode == 2
+    sample.write_bytes("Пароли".encode("cp1251"))  # invalid UTF-8 is still reported
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(sample)}}, repo).returncode == 2
+
+
 def test_post_bash_reports_workspace_change_after_pnpm(repo: Path) -> None:
     payload = {"tool_input": {"command": "pnpm add orval"}}
     assert run_hook("post-bash", payload, repo).returncode == 0

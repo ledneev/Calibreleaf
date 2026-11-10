@@ -35,6 +35,10 @@ GENERATED_DIRS: tuple[str, ...] = (
     "packages/api-client/openapi.json",
 )
 
+# Files that contain mojibake samples on purpose (patterns, test data). Still checked for
+# valid UTF-8.
+MOJIBAKE_SAMPLES = {".claude/hooks/guard.py", ".claude/hooks/test_guard.py"}
+
 TEXT_SUFFIXES = {
     ".py", ".md", ".txt", ".toml", ".yaml", ".yml", ".json", ".sql", ".ini", ".cfg",
     ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".html", ".sh",
@@ -212,6 +216,8 @@ def post_edit(data: dict, root: Path) -> int:
         print(f"ENCODING: {file_path} is not valid UTF-8. Rewrite it as UTF-8 without BOM "
               "(do not edit files through PowerShell).", file=sys.stderr)
         return 2
+    if relative_path(root, file_path) in MOJIBAKE_SAMPLES:
+        return 0
     if looks_like_mojibake(text):
         print(f"ENCODING: {file_path} contains garbled text (mojibake, for example "
               "'РџР°СЂРѕР»Рё' instead of 'Пароли'). Restore the original text and rewrite the "
