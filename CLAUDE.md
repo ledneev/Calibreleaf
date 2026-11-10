@@ -62,6 +62,10 @@ docs/journal.md AI-assisted development log
 - Regenerate API client after any API change: `pnpm --filter api-client generate`, commit
   `packages/api-client` together with the API change (CI job `contract` fails otherwise).
 - All Python commands run from the repo root (uv workspace); `apps/api` is a workspace member.
+- Claude Code hooks (`.claude/settings.json` -> `.claude/hooks/guard.py`) block edits to
+  protected files and destructive git on a dirty tree. Tests:
+  `uv run --no-project --with pytest pytest .claude/hooks`. Review changes there like code
+  with access to secrets: hooks run with the user's permissions.
 
 ## Conventions
 - API changes: update Pydantic schemas first, regenerate the client, then the UI.
