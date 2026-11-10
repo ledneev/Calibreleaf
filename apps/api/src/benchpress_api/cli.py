@@ -15,6 +15,7 @@ from typing import NoReturn, TextIO
 
 import anyio
 from pydantic import BaseModel, ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from benchpress_api.db import assert_role_subject_to_rls, create_engine, create_session_factory
 from benchpress_api.errors import EmailTaken, WeakPassword
@@ -125,6 +126,10 @@ async def run(
         return EXIT_ERROR
     except EmailTaken:
         print("error: an account with this e-mail already exists; nothing was changed", file=err)
+        return EXIT_ERROR
+    except SQLAlchemyError as exc:
+        # The class name only: a full message may quote the offending value.
+        print(f"error: database error ({type(exc).__name__}); nothing was changed", file=err)
         return EXIT_ERROR
     finally:
         await engine.dispose()

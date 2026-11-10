@@ -5,6 +5,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import event, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm import Session
 
@@ -146,3 +147,17 @@ async def test_failed_commit_is_not_reported_as_success(settings: Settings) -> N
 
     # With the default request scope the commit would run after "ok" was sent.
     assert response.status_code == 500
+
+
+@pytest.mark.anyio
+async def test_errors_do_not_include_bound_parameters(settings: Settings) -> None:
+    engine = create_engine(settings.database_url.get_secret_value())
+    try:
+        with pytest.raises(DBAPIError) as exc:
+            async with engine.connect() as conn:
+                await conn.execute(text("select cast(:v as text), 1 / 0"), {"v": "secret-value"})
+    finally:
+        await engine.dispose()
+
+    assert "division by zero" in str(exc.value)
+    assert "secret-value" not in str(exc.value)
