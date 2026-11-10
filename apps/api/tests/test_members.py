@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from benchpress_api.clock import utc_now
 from benchpress_api.models import UserSession
 
-from world import World, add_member, set_role, sign_in
+from world import World, add_member, invitations_url, invite, set_role, sign_in
 
 pytestmark = pytest.mark.anyio
 
@@ -172,3 +172,38 @@ async def test_an_owner_can_demote_or_remove_another_owner(
         "alice@example.com": "owner",
         "carol@example.com": "member",
     }
+
+
+async def _invitation_statuses(client: AsyncClient, world: World) -> dict[str, str]:
+    listed = (await client.get(invitations_url(world.org_a))).json()
+    return {i["email"]: i["status"] for i in listed}
+
+
+@pytest.mark.parametrize("change", ["demote", "remove", "leave"])
+async def test_invitations_do_not_outlive_the_inviters_right(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    app_sessions: Sessions,
+    change: str,
+) -> None:
+    # Security review of PR #11, M3: a removed admin must not come back through a link.
+    await set_role(app_sessions, everyone.org_a, everyone.carol, "admin")
+    carol = await sign_in(other_client, "carol@example.com")
+    await invite(other_client, everyone, carol, "alt-admin@example.com", "admin")
+    await invite(other_client, everyone, carol, "plain@example.com", "member")
+    alice = await sign_in(client, "alice@example.com")
+
+    if change == "demote":
+        assert (await patch(client, everyone, alice, everyone.carol, "member")).status_code == 204
+        expected = {"alt-admin@example.com": "revoked", "plain@example.com": "pending"}
+    elif change == "remove":
+        removed = await client.delete(members(everyone, everyone.carol), headers=alice)
+        assert removed.status_code == 204
+        expected = {"alt-admin@example.com": "revoked", "plain@example.com": "revoked"}
+    else:
+        left = await other_client.post(f"/api/orgs/{everyone.org_a}/leave", headers=carol)
+        assert left.status_code == 204
+        expected = {"alt-admin@example.com": "revoked", "plain@example.com": "revoked"}
+
+    assert await _invitation_statuses(client, everyone) == expected

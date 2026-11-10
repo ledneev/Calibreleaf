@@ -49,6 +49,25 @@ async def revoke_pending_for_email(
     )
 
 
+async def revoke_pending_by_inviter(
+    db: AsyncSession, ctx: OrgContext, inviter: uuid.UUID, roles: list[str], now: datetime
+) -> None:
+    """Revoke the pending invitations `inviter` created with one of `roles`."""
+    if not roles:
+        return
+    await db.execute(
+        update(Invitation)
+        .where(
+            Invitation.org_id == ctx.org_id,
+            Invitation.invited_by == inviter,
+            Invitation.role.in_(roles),
+            _pending(now),
+        )
+        .values(revoked_at=now)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def list_recent(db: AsyncSession, ctx: OrgContext, history: datetime) -> list[Invitation]:
     """Not accepted, and pending or ended (revoked / expired) after `history`."""
     ended_at = func.coalesce(Invitation.revoked_at, Invitation.expires_at)
