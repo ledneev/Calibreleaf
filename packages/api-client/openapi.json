@@ -431,6 +431,46 @@
           }
         }
       }
+    },
+    "/api/invitations/preview": {
+      "post": {
+        "tags": ["invitations"],
+        "summary": "Preview Invitation",
+        "description": "POST only to keep the token out of the URL; the transaction is READ ONLY.",
+        "operationId": "preview_invitation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -545,10 +585,43 @@
         "required": ["id", "email", "role", "status", "invited_by", "created_at", "expires_at"],
         "title": "InvitationOut"
       },
+      "InvitationPreview": {
+        "properties": {
+          "organization": {
+            "$ref": "#/components/schemas/InvitedOrganization"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": ["organization", "role", "email"],
+        "title": "InvitationPreview"
+      },
       "InvitationStatus": {
         "type": "string",
         "enum": ["pending", "accepted", "revoked", "expired"],
         "title": "InvitationStatus"
+      },
+      "InvitedOrganization": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": ["id", "name"],
+        "title": "InvitedOrganization"
       },
       "LoginRequest": {
         "properties": {
@@ -693,6 +766,19 @@
         "type": "object",
         "required": ["user", "organizations", "csrf_token"],
         "title": "SessionOut"
+      },
+      "TokenIn": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": ["token"],
+        "title": "TokenIn"
       },
       "UserOut": {
         "properties": {

@@ -1,0 +1,127 @@
+"""Invitation preview: POST with the token in the body, no session, READ ONLY (decision R8)."""
+
+import uuid
+from datetime import timedelta
+from pathlib import Path
+from typing import cast
+
+import pytest
+from fastapi import FastAPI
+from fastapi.routing import APIRoute, iter_route_contexts
+from httpx import AsyncClient
+from sqlalchemy import text, update
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+import benchpress_api
+from benchpress_api.clock import utc_now
+from benchpress_api.db import ReadOnlySession, get_read_only_session
+from benchpress_api.main import create_app
+from benchpress_api.models import Invitation
+from benchpress_api.settings import Settings
+
+from world import World, invite, sign_in, token_of
+
+pytestmark = pytest.mark.anyio
+
+PREVIEW = "/api/invitations/preview"
+
+
+async def _token(client: AsyncClient, world: World, email: str = "new@example.com") -> str:
+    headers = await sign_in(client, "alice@example.com")
+    return token_of((await invite(client, world, headers, email, "admin"))["link"])
+
+
+async def test_preview_shows_organization_role_and_email_without_a_session(
+    everyone: World, client: AsyncClient, other_client: AsyncClient
+) -> None:
+    token = await _token(client, everyone)
+
+    response = await other_client.post(PREVIEW, json={"token": token})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "organization": {"id": str(everyone.org_a), "name": "A"},
+        "role": "admin",
+        "email": "new@example.com",
+    }
+
+
+async def _set_on_all(
+    sessions: async_sessionmaker[AsyncSession], org_id: uuid.UUID, **values: object
+) -> None:
+    async with sessions() as s, s.begin():
+        await s.execute(text("select set_config('app.org_id', :v, true)"), {"v": str(org_id)})
+        await s.execute(update(Invitation).values(**values))
+
+
+@pytest.mark.parametrize("state", ["unknown", "expired", "revoked", "accepted"])
+async def test_every_invalid_token_is_the_same_404(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+    state: str,
+) -> None:
+    token = await _token(client, everyone)
+    now = utc_now()
+    if state == "unknown":
+        token = token[:-4] + "AAAA"
+    elif state == "expired":
+        await _set_on_all(app_sessions, everyone.org_a, expires_at=now - timedelta(seconds=1))
+    elif state == "revoked":
+        await _set_on_all(app_sessions, everyone.org_a, revoked_at=now)
+    else:
+        await _set_on_all(app_sessions, everyone.org_a, accepted_at=now)
+
+    response = await other_client.post(PREVIEW, json={"token": token})
+
+    assert response.status_code == 404
+    assert response.json() == {"error": {"code": "not_found"}}
+
+
+async def test_cross_site_preview_is_rejected(
+    everyone: World, client: AsyncClient, bare_client: AsyncClient
+) -> None:
+    token = await _token(client, everyone)
+
+    response = await bare_client.post(
+        PREVIEW, json={"token": token}, headers={"Sec-Fetch-Site": "cross-site"}
+    )
+
+    assert response.status_code == 403
+
+
+def test_preview_route_uses_the_read_only_session() -> None:
+    (route,) = [
+        ctx
+        for ctx in iter_route_contexts(create_app(Settings(environment="dev")).routes)
+        if isinstance(ctx.original_route, APIRoute) and ctx.name == "preview_invitation"
+    ]
+    calls = {d.call for d in cast(APIRoute, route.original_route).dependant.dependencies}
+    assert get_read_only_session in calls
+
+
+async def test_read_only_session_rejects_writes_on_post(app: FastAPI, client: AsyncClient) -> None:
+    @app.post("/_test/read-only-post")
+    async def sneaky(db: ReadOnlySession) -> str:
+        try:
+            await db.execute(text("insert into users (email, password_hash) values ('x@y.z', 'x')"))
+        except DBAPIError as exc:
+            return str(exc.orig)
+        return "written"
+
+    response = await client.post("/_test/read-only-post")
+
+    assert "read-only transaction" in response.json()
+
+
+def test_invited_org_context_is_used_only_by_the_invitation_service() -> None:
+    # It sets app.org_id from an invitation without a membership check.
+    package = Path(benchpress_api.__file__).parent
+    referencing = sorted(
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*.py")
+        if "enter_invited_org_context" in path.read_text(encoding="utf-8")
+    )
+    assert referencing == ["services/invitations.py", "tenancy.py"]

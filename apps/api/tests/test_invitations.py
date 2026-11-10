@@ -2,8 +2,6 @@
 
 import uuid
 from datetime import timedelta
-from typing import Any
-from urllib.parse import urlsplit
 
 import pytest
 from httpx import AsyncClient
@@ -14,27 +12,13 @@ from benchpress_api.clock import utc_now
 from benchpress_api.models import Invitation
 from benchpress_api.services.sessions import hash_token
 
-from world import World, set_role, sign_in
+from world import World, invitations_url, invite, set_role, sign_in, token_of
 
 pytestmark = pytest.mark.anyio
 
 
 def url(world: World, *rest: str) -> str:
-    return "/".join([f"/api/orgs/{world.org_a}/invitations", *rest]).rstrip("/")
-
-
-async def invite(
-    client: AsyncClient, world: World, headers: dict[str, str], email: str, role: str = "member"
-) -> Any:
-    response = await client.post(url(world), json={"email": email, "role": role}, headers=headers)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def token_of(link: str) -> str:
-    fragment = urlsplit(link).fragment
-    assert fragment.startswith("token=")
-    return fragment.removeprefix("token=")
+    return "/".join([invitations_url(world.org_a), *rest])
 
 
 async def test_owner_invites_and_the_link_carries_the_only_copy_of_the_token(

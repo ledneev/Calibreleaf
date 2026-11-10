@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.db import CONNECTED, PENDING_SETTINGS, SET_LOCAL
 from benchpress_api.errors import NotFound
-from benchpress_api.models import Membership
+from benchpress_api.models import Invitation, Membership
 
 
 class Role(enum.StrEnum):
@@ -70,6 +70,22 @@ async def enter_user_context(session: AsyncSession, user_id: uuid.UUID) -> UserC
     """Set `app.user_id` for the current transaction (after the session was verified)."""
     await _set_local(session, "app.user_id", str(user_id))
     return UserContext(user_id=user_id)
+
+
+async def enter_invite_token_context(session: AsyncSession, token_hash: bytes) -> None:
+    """Set `app.invite_token_hash`: the token policy then shows exactly that invitation,
+    read-only, before its organization is known (ADR-0004, "Принятие приглашения под RLS").
+    """
+    await _set_local(session, "app.invite_token_hash", token_hash.hex())
+
+
+async def enter_invited_org_context(session: AsyncSession, invitation: Invitation) -> None:
+    """Set `app.org_id` to the organization of an invitation found by its token.
+
+    No membership check: the caller proved it holds the token, which is what the
+    invitation grants. Pass only an invitation read under `enter_invite_token_context`.
+    """
+    await _set_local(session, "app.org_id", str(invitation.org_id))
 
 
 async def enter_new_org_context(session: AsyncSession) -> uuid.UUID:

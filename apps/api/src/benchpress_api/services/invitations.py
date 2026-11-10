@@ -13,11 +13,16 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.errors import AlreadyMember, Forbidden, NotFound
-from benchpress_api.models import Invitation
+from benchpress_api.models import Invitation, Organization
 from benchpress_api.repositories import invitations
 from benchpress_api.services.sessions import hash_token
 from benchpress_api.settings import Settings
-from benchpress_api.tenancy import OrgContext, Role
+from benchpress_api.tenancy import (
+    OrgContext,
+    Role,
+    enter_invite_token_context,
+    enter_invited_org_context,
+)
 
 
 class InvitationStatus(enum.StrEnum):
@@ -98,3 +103,34 @@ async def revoke(
         raise NotFound
     _check_can_grant(ctx, Role(invitation.role))
     invitation.revoked_at = now
+
+
+async def open_by_token(db: AsyncSession, token: str, *, now: datetime) -> Invitation:
+    """Find a pending invitation by its token and enter its organization's context.
+
+    Steps 1-3 of ADR-0004 "Принятие приглашения под RLS". Unknown, expired, revoked and
+    used tokens are the same NotFound.
+    """
+    token_hash = hash_token(token)
+    await enter_invite_token_context(db, token_hash)
+    invitation = await invitations.get_pending_by_token(db, token_hash, now)
+    if invitation is None:
+        raise NotFound
+    await enter_invited_org_context(db, invitation)
+    return invitation
+
+
+@dataclass(frozen=True, slots=True)
+class Preview:
+    organization: Organization
+    invitation: Invitation
+
+
+async def preview(db: AsyncSession, token: str, *, now: datetime) -> Preview:
+    """What the invitee sees before accepting: organization, role and e-mail. Whether an
+    account with that e-mail exists is not revealed (decision R8)."""
+    invitation = await open_by_token(db, token, now=now)
+    organization = await db.get(Organization, invitation.org_id)
+    if organization is None:  # deleted meanwhile
+        raise NotFound
+    return Preview(organization=organization, invitation=invitation)

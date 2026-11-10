@@ -68,6 +68,17 @@ export interface InvitationIn {
   role: Role;
 }
 
+export interface InvitedOrganization {
+  id: string;
+  name: string;
+}
+
+export interface InvitationPreview {
+  organization: InvitedOrganization;
+  role: Role;
+  email: string;
+}
+
 export interface LoginRequest {
   /**
    * @minLength 3
@@ -119,6 +130,14 @@ export interface SessionOut {
   user: UserOut;
   organizations: OrganizationOut[];
   csrf_token: string;
+}
+
+export interface TokenIn {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  token: string;
 }
 
 export type healthResponse200 = {
@@ -724,4 +743,68 @@ export const revokeInvitation = async (
 
   const data: revokeInvitationResponse["data"] = body ? JSON.parse(body) : undefined;
   return { data, status: res.status, headers: res.headers } as revokeInvitationResponse;
+};
+
+export type previewInvitationResponse200 = {
+  data: InvitationPreview;
+  status: 200;
+};
+
+export type previewInvitationResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type previewInvitationResponseSuccess = previewInvitationResponse200 & {
+  headers: Headers;
+};
+export type previewInvitationResponseError = previewInvitationResponse422 & {
+  headers: Headers;
+};
+
+export type previewInvitationResponse =
+  previewInvitationResponseSuccess | previewInvitationResponseError;
+
+export const getPreviewInvitationUrl = () => {
+  return `/api/invitations/preview`;
+};
+
+/**
+ * POST only to keep the token out of the URL; the transaction is READ ONLY.
+ * @summary Preview Invitation
+ */
+export const previewInvitation = async (
+  tokenIn: TokenIn,
+  options?: RequestInit,
+): Promise<previewInvitationResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getPreviewInvitationUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(tokenIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: previewInvitationResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as previewInvitationResponse;
 };

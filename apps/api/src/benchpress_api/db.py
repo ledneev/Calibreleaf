@@ -133,3 +133,18 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 # scope="function" makes FastAPI run the commit before sending the response. With the
 # default request scope it runs after, so a failed commit would follow a 200 already sent.
 DbSession = Annotated[AsyncSession, Depends(get_session, scope="function")]
+
+
+async def get_read_only_session(db: DbSession) -> AsyncSession:
+    """The request transaction, READ ONLY although the method is unsafe.
+
+    For a POST that only reads, used to keep a secret out of the URL (invitation
+    preview). Postgres then rejects any write, as for GET.
+    """
+    if db.info.get(CONNECTED):
+        raise RuntimeError("the request transaction has already started")
+    db.info[_READ_ONLY] = True
+    return db
+
+
+ReadOnlySession = Annotated[AsyncSession, Depends(get_read_only_session)]

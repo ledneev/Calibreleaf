@@ -76,5 +76,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router.router)
     app.include_router(orgs_router.router)
     app.include_router(invitations_router.router)
+    app.include_router(invitations_router.public_router)
 
     return app
