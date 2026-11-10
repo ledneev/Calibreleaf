@@ -72,6 +72,16 @@ async def enter_user_context(session: AsyncSession, user_id: uuid.UUID) -> UserC
     return UserContext(user_id=user_id)
 
 
+async def enter_new_org_context(session: AsyncSession, org_id: uuid.UUID) -> None:
+    """Set `app.org_id` for an organization this transaction is about to create.
+
+    No membership check: there is no membership yet. Only for code that inserts the
+    organization row itself (the `create-owner` CLI, ADR-0004 "Кто ещё выставляет
+    контекст"); the INSERT policy accepts exactly this id and no other.
+    """
+    await _set_local(session, "app.org_id", str(org_id))
+
+
 async def enter_org_context(
     session: AsyncSession, user: UserContext, org_id: uuid.UUID
 ) -> OrgContext:
