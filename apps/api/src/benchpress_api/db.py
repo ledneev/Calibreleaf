@@ -3,6 +3,7 @@ from typing import Annotated, cast
 
 from fastapi import Depends, Request
 from sqlalchemy import Connection, MetaData, event, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -148,3 +149,9 @@ async def get_read_only_session(db: DbSession) -> AsyncSession:
 
 
 ReadOnlySession = Annotated[AsyncSession, Depends(get_read_only_session)]
+
+
+def violated_constraint(exc: IntegrityError) -> object:
+    # The asyncpg exception (cause of the DBAPI one) names the constraint; matching the
+    # message text would break with a different server language or wording.
+    return getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)
