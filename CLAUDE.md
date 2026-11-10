@@ -5,7 +5,8 @@ the platform runs N models x M prompts in the background and reports quality / c
 so they can pick the cheapest model that passes their tests.
 
 ## Working agreement
-- Reply to the user in Russian. Code, comments, commit messages, docs in the repo: English.
+- Reply to the user in Russian. Code, comments, commit messages: English.
+  Docs in English, except docs/journal which may be Russian.
 - Plan first, then code. For any task larger than ~1 file, write a short plan and wait for approval.
 - Work in small steps. One logical change per commit. Never mix refactoring with features.
 - Never mark a task done while tests, lint or type checks fail.
