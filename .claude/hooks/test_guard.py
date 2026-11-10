@@ -1,0 +1,184 @@
+"""Tests for guard.py. Run:  uv run --no-project --with pytest pytest .claude/hooks"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import guard
+
+GUARD = Path(guard.__file__)
+
+
+# ------------------------------------------------------------------ pure functions
+
+
+@pytest.mark.parametrize(
+    ("rel", "in_main", "blocked"),
+    [
+        (".env", False, True),
+        (".env.local", False, True),
+        (".env.example", False, False),
+        ("uv.lock", False, True),
+        ("pnpm-lock.yaml", False, True),
+        ("apps/api/migrations/versions/0002_tenancy_core.py", True, True),
+        ("apps/api/migrations/versions/0009_new.py", False, False),
+        ("apps/api/src/benchpress_api/errors.py", False, False),
+    ],
+)
+def test_protected_reason(rel: str, in_main: bool, blocked: bool) -> None:
+    assert (guard.protected_reason(rel, in_main) is not None) is blocked
+
+
+def test_generated_dirs_are_blocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(guard, "GENERATED_DIRS", ("packages/api-client/src/generated/",))
+    assert guard.protected_reason("packages/api-client/src/generated/x.ts", False)
+    assert guard.protected_reason("packages/api-client/orval.config.ts", False) is None
+
+
+SENTENCE = "Пароль пользователя должен содержать не менее двенадцати символов"
+
+
+def test_mojibake_detected_for_cp1251_and_cp1252() -> None:
+    assert guard.looks_like_mojibake("РџР°СЂРѕР»Рё")
+    assert guard.looks_like_mojibake(SENTENCE.encode("utf-8").decode("cp1251", errors="ignore"))
+    assert guard.looks_like_mojibake(SENTENCE.encode("utf-8").decode("cp1252", errors="ignore"))
+    assert guard.looks_like_mojibake("broken � char")
+
+
+def test_clean_text_is_not_flagged() -> None:
+    assert not guard.looks_like_mojibake(SENTENCE)
+    assert not guard.looks_like_mojibake("plain ascii text, café, naïve")
+    assert not guard.looks_like_mojibake("Рёбра и Сёмга")  # a couple of legitimate words
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("git checkout -- apps/api/x.py", "worktree"),
+        ("git checkout .", "worktree"),
+        ("git checkout -f main", "worktree"),
+        ("git checkout feat/x", None),
+        ("git restore apps/api/x.py", "worktree"),
+        ("git restore --staged apps/api/x.py", None),
+        ("git restore --staged --worktree x.py", "worktree"),
+        ("git reset --hard HEAD~1", "worktree"),
+        ("git reset --soft HEAD~1", None),
+        ("git clean -fd", "worktree"),
+        ("git clean -n", None),
+        ("git stash drop", "stash"),
+        ("git stash", None),
+        ("git status && git checkout -- a.py", "worktree"),
+        ("git -C repo checkout -- a.py", "worktree"),
+        ("git commit -m 'checkout . later'", None),
+    ],
+)
+def test_classify_git(command: str, expected: str | None) -> None:
+    assert guard.classify_git(command) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("pnpm add zod", True),
+        ("pnpm install", True),
+        ("pnpm --filter web add react-router", True),
+        ("pnpm remove zod", True),
+        ("pnpm --filter web test", False),
+        ("pnpm turbo run build", False),
+    ],
+)
+def test_pnpm_detection(command: str, expected: bool) -> None:
+    assert guard.is_pnpm_dependency_command(command) is expected
+
+
+# ------------------------------------------------------------------ end to end
+
+
+def run_hook(mode: str, payload: dict, root: Path) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(root)}
+    return subprocess.run(
+        [sys.executable, str(GUARD), mode],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        check=False,
+    )
+
+
+def git(root: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
+@pytest.fixture()
+def repo(tmp_path: Path) -> Path:
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "user.email", "t@example.com")
+    git(tmp_path, "config", "user.name", "t")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    migrations = tmp_path / "apps/api/migrations/versions"
+    migrations.mkdir(parents=True)
+    (migrations / "0001_base.py").write_text("# base\n", encoding="utf-8")
+    (tmp_path / "pnpm-workspace.yaml").write_text("packages:\n  - apps/*\n", encoding="utf-8")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "init")
+    return tmp_path
+
+
+def test_pre_edit_blocks_committed_migration_and_allows_new_one(repo: Path) -> None:
+    old = str(repo / "apps/api/migrations/versions/0001_base.py")
+    new = str(repo / "apps/api/migrations/versions/0002_new.py")
+    assert run_hook("pre-edit", {"tool_input": {"file_path": old}}, repo).returncode == 2
+    assert run_hook("pre-edit", {"tool_input": {"file_path": new}}, repo).returncode == 0
+
+
+def test_pre_bash_blocks_destructive_git_only_when_dirty(repo: Path) -> None:
+    payload = {"tool_input": {"command": "git checkout -- a.py"}}
+    assert run_hook("pre-bash", payload, repo).returncode == 0  # clean tree
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    result = run_hook("pre-bash", payload, repo)
+    assert result.returncode == 2
+    assert "worktree" in result.stderr or "stash" in result.stderr
+
+
+def test_post_edit_flags_mojibake_and_invalid_utf8(repo: Path) -> None:
+    good = repo / "good.md"
+    good.write_text("Пароли и сессии\n", encoding="utf-8")
+    bad = repo / "bad.md"
+    bad.write_text("РџР°СЂРѕР»Рё Рё СЃРµСЃСЃРёРё\n", encoding="utf-8")
+    raw = repo / "raw.md"
+    raw.write_bytes("Пароли".encode("cp1251"))
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(good)}}, repo).returncode == 0
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(bad)}}, repo).returncode == 2
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(raw)}}, repo).returncode == 2
+
+
+def test_post_bash_reports_workspace_change_after_pnpm(repo: Path) -> None:
+    payload = {"tool_input": {"command": "pnpm add orval"}}
+    assert run_hook("post-bash", payload, repo).returncode == 0
+    (repo / "pnpm-workspace.yaml").write_text(
+        "packages:\n  - apps/*\nminimumReleaseAgeExclude:\n  - orval\n", encoding="utf-8"
+    )
+    result = run_hook("post-bash", payload, repo)
+    assert result.returncode == 2
+    assert "minimumReleaseAgeExclude" in result.stderr
+    # an unrelated command does not trigger the check
+    other = {"tool_input": {"command": "pnpm --filter web test"}}
+    assert run_hook("post-bash", other, repo).returncode == 0
+
+
+def test_bad_input_fails_open() -> None:
+    result = subprocess.run(
+        [sys.executable, str(GUARD), "pre-edit"],
+        input="not json",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
