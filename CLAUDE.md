@@ -44,6 +44,8 @@ docs/journal.md AI-assisted development log
 - `BENCHPRESS_ENVIRONMENT` (`dev` | `prod`) is required, there is no default. Prod refuses to
   start without `BENCHPRESS_CSRF_SECRET` and `BENCHPRESS_RATE_LIMIT_KEY_SECRET` (random, 32+
   chars) and an `https://` `BENCHPRESS_ALLOWED_ORIGIN`.
+  - First org + owner: `uv run benchpress create-owner --email <e-mail> --org-name <name>`
+    (prompts for the password; `--password-stdin` for scripts; never pass it in argv).
   - Web: `pnpm --filter web dev`
 - DB roles are created by `docker/postgres/init/` only on an empty volume; after changing
   it, run `docker compose down -v` (wipes local data).

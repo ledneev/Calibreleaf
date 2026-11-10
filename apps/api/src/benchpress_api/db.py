@@ -33,6 +33,9 @@ def create_engine(
     return create_async_engine(
         url,
         pool_pre_ping=True,
+        # Error messages and logs never include bound values: they carry e-mails,
+        # password hashes and token hashes.
+        hide_parameters=True,
         pool_size=pool_size,
         max_overflow=max_overflow,
         pool_timeout=pool_timeout,

@@ -25,6 +25,12 @@ class Conflict(DomainError):
     code = "conflict"
 
 
+class EmailTaken(Conflict):
+    """An account with this e-mail already exists."""
+
+    code = "email_taken"
+
+
 class NotAuthenticated(DomainError):
     """No valid session: missing, unknown, expired or revoked token (indistinguishable)."""
 
