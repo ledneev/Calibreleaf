@@ -34,6 +34,12 @@ class InvitationEmailMismatch(Conflict):
     code = "invitation_email_mismatch"
 
 
+class NameTaken(Conflict):
+    """Another item with this name (ignoring case) exists where names must be unique."""
+
+    code = "name_taken"
+
+
 class LastOwner(Conflict):
     """The change would leave the organization without an owner."""
 

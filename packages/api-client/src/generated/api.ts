@@ -143,6 +143,29 @@ export interface PasswordRequest {
   password: string;
 }
 
+export interface ProjectIn {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /** @maxLength 2000 */
+  description?: string;
+}
+
+export interface ProjectOut {
+  id: string;
+  name: string;
+  description: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface ProjectPatch {
+  name?: string | null;
+  description?: string | null;
+}
+
 export interface RoleIn {
   role: Role;
 }
@@ -1172,4 +1195,258 @@ export const leaveOrganization = async (
 
   const data: leaveOrganizationResponse["data"] = body ? JSON.parse(body) : undefined;
   return { data, status: res.status, headers: res.headers } as leaveOrganizationResponse;
+};
+
+export type listProjectsResponse200 = {
+  data: ProjectOut[];
+  status: 200;
+};
+
+export type listProjectsResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type listProjectsResponseSuccess = listProjectsResponse200 & {
+  headers: Headers;
+};
+export type listProjectsResponseError = listProjectsResponse422 & {
+  headers: Headers;
+};
+
+export type listProjectsResponse = listProjectsResponseSuccess | listProjectsResponseError;
+
+export const getListProjectsUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}/projects`;
+};
+
+/**
+ * @summary List Projects
+ */
+export const listProjects = async (
+  orgId: string,
+  options?: RequestInit,
+): Promise<listProjectsResponse> => {
+  const res = await fetch(getListProjectsUrl(orgId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listProjectsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as listProjectsResponse;
+};
+
+export type createProjectResponse201 = {
+  data: ProjectOut;
+  status: 201;
+};
+
+export type createProjectResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type createProjectResponseSuccess = createProjectResponse201 & {
+  headers: Headers;
+};
+export type createProjectResponseError = createProjectResponse422 & {
+  headers: Headers;
+};
+
+export type createProjectResponse = createProjectResponseSuccess | createProjectResponseError;
+
+export const getCreateProjectUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}/projects`;
+};
+
+/**
+ * @summary Create Project
+ */
+export const createProject = async (
+  orgId: string,
+  projectIn: ProjectIn,
+  options?: RequestInit,
+): Promise<createProjectResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getCreateProjectUrl(orgId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(projectIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: createProjectResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as createProjectResponse;
+};
+
+export type getProjectResponse200 = {
+  data: ProjectOut;
+  status: 200;
+};
+
+export type getProjectResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type getProjectResponseSuccess = getProjectResponse200 & {
+  headers: Headers;
+};
+export type getProjectResponseError = getProjectResponse422 & {
+  headers: Headers;
+};
+
+export type getProjectResponse = getProjectResponseSuccess | getProjectResponseError;
+
+export const getGetProjectUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${orgId}/projects/${projectId}`;
+};
+
+/**
+ * @summary Get Project
+ */
+export const getProject = async (
+  orgId: string,
+  projectId: string,
+  options?: RequestInit,
+): Promise<getProjectResponse> => {
+  const res = await fetch(getGetProjectUrl(orgId, projectId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getProjectResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as getProjectResponse;
+};
+
+export type updateProjectResponse200 = {
+  data: ProjectOut;
+  status: 200;
+};
+
+export type updateProjectResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type updateProjectResponseSuccess = updateProjectResponse200 & {
+  headers: Headers;
+};
+export type updateProjectResponseError = updateProjectResponse422 & {
+  headers: Headers;
+};
+
+export type updateProjectResponse = updateProjectResponseSuccess | updateProjectResponseError;
+
+export const getUpdateProjectUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${orgId}/projects/${projectId}`;
+};
+
+/**
+ * The author or an admin/owner.
+ * @summary Update Project
+ */
+export const updateProject = async (
+  orgId: string,
+  projectId: string,
+  projectPatch: ProjectPatch,
+  options?: RequestInit,
+): Promise<updateProjectResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getUpdateProjectUrl(orgId, projectId), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(projectPatch),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: updateProjectResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as updateProjectResponse;
+};
+
+export type deleteProjectResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type deleteProjectResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type deleteProjectResponseSuccess = deleteProjectResponse204 & {
+  headers: Headers;
+};
+export type deleteProjectResponseError = deleteProjectResponse422 & {
+  headers: Headers;
+};
+
+export type deleteProjectResponse = deleteProjectResponseSuccess | deleteProjectResponseError;
+
+export const getDeleteProjectUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${orgId}/projects/${projectId}`;
+};
+
+/**
+ * The author or an admin/owner.
+ * @summary Delete Project
+ */
+export const deleteProject = async (
+  orgId: string,
+  projectId: string,
+  options?: RequestInit,
+): Promise<deleteProjectResponse> => {
+  const res = await fetch(getDeleteProjectUrl(orgId, projectId), {
+    ...options,
+    method: "DELETE",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: deleteProjectResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as deleteProjectResponse;
 };

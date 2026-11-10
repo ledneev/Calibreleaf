@@ -16,6 +16,14 @@ def _no_invisible(value: str) -> str:
     return value
 
 
+def _no_invisible_except_line_breaks(value: str) -> str:
+    # Free text may span lines; other control and format characters are refused as in
+    # names (bidi overrides, NUL).
+    if any(unicodedata.category(c) in ("Cc", "Cf") and c not in "\n\t" for c in value):
+        raise ValueError("contains control or invisible characters")
+    return value
+
+
 def _email_shape(value: str) -> str:
     value = normalize_email(value)
     local, at, domain = value.partition("@")
@@ -45,4 +53,11 @@ DisplayName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
     AfterValidator(_no_invisible),
+]
+
+# Free text shown to other users (project description). Line breaks and tabs allowed.
+Description = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=2000),
+    AfterValidator(_no_invisible_except_line_breaks),
 ]
