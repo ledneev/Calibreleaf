@@ -63,3 +63,16 @@ async def set_password_hash(
 ) -> None:
     async with sessions() as s, s.begin():
         await s.execute(update(User).where(User.id == user_id).values(password_hash=password_hash))
+
+
+async def set_role(
+    sessions: async_sessionmaker[AsyncSession], org_id: uuid.UUID, user_id: uuid.UUID, role: str
+) -> None:
+    """Change a membership role directly, under the organization's own context."""
+    async with sessions() as s, s.begin():
+        await s.execute(text("select set_config('app.org_id', :v, true)"), {"v": str(org_id)})
+        await s.execute(
+            update(Membership)
+            .where(Membership.org_id == org_id, Membership.user_id == user_id)
+            .values(role=role)
+        )

@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     session_touch_interval: timedelta = timedelta(minutes=5)
     # Sensitive actions need a password entered in this session within this window.
     reauthentication_window: timedelta = timedelta(minutes=15)
+    # Invitations (ADR-0004, "Регистрация: только по приглашениям"): single use, this long.
+    invitation_ttl: timedelta = timedelta(days=7)
 
     # The single origin the SPA and API are served from (ADR-0004, "Cookie и деплой").
     # The default is the Vite dev server, which proxies /api.

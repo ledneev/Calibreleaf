@@ -1,0 +1,63 @@
+"""Invitations of one organization. Every function takes the `OrgContext` it works in."""
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import ColumnElement, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from benchpress_api.models import Invitation, Membership, User
+from benchpress_api.tenancy import OrgContext
+
+
+def _pending(now: datetime) -> ColumnElement[bool]:
+    return (
+        Invitation.accepted_at.is_(None)
+        & Invitation.revoked_at.is_(None)
+        & (Invitation.expires_at > now)
+    )
+
+
+async def is_member_email(db: AsyncSession, ctx: OrgContext, email: str) -> bool:
+    found = await db.scalar(
+        select(Membership.user_id)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.org_id == ctx.org_id, User.email == email)
+    )
+    return found is not None
+
+
+async def revoke_pending_for_email(
+    db: AsyncSession, ctx: OrgContext, email: str, now: datetime
+) -> None:
+    await db.execute(
+        update(Invitation)
+        .where(Invitation.org_id == ctx.org_id, Invitation.email == email, _pending(now))
+        .values(revoked_at=now)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def list_recent(db: AsyncSession, ctx: OrgContext, history: datetime) -> list[Invitation]:
+    """Not accepted, and pending or ended (revoked / expired) after `history`."""
+    ended_at = func.coalesce(Invitation.revoked_at, Invitation.expires_at)
+    rows = await db.scalars(
+        select(Invitation)
+        .where(
+            Invitation.org_id == ctx.org_id,
+            Invitation.accepted_at.is_(None),
+            ended_at > history,
+        )
+        .order_by(Invitation.created_at.desc(), Invitation.id)
+    )
+    return list(rows.all())
+
+
+async def get_pending(
+    db: AsyncSession, ctx: OrgContext, invitation_id: uuid.UUID, now: datetime
+) -> Invitation | None:
+    return await db.scalar(
+        select(Invitation).where(
+            Invitation.org_id == ctx.org_id, Invitation.id == invitation_id, _pending(now)
+        )
+    )

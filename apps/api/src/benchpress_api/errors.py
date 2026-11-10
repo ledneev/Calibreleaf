@@ -25,6 +25,12 @@ class Conflict(DomainError):
     code = "conflict"
 
 
+class AlreadyMember(Conflict):
+    """The invited e-mail already belongs to a member of the organization."""
+
+    code = "already_member"
+
+
 class EmailTaken(Conflict):
     """An account with this e-mail already exists."""
 
