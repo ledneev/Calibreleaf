@@ -51,7 +51,13 @@ async def create_owner(
             await db.flush()
             db.add(Membership(org_id=org_id, user_id=user_id, role=Role.OWNER.value))
     except IntegrityError as exc:
-        if "uq_users_email" in str(exc.orig):
+        if _violated_constraint(exc) == "uq_users_email":
             raise EmailTaken from None
         raise
     return CreatedOwner(org_id=org_id, user_id=user_id, email=email)
+
+
+def _violated_constraint(exc: IntegrityError) -> object:
+    # The asyncpg exception (cause of the DBAPI one) names the constraint; matching the
+    # message text would break with a different server language or wording.
+    return getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)

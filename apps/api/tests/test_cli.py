@@ -95,6 +95,27 @@ async def test_concurrent_runs_for_one_email_create_one_account(
     assert await user_count(app_sessions) == 1
 
 
+async def test_existing_email_found_only_by_the_unique_constraint(
+    settings: Settings,
+    clean_db: None,
+    app_sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Deterministic version of the race: the early lookup misses the existing account.
+    assert (await create_owner(settings))[0] == cli.EXIT_OK
+
+    async def miss(_db: AsyncSession, _email: str) -> None:
+        return None
+
+    monkeypatch.setattr("benchpress_api.repositories.users.get_by_email", miss)
+
+    code, _, err = await create_owner(settings, org_name="Second")
+
+    assert code == cli.EXIT_ERROR
+    assert "already exists" in err
+    assert await user_count(app_sessions) == 1
+
+
 @pytest.mark.parametrize(
     ("password", "reason"),
     [("short", "too_short"), ("123456789012", "too_common"), ("x" * 129, "too_long")],
