@@ -23,3 +23,7 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Claude Code: personal settings stay local; .claude/skills and .claude/agents are shared
+.claude/settings.local.json
+CLAUDE.local.md
