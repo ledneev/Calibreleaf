@@ -1,4 +1,4 @@
-"""Password hashing and password policy (ADR-0004, "РџР°СЂРѕР»Рё").
+"""Password hashing and password policy (ADR-0004, "Пароли").
 
 Hashing is CPU- and memory-bound (argon2id, 64 MiB per call), so it runs in a worker
 thread, at most `hash_concurrency` at a time. Requests that cannot get a slot wait in
