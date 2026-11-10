@@ -657,6 +657,8 @@ export const getCreateInvitationUrl = (orgId: string) => {
 };
 
 /**
+ * Sensitive, like a role change: an invitation grants its role to whoever holds the
+ * link, so a stolen session without the password must not be able to mint one.
  * @summary Create Invitation
  */
 export const createInvitation = async (

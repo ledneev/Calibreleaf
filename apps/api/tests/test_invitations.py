@@ -9,7 +9,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.clock import utc_now
-from benchpress_api.models import Invitation
+from benchpress_api.models import Invitation, UserSession
 from benchpress_api.services.sessions import hash_token
 
 from world import World, invitations_url, invite, set_role, sign_in, token_of
@@ -191,3 +191,22 @@ async def test_list_keeps_ended_invitations_for_one_lifetime_and_hides_accepted(
     statuses = {i["id"]: i["status"] for i in (await client.get(url(everyone))).json()}
 
     assert statuses == {ids["pending"]: "pending", ids["expired"]: "expired"}
+
+
+async def test_creating_an_invitation_needs_recent_authentication(
+    everyone: World, client: AsyncClient, app_sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    # Security review of PR #11, M2: otherwise a stolen session mints an owner invitation,
+    # accepts it and keeps an owner account of its own, sidestepping the re-auth on PATCH.
+    headers = await sign_in(client, "alice@example.com")
+    async with app_sessions() as s, s.begin():
+        await s.execute(
+            update(UserSession).values(reauthenticated_at=utc_now() - timedelta(minutes=16))
+        )
+
+    response = await client.post(
+        url(everyone), json={"email": "x@example.com", "role": "member"}, headers=headers
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"error": {"code": "reauthentication_required"}}

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from benchpress_api.auth import (
     CsrfProtectedSession,
     HasherDep,
+    RecentlyAuthenticatedSession,
     SessionFactoryDep,
     SettingsDep,
     client_ip,
@@ -66,10 +67,12 @@ def _out(invitation: Invitation, now: datetime) -> InvitationOut:
 async def create_invitation(
     body: InvitationIn,
     ctx: AdminContext,
-    _csrf: CsrfProtectedSession,
+    _reauth: RecentlyAuthenticatedSession,
     db: DbSession,
     settings: SettingsDep,
 ) -> CreatedInvitationOut:
+    """Sensitive, like a role change: an invitation grants its role to whoever holds the
+    link, so a stolen session without the password must not be able to mint one."""
     now = utc_now()
     created = await invitations.create(
         db, ctx, email=body.email, role=body.role, now=now, settings=settings
