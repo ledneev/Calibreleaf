@@ -1,5 +1,7 @@
 """Invitation preview: POST with the token in the body, no session, READ ONLY (decision R8)."""
 
+import inspect
+import typing
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -14,6 +16,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import benchpress_api
+from benchpress_api import tenancy
 from benchpress_api.clock import utc_now
 from benchpress_api.db import ReadOnlySession, get_read_only_session
 from benchpress_api.main import create_app
@@ -116,12 +119,25 @@ async def test_read_only_session_rejects_writes_on_post(app: FastAPI, client: As
     assert "read-only transaction" in response.json()
 
 
-def test_invited_org_context_is_used_only_by_the_invitation_service() -> None:
-    # It sets app.org_id from an invitation without a membership check.
+def test_no_tenancy_function_enters_a_context_from_a_given_invitation() -> None:
+    # Security review of PR #11, L3: app.org_id comes from an invitation only through
+    # enter_invitation_context, which finds the row by the token hash itself. A function
+    # taking an Invitation would let code pass one loaded by an id from the request.
+    offenders = [
+        name
+        for name, function in inspect.getmembers(tenancy, inspect.iscoroutinefunction)
+        if function.__module__ == tenancy.__name__
+        and Invitation in typing.get_type_hints(function).values()
+    ]
+    assert offenders == []
+    assert "enter_invitation_context" in dir(tenancy)
+
+
+def test_invitation_context_is_used_only_by_the_invitation_service() -> None:
     package = Path(benchpress_api.__file__).parent
     referencing = sorted(
         path.relative_to(package).as_posix()
         for path in package.rglob("*.py")
-        if "enter_invited_org_context" in path.read_text(encoding="utf-8")
+        if "enter_invitation_context" in path.read_text(encoding="utf-8")
     )
     assert referencing == ["services/invitations.py", "tenancy.py"]

@@ -83,15 +83,6 @@ async def list_recent(db: AsyncSession, ctx: OrgContext, history: datetime) -> l
     return list(rows.all())
 
 
-async def get_pending_by_token(
-    db: AsyncSession, token_hash: bytes, now: datetime
-) -> Invitation | None:
-    """Under `enter_invite_token_context`; filtered by the hash in code as well."""
-    return await db.scalar(
-        select(Invitation).where(Invitation.token_hash == token_hash, _pending(now))
-    )
-
-
 async def get_pending(
     db: AsyncSession, ctx: OrgContext, invitation_id: uuid.UUID, now: datetime
 ) -> Invitation | None:

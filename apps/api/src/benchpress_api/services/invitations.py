@@ -29,8 +29,7 @@ from benchpress_api.tenancy import (
     OrgContext,
     Role,
     UserContext,
-    enter_invite_token_context,
-    enter_invited_org_context,
+    enter_invitation_context,
 )
 
 
@@ -123,12 +122,9 @@ async def open_by_token(db: AsyncSession, token: str, *, now: datetime) -> Invit
     Steps 1-3 of ADR-0004 "Принятие приглашения под RLS". Unknown, expired, revoked and
     used tokens are the same NotFound.
     """
-    token_hash = hash_token(token)
-    await enter_invite_token_context(db, token_hash)
-    invitation = await invitations.get_pending_by_token(db, token_hash, now)
+    invitation = await enter_invitation_context(db, hash_token(token), now)
     if invitation is None:
         raise NotFound
-    await enter_invited_org_context(db, invitation)
     return invitation
 
 
