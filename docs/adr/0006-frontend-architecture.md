@@ -58,7 +58,7 @@ of the product is the model comparison table, so data density and readability dr
 - Radius 4px for controls, 6px for cards and dialogs, 1px hairline borders, shadows only on
   popovers, menus and dialogs. Compact density (8px cell padding) only for now.
 - Theme: follows the system preference by default; `data-theme` on `<html>` overrides it. No
-  inline scripts (CSP). A user-facing theme switch is decided at step e.
+  inline scripts (CSP). The user-facing theme switch lives in the app shell (step e, PR-2b).
 - Components are written by hand following shadcn/ui patterns on top of Radix primitives. The
   shadcn CLI is not used: it downloads and runs code and rewrites configuration.
 - A contrast test parses `tokens.css` and checks every text pair at 4.5:1 and non-text pairs
@@ -85,15 +85,19 @@ of the product is the model comparison table, so data density and readability dr
   re-authentication dialog, role-dependent UI.
 - One Playwright smoke scenario at the end of stage 1: create-owner, sign in, invite, accept,
   create a project, upload a dataset.
-- Network mocking with MSW (orval can generate handlers) is proposed; confirm when the first
-  component test needs it.
+- Network mocking with MSW, installed with the first screen tests (step e). Handlers are typed
+  with the generated client's types so a contract change breaks typecheck. Compatible versions
+  and the Vitest setup are recorded here after a probe test. orval's generated MSW mocks are not
+  used by default.
 
 ## Open questions
-- Form library (react-hook-form with zod resolver, or controlled forms with zod). Default until
-  needed: plain controlled forms with zod.
-- Where the user-facing theme switch and density switch live.
-- Chart library for results (stage 3).
-- Real-time updates for run progress (polling or SSE, stage 2).
+- Form library. Default until a form has non-trivial rules across fields: plain controlled forms
+  without zod (zod is postponed, decision of 2026-11-16). Revisit with that first form.
+- Density switch: postponed; compact only.
+- Chart library for results (open, stage 3).
+- Real-time updates for run progress: polling or SSE (open, stage 2).
+
+Resolved on 2026-11-16: the user-facing theme switch lives in the app shell (step e, PR-2b).
 
 ## Options considered
 - Redux Toolkit or Zustand as the main store: rejected, server state dominates and the cache
