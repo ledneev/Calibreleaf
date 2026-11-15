@@ -68,3 +68,14 @@ ColumnName = Annotated[
     StringConstraints(min_length=1, max_length=100),
     AfterValidator(_no_invisible),
 ]
+
+
+def check_column_name(value: str) -> str:
+    """The rules of `ColumnName`, for code that validates items without pydantic.
+
+    Raises ValueError. Dataset items are checked by hand so that a large invalid upload
+    fails at its first problem instead of collecting one error per value.
+    """
+    if not 1 <= len(value) <= 100:
+        raise ValueError("column name must be 1-100 characters")
+    return _no_invisible(value)

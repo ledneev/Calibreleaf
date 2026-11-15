@@ -85,25 +85,56 @@ async def test_items_are_paged_in_upload_order(everyone: World, client: AsyncCli
 
 
 @pytest.mark.parametrize(
-    "items",
+    ("items", "reason"),
     [
-        [],  # at least one item
-        [{"nested": {"a": 1}}],  # scalars only
-        [{"list": [1, 2]}],
-        [{"": "empty column name"}],
-        [{"x" * 101: "column name too long"}],
-        [{"bidi‮": "invisible character in a column name"}],
-        ["not an object"],
+        ([], "no_items"),
+        ({"a": 1}, "items_not_a_list"),
+        ([{"nested": {"a": 1}}], "nested_value"),  # scalars only
+        ([{"list": [1, 2]}], "nested_value"),
+        ([{"": "empty column name"}], "invalid_column_name"),
+        ([{"x" * 101: "column name too long"}], "invalid_column_name"),
+        ([{"bidi\u202e": "invisible character in a column name"}], "invalid_column_name"),
+        (["not an object"], "item_not_an_object"),
     ],
 )
-async def test_shape_errors_are_422(everyone: World, client: AsyncClient, items: list[Any]) -> None:
+async def test_shape_errors_have_a_reason(
+    everyone: World, client: AsyncClient, items: Any, reason: str
+) -> None:
     headers = await sign_in(client, "alice@example.com")
     project = await new_project(client, everyone, headers)
 
     response = await upload(client, everyone, headers, project, items=items)
 
     assert response.status_code == 422
-    assert "detail" in response.json()
+    assert response.json() == {"error": {"code": "invalid_dataset", "reason": reason}}
+
+
+async def test_invalid_name_is_a_bounded_validation_error(
+    everyone: World, client: AsyncClient
+) -> None:
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, headers)
+
+    response = await upload(client, everyone, headers, project, name="   ")
+
+    assert response.status_code == 422
+    assert [e["loc"] for e in response.json()["detail"]] == [["body", "name"]]
+
+
+async def test_many_invalid_items_fail_at_the_first_one(
+    everyone: World, client: AsyncClient
+) -> None:
+    # Security review of PR #12, H1: one error per value made a 1 MB body produce a
+    # 74 MB response and a 10 MB body crash the process. Now the first problem ends it.
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, headers)
+
+    bad: list[dict[str, Any]] = [{"a": []}] * 9_000  # under the row limit
+    response = await upload(client, everyone, headers, project, items=bad)
+
+    assert response.status_code == 422
+    assert response.json() == {"error": {"code": "invalid_dataset", "reason": "nested_value"}}
+    assert len(response.content) < 200
 
 
 @pytest.fixture
@@ -166,6 +197,18 @@ async def test_raw_bodies_postgres_cannot_store(
 
     assert response.status_code == 422
     assert response.json() == {"error": {"code": "invalid_dataset", "reason": reason}}
+
+
+async def test_row_count_is_checked_before_any_item(
+    alice: World, limited: tuple[AsyncClient, dict[str, str], str]
+) -> None:
+    # H1: too many rows is refused without looking at the rows, even invalid ones.
+    client, headers, project = limited
+
+    bad: list[dict[str, Any]] = [{"a": []}] * 4
+    response = await upload(client, alice, headers, project, items=bad)
+
+    assert response.json() == {"error": {"code": "invalid_dataset", "reason": "too_many_rows"}}
 
 
 async def test_body_over_the_limit_is_413_before_parsing(

@@ -8,6 +8,7 @@ cannot store (NUL in text, non-finite numbers) are checked here, with a `reason`
 import math
 import uuid
 from datetime import datetime
+from typing import cast
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,19 +20,48 @@ from benchpress_api.repositories import datasets
 from benchpress_api.services import projects
 from benchpress_api.settings import Settings
 from benchpress_api.tenancy import OrgContext
+from benchpress_api.validation import check_column_name
 
 Scalar = str | int | float | bool | None
 _NAME_UNIQUE = "uq_datasets_org_id_project_id_name"
 
 
-def check_items(items: list[dict[str, Scalar]], settings: Settings) -> list[str]:
-    """Raise `InvalidDataset` if a limit is broken; return the columns in first-seen order."""
-    if len(items) > settings.dataset_max_rows:
+_SCALARS = (str, int, float, bool, type(None))
+
+
+def parse_items(raw: object, settings: Settings) -> tuple[list[dict[str, Scalar]], list[str]]:
+    """Check decoded JSON items by hand, stopping at the first problem.
+
+    Returns the items and their columns in first-seen order, or raises `InvalidDataset`.
+    The row count is checked before any item is looked at, and each item before the
+    next, so the work done for an invalid upload is bounded by where it goes wrong, not
+    by its size (security review of PR #12, H1: pydantic collected one error per value
+    of a 10 MB body).
+    """
+    if not isinstance(raw, list):
+        raise InvalidDataset("items_not_a_list")
+    rows = cast(list[object], raw)  # decoded JSON: element types are checked below
+    if not rows:
+        raise InvalidDataset("no_items")
+    if len(rows) > settings.dataset_max_rows:
         raise InvalidDataset("too_many_rows")
     columns: dict[str, None] = {}
-    for item in items:
+    items: list[dict[str, Scalar]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise InvalidDataset("item_not_an_object")
+        item = cast(dict[str, object], row)  # json.loads gives str keys
         for key, value in item.items():
-            columns.setdefault(key)
+            if key not in columns:
+                try:
+                    check_column_name(key)
+                except ValueError:
+                    raise InvalidDataset("invalid_column_name") from None
+                columns[key] = None
+                if len(columns) > settings.dataset_max_columns:
+                    raise InvalidDataset("too_many_columns")
+            if not isinstance(value, _SCALARS):
+                raise InvalidDataset("nested_value")
             if isinstance(value, str):
                 if len(value) > settings.dataset_max_value_chars:
                     raise InvalidDataset("value_too_long")
@@ -39,9 +69,8 @@ def check_items(items: list[dict[str, Scalar]], settings: Settings) -> list[str]
                     raise InvalidDataset("nul_character")
             elif isinstance(value, float) and not math.isfinite(value):
                 raise InvalidDataset("non_finite_number")
-        if len(columns) > settings.dataset_max_columns:
-            raise InvalidDataset("too_many_columns")
-    return list(columns)
+        items.append(cast(dict[str, Scalar], item))  # every value checked above
+    return items, list(columns)
 
 
 async def create(
@@ -51,10 +80,10 @@ async def create(
     *,
     name: str,
     items: list[dict[str, Scalar]],
+    columns: list[str],
     now: datetime,
-    settings: Settings,
 ) -> Dataset:
-    columns = check_items(items, settings)
+    """`items` and `columns` come from `parse_items`."""
     await projects.get(db, ctx, project_id)  # NotFound for another org's or a missing one
     dataset = Dataset(
         id=uuid.uuid4(),

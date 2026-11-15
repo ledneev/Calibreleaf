@@ -3,12 +3,15 @@
 import json
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Any, NoReturn, cast
 
+import anyio
+import anyio.to_thread
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from benchpress_api.auth import CsrfProtectedSession, SettingsDep
 from benchpress_api.clock import utc_now
@@ -19,6 +22,7 @@ from benchpress_api.org_access import MemberContext
 from benchpress_api.security.in_flight import Slots
 from benchpress_api.services import datasets
 from benchpress_api.services.datasets import Scalar
+from benchpress_api.settings import Settings
 from benchpress_api.validation import ColumnName, DisplayName
 
 router = APIRouter(prefix="/api/orgs/{org_id}", tags=["datasets"])
@@ -80,15 +84,37 @@ async def read_body(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
-def parse_upload(body: bytes) -> DatasetUpload:
+@dataclass(frozen=True, slots=True)
+class ParsedUpload:
+    name: str
+    items: list[dict[str, Scalar]]
+    columns: list[str]
+
+
+_NAME = TypeAdapter[str](DisplayName)
+
+
+def parse_upload(body: bytes, settings: Settings) -> ParsedUpload:
+    """Decode and check an upload. CPU-bound: the route runs it in a worker thread.
+
+    Only the name goes through pydantic (one field, at most a few errors); the items are
+    checked by hand by `datasets.parse_items`, which stops at the first problem.
+    `DatasetUpload` remains the documented schema of the body.
+    """
     try:
         document: Any = json.loads(body, parse_constant=_no_constants)
     except ValueError:  # includes invalid UTF-8
         raise InvalidDataset("not_json") from None
+    if not isinstance(document, dict):
+        raise InvalidDataset("not_an_object")
+    fields = cast(dict[str, object], document)
     try:
-        return DatasetUpload.model_validate(document)
+        name = _NAME.validate_python(fields.get("name"))
     except ValidationError as exc:
-        raise RequestValidationError(exc.errors()) from None
+        errors = [{**error, "loc": ("body", "name", *error["loc"])} for error in exc.errors()]
+        raise RequestValidationError(errors) from None
+    items, columns = datasets.parse_items(fields.get("items"), settings)
+    return ParsedUpload(name=name, items=items, columns=columns)
 
 
 def get_upload_slots(request: Request) -> Slots:
@@ -130,9 +156,17 @@ async def upload_dataset(
     transaction, so each upload in progress holds one pooled connection while its body
     arrives; the slots bound how many (dataset_max_concurrent_uploads per process).
     """
-    body = parse_upload(await read_body(request, settings.dataset_max_bytes))
+    raw = await read_body(request, settings.dataset_max_bytes)
+    # Off the event loop: decoding and checking 10 MB must not stall other requests.
+    body = await anyio.to_thread.run_sync(parse_upload, raw, settings)
     dataset = await datasets.create(
-        db, ctx, project_id, name=body.name, items=body.items, now=utc_now(), settings=settings
+        db,
+        ctx,
+        project_id,
+        name=body.name,
+        items=body.items,
+        columns=body.columns,
+        now=utc_now(),
     )
     return _out(dataset)
 
