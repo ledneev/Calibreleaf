@@ -783,7 +783,11 @@ def test_per_organization_upload_limit_defaults_to_max_1_slots_minus_1(
 ) -> None:
     settings = Settings(environment="dev", dataset_max_concurrent_uploads=slots)
     assert settings.dataset_uploads_per_org == per_org
-    explicit = Settings(environment="dev", dataset_max_concurrent_uploads_per_org=3)
+    explicit = Settings(
+        environment="dev",
+        dataset_max_concurrent_uploads=5,
+        dataset_max_concurrent_uploads_per_org=3,
+    )
     assert explicit.dataset_uploads_per_org == 3
 
 
@@ -842,3 +846,20 @@ async def test_the_process_slots_bound_uploads_across_organizations(
     assert second[0].json() == {"error": {"code": "uploads_busy"}}
     assert len(reads) == 1  # bob's body was never read
     assert first[0].status_code == 201
+
+
+@pytest.mark.parametrize(("slots", "per_org"), [(2, 2), (2, 5), (3, 3)])
+def test_a_per_org_limit_that_would_let_one_tenant_take_every_slot_is_refused(
+    slots: int, per_org: int
+) -> None:
+    # Fourth security review of PR #12, L3: such a setting silently reopens the M1 hole.
+    with pytest.raises(ValueError, match="per_org"):
+        Settings(
+            environment="dev",
+            dataset_max_concurrent_uploads=slots,
+            dataset_max_concurrent_uploads_per_org=per_org,
+        )
+    # A single slot cannot be shared anyway; one per organization is the only choice.
+    assert (
+        Settings(environment="dev", dataset_max_concurrent_uploads=1).dataset_uploads_per_org == 1
+    )

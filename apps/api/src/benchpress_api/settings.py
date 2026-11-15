@@ -115,6 +115,19 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
+    def _no_tenant_takes_every_upload_slot(self) -> Self:
+        # Fourth security review of PR #12, L3: a per-org limit at or above the process
+        # slots lets one tenant (an admin with extra accounts) hold all of them again.
+        per_org = self.dataset_max_concurrent_uploads_per_org
+        slots = self.dataset_max_concurrent_uploads
+        if per_org is not None and slots > 1 and per_org >= slots:
+            raise ValueError(
+                "dataset_max_concurrent_uploads_per_org must be below "
+                "dataset_max_concurrent_uploads (per_org < slots)"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _no_dev_secrets_in_prod(self) -> Self:
         if self.environment == "prod":
             for name in ("csrf_secret", "csrf_previous_secret", "rate_limit_key_secret"):
