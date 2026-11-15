@@ -2,7 +2,8 @@
 
 An item is a flat JSON object: column names to scalars (string, number, bool, null).
 The shape is checked by the request model; the configurable limits and what Postgres
-cannot store (NUL in text, non-finite numbers) are checked here, with a `reason`.
+cannot store (U+0000, lone surrogates, non-finite numbers) are checked here, with a
+`reason`.
 """
 
 import math
@@ -29,6 +30,21 @@ _NAME_UNIQUE = "uq_datasets_org_id_project_id_name"
 _SCALARS = (str, int, float, bool, type(None))
 
 
+def _storable(text: str) -> bool:
+    """Whether Postgres can store the text in jsonb and text columns.
+
+    jsonb rejects U+0000, and a lone UTF-16 surrogate (`"\\ud800"` is valid JSON
+    escaping, and json.loads accepts it) is not valid UTF-8 at all (ADR-0005).
+    """
+    if "\x00" in text:
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def parse_items(raw: object, settings: Settings) -> tuple[list[dict[str, Scalar]], list[str]]:
     """Check decoded JSON items by hand, stopping at the first problem.
 
@@ -53,6 +69,8 @@ def parse_items(raw: object, settings: Settings) -> tuple[list[dict[str, Scalar]
         item = cast(dict[str, object], row)  # json.loads gives str keys
         for key, value in item.items():
             if key not in columns:
+                if not _storable(key):
+                    raise InvalidDataset("invalid_unicode")
                 try:
                     check_column_name(key)
                 except ValueError:
@@ -65,8 +83,8 @@ def parse_items(raw: object, settings: Settings) -> tuple[list[dict[str, Scalar]
             if isinstance(value, str):
                 if len(value) > settings.dataset_max_value_chars:
                     raise InvalidDataset("value_too_long")
-                if "\x00" in value:  # jsonb cannot store U+0000
-                    raise InvalidDataset("nul_character")
+                if not _storable(value):
+                    raise InvalidDataset("invalid_unicode")
             elif isinstance(value, float) and not math.isfinite(value):
                 raise InvalidDataset("non_finite_number")
         items.append(cast(dict[str, Scalar], item))  # every value checked above

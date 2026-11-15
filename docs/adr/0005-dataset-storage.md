@@ -47,7 +47,11 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
 - Limits, all in `Settings` and therefore configurable: body 10 MB, 10 000 rows,
   100 columns, 65 536 characters per value. Breaking one gives
   `422 invalid_dataset` with a `reason`; an oversized body gives `413 payload_too_large`.
-  NUL characters and non-finite numbers are rejected with their own reasons.
+  Text Postgres cannot store is rejected as `invalid_unicode`, in values and in column
+  names: U+0000 and lone UTF-16 surrogates such as `"\ud800"`, which are valid JSON
+  escapes that `json.loads` accepts but that are not valid UTF-8 (revision 2026-11-15,
+  security review of PR #12: a lone surrogate reached Postgres and gave a 500).
+  Non-finite numbers are rejected as `non_finite_number`.
 - Datasets are immutable after upload: runs must be reproducible against the exact data.
   A correction is a new dataset. Names are unique per project, ignoring case.
 - Permissions (decision R13): members read and upload; the author or an admin/owner

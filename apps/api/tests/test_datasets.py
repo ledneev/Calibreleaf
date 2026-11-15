@@ -158,7 +158,7 @@ async def limited(
         ([{"a": 1}] * 4, "too_many_rows"),
         ([{"a": 1, "b": 2}, {"c": 3}], "too_many_columns"),
         ([{"a": "x" * 11}], "value_too_long"),
-        ([{"a": "nul\x00inside"}], "nul_character"),
+        ([{"a": "nul\x00inside"}], "invalid_unicode"),
     ],
 )
 async def test_limits_have_a_reason(
@@ -181,6 +181,10 @@ async def test_limits_have_a_reason(
         (b'{"name": "n", "items": [{"a": NaN}]}', "non_finite_number"),
         (b'{"name": "n", "items": [{"a": 1e999}]}', "non_finite_number"),
         (b'{"name": "n", "items": [', "not_json"),
+        # Security review of PR #12, M2: valid JSON escapes that Postgres cannot store.
+        (b'{"name": "n", "items": [{"a": "x\\ud800y"}]}', "invalid_unicode"),
+        (b'{"name": "n", "items": [{"k\\udfff": 1}]}', "invalid_unicode"),
+        (b'{"name": "n", "items": [{"a": "\\u0000"}]}', "invalid_unicode"),
         (b"\xff\xfe", "not_json"),
     ],
 )
