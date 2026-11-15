@@ -9,7 +9,7 @@ Status: v1, checked against the first real entities (projects, datasets, dataset
 migrations 0005-0006) on 2026-11-10. The real code wins: copy from `models/project.py`,
 `models/dataset.py`, `0005_projects.py`, `0006_datasets.py` and their tests.
 
-Read first: CLAUDE.md, docs/adr/0004-authentication.md ("Тенанты"), docs/journal.md
+Read first: CLAUDE.md, docs/adr/0004-authentication.md ("Тенанты"), docs/journal.md and docs/journal/
 (backend rules and lessons). Code lives in `apps/api/src/benchpress_api/`.
 
 ## 0. Plan before code
@@ -111,5 +111,5 @@ endpoints. Wait for approval if anything about permissions is ambiguous.
 ## 5. Done
 Run the backend gate from CLAUDE.md:
 `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest`.
-One logical change per commit. Add a short entry to docs/journal.md if anything
+One logical change per commit. Add a short entry to docs/journal/ (one file) if anything
 non-obvious happened. Do not merge; the human reviews.

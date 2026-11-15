@@ -49,7 +49,7 @@ Sort by severity. Report to the human before changing anything.
 - Run the full backend gate from CLAUDE.md:
   `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest`.
 - Update the PR description with the findings and what was fixed.
-- Entry in `docs/journal.md` (see the adr-and-journal skill): findings by severity, how
+- Entry in `docs/journal/YYYY-MM-DD-<topic>.md` (see the adr-and-journal skill): findings by severity, how
   many were real, what the human review found that the agent missed (and the reverse),
   cost if measured.
 - Do not merge; the human decides.

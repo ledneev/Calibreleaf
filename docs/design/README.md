@@ -42,13 +42,13 @@ product decision, the product decision wins.
 | Design | Product | Source |
 |---|---|---|
 | Role "Editor" | Role "Member" (roles are owner, admin, member) | `memberships.role` |
-| Upload of "CSV or JSONL" | Step e accepts JSON and JSONL only. ADR-0005 has the browser parse CSV, but that needs a parser dependency, decided before the end of stage 1. Until then no UI text mentions CSV | Journal 2026-11-16 |
+| Upload of "CSV or JSONL" | Step e accepts JSON and JSONL only. ADR-0005 has the browser parse CSV, but that needs a parser dependency, decided before the end of stage 1. Until then no UI text mentions CSV | `docs/journal/2026-11-16-step-e-decisions.md` |
 | Upload limit "up to 50 MB", cell limit 32,000 characters | Limits come from the API; today 10 MB body and 10 000 rows (`Settings`). Until the API exposes them, UI text has a TODO instead of a number | ADR-0005, ADR-0006 |
 | "After 5 attempts, sign-in is paused for 15 minutes" | Text is based on the `Retry-After` header of the 429 response, no fixed numbers | ADR-0004 |
 | Re-authentication "You won't be asked again for 10 min" | Window comes from the API; today 15 minutes (`reauthentication_window`). TODO until exposed | ADR-0006 |
 | User's full name on the invitation form and in the sidebar | Users are identified by e-mail; avatars use initials of the e-mail local part | ADR-0006 |
 | Density switch (compact / comfortable) | Compact only | ADR-0006 |
-| Theme switch in the page header | Follows the system; `data-theme` on `<html>` overrides; the user-facing switch is decided at step e | ADR-0006 |
+| Theme switch in the page header | Follows the system; `data-theme` on `<html>` overrides; the user-facing switch lives in the app shell (step e, PR-2b) | ADR-0006 |
 | `--canvas` (backdrop behind the artboards) | Not a product token; pages use `--background` | design tool only |
 | Dark popover shadow `0 12px 32px`, `0 2px 6px` | One geometry for both themes (`0 10px 30px`, `0 2px 6px`), only the shadow colors differ per theme, so every token is a single `light-dark()` | `tokens.css` |
 

@@ -32,7 +32,7 @@ apps/api        FastAPI app
 apps/worker     background workers
 packages/api-client   generated TS client (never edit by hand)
 docs/adr        architecture decision records
-docs/journal.md AI-assisted development log
+docs/journal/   AI-assisted development log, one file per entry (docs/journal.md: archive to 2026-11-16)
 ```
 
 ## Commands (fill in as the scaffolding is created)
@@ -86,4 +86,5 @@ docs/journal.md AI-assisted development log
 1. Tests for the new behaviour exist and pass.
 2. Lint and type checks pass in every touched app.
 3. The author can explain every changed part. If not, simplify it.
-4. A 3-5 line entry in `docs/journal.md` when something non-obvious happened with the AI agent.
+4. A 3-5 line entry in `docs/journal/YYYY-MM-DD-<topic>.md` when something non-obvious happened
+   with the AI agent (see docs/journal/README.md).
