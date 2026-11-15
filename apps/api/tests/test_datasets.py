@@ -785,3 +785,60 @@ def test_per_organization_upload_limit_defaults_to_max_1_slots_minus_1(
     assert settings.dataset_uploads_per_org == per_org
     explicit = Settings(environment="dev", dataset_max_concurrent_uploads_per_org=3)
     assert explicit.dataset_uploads_per_org == 3
+
+
+async def test_the_process_slots_bound_uploads_across_organizations(
+    everyone: World,
+    make_client: Callable[..., Awaitable[AsyncClient]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Fourth security review of PR #12, L2: the process-wide bound is the memory limit of
+    # ADR-0005, and no test failed without it (per-user and per-org limits fired first).
+    alice_client = await make_client(dataset_max_concurrent_uploads=1)
+    transport = cast(ASGITransport, vars(alice_client)["_transport"])  # the same app
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers={"Sec-Fetch-Site": "same-origin"}
+    ) as bob_client:
+        alice = await sign_in(alice_client, "alice@example.com")
+        project = await new_project(alice_client, everyone, alice)
+        bob = await sign_in(bob_client, "bob@example.com")  # org B: other user, other org
+        b_project = (
+            await bob_client.post(
+                f"/api/orgs/{everyone.org_b}/projects", json={"name": "B"}, headers=bob
+            )
+        ).json()["id"]
+        reading, release = anyio.Event(), anyio.Event()
+        reads: list[int] = []
+        original = datasets_router.read_body
+
+        async def first_waits(request: Request, limit: int) -> bytes:
+            reads.append(limit)
+            if not reading.is_set():
+                reading.set()
+                await release.wait()
+            return await original(request, limit)
+
+        monkeypatch.setattr(datasets_router, "read_body", first_waits)
+        first: list[Response] = []
+        second: list[Response] = []
+
+        async def run_first() -> None:
+            first.append(await upload(alice_client, everyone, alice, project, name="A"))
+
+        with anyio.fail_after(20):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(run_first)
+                await reading.wait()
+                second.append(
+                    await bob_client.post(
+                        f"/api/orgs/{everyone.org_b}/projects/{b_project}/datasets",
+                        json={"name": "B", "items": ITEMS},
+                        headers=bob,
+                    )
+                )
+                release.set()
+
+    assert second[0].status_code == 503
+    assert second[0].json() == {"error": {"code": "uploads_busy"}}
+    assert len(reads) == 1  # bob's body was never read
+    assert first[0].status_code == 201
