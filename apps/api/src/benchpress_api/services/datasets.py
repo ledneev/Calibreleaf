@@ -63,22 +63,28 @@ def parse_items(raw: object, settings: Settings) -> tuple[list[dict[str, Scalar]
     if len(rows) > settings.dataset_max_rows:
         raise InvalidDataset("too_many_rows")
     columns: dict[str, None] = {}
+    names: dict[str, str] = {}  # key as sent -> normalized column name
     items: list[dict[str, Scalar]] = []
     for row in rows:
         if not isinstance(row, dict):
             raise InvalidDataset("item_not_an_object")
         item = cast(dict[str, object], row)  # json.loads gives str keys
+        clean: dict[str, Scalar] = {}
         for key, value in item.items():
-            if key not in columns:
+            name = names.get(key)
+            if name is None:
                 if not _storable(key):
                     raise InvalidDataset("invalid_unicode")
                 try:
-                    check_column_name(key)
+                    name = check_column_name(key)
                 except ValueError:
                     raise InvalidDataset("invalid_column_name") from None
-                columns[key] = None
+                names[key] = name
+                columns.setdefault(name)
                 if len(columns) > settings.dataset_max_columns:
                     raise InvalidDataset("too_many_columns")
+            if name in clean:  # two keys of one item, e.g. "a" and "a ", are one column
+                raise InvalidDataset("duplicate_column")
             if not isinstance(value, _SCALARS):
                 raise InvalidDataset("nested_value")
             if isinstance(value, str):
@@ -88,7 +94,8 @@ def parse_items(raw: object, settings: Settings) -> tuple[list[dict[str, Scalar]
                     raise InvalidDataset("invalid_unicode")
             elif isinstance(value, float) and not math.isfinite(value):
                 raise InvalidDataset("non_finite_number")
-        items.append(cast(dict[str, Scalar], item))  # every value checked above
+            clean[name] = value  # a scalar, checked above
+        items.append(clean)
     return items, list(columns)
 
 

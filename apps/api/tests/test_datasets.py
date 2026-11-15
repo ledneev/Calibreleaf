@@ -416,3 +416,32 @@ async def test_deep_nesting_is_a_422_not_a_500(everyone: World, client: AsyncCli
 
     assert response.status_code == 422
     assert response.json() == {"error": {"code": "invalid_dataset", "reason": "too_deep"}}
+
+
+@pytest.mark.parametrize(
+    ("items", "outcome"),
+    [
+        ([{" a ": 1}], ["a"]),  # trimmed
+        ([{"e\u0301": 1}], ["\u00e9"]),  # NFC
+        ([{"a": 1, "a ": 2}], "duplicate_column"),  # the same column after trimming
+        ([{"\u3164": 1}], "invalid_column_name"),
+        ([{"a\u2028b": 1}], "invalid_column_name"),
+        ([{"   ": 1}], "invalid_column_name"),
+    ],
+)
+async def test_column_names_are_normalized(
+    everyone: World, client: AsyncClient, items: list[dict[str, Any]], outcome: Any
+) -> None:
+    # Security review of PR #12, L2.
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, headers)
+
+    response = await upload(client, everyone, headers, project, items=items)
+
+    if isinstance(outcome, list):
+        assert response.status_code == 201, response.text
+        assert response.json()["columns"] == outcome
+        page = await client.get(org(everyone, "datasets", response.json()["id"], "items"))
+        assert list(page.json()["items"][0]) == outcome
+    else:
+        assert response.json() == {"error": {"code": "invalid_dataset", "reason": outcome}}

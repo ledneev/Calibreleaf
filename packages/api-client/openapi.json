@@ -1062,10 +1062,6 @@
                           }
                         ]
                       },
-                      "propertyNames": {
-                        "maxLength": 100,
-                        "minLength": 1
-                      },
                       "type": "object"
                     },
                     "minItems": 1,

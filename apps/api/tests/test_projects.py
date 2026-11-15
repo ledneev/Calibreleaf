@@ -60,7 +60,7 @@ async def test_names_are_unique_per_organization_ignoring_case(
 
 @pytest.mark.parametrize(
     "body",
-    [{"name": ""}, {"name": "a\nb"}, {"name": "x" * 201}, {"name": "ok", "description": "‮"}],
+    [{"name": ""}, {"name": "a\nb"}, {"name": "x" * 201}, {"name": "ok", "description": "\u202e"}],
 )
 async def test_invalid_input_is_rejected(
     everyone: World, client: AsyncClient, body: dict[str, str]
@@ -134,3 +134,34 @@ async def test_other_organizations_get_404(
     assert (await other_client.patch(in_b, json={"name": "x"}, headers=bob)).status_code == 404
     assert (await other_client.delete(in_b, headers=bob)).status_code == 404
     assert (await client.get(projects_url(everyone, str(uuid.uuid4())))).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Line\u2028break", "Para\u2029graph", "\u3164", "Blank\u2800", "\u3164Alpha"],
+)
+async def test_names_reject_invisible_separators_and_blanks(
+    everyone: World, client: AsyncClient, name: str
+) -> None:
+    # Security review of PR #12, L2: Zl/Zp and characters that render blank.
+    headers = await sign_in(client, "alice@example.com")
+    assert (await create(client, everyone, headers, name)).status_code == 422
+
+
+async def test_description_rejects_unicode_separators(everyone: World, client: AsyncClient) -> None:
+    headers = await sign_in(client, "alice@example.com")
+    response = await create(client, everyone, headers, "Ok", description="a\u2029b")
+    assert response.status_code == 422
+
+
+async def test_names_are_nfc_normalized_so_forms_cannot_duplicate(
+    everyone: World, client: AsyncClient
+) -> None:
+    headers = await sign_in(client, "alice@example.com")
+    decomposed = "Cafe\u0301"  # NFD of "Caf\u00e9"
+
+    first = await create(client, everyone, headers, decomposed)
+    duplicate = await create(client, everyone, headers, "Caf\u00e9")
+
+    assert first.json()["name"] == "Caf\u00e9"
+    assert duplicate.status_code == 409
