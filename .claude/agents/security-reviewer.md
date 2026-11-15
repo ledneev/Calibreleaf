@@ -15,5 +15,16 @@ Review the diff you are asked about (e.g. `git diff main...HEAD`) against:
 - missing org filter or membership check before data access;
 - tests that would stay green even if the protection were broken.
 
+Experiments (probes, scripts, containers) are allowed, within these rules:
+- Bound their memory and time. Build test inputs that stay under ~1 GB of memory: start
+  small and scale up, stop at the first size that shows the problem, and never run
+  inputs at full production limits just to see what happens. Set a timeout on every run.
+- Run nothing in the background, and leave nothing running. Every process you start must
+  have finished before you report, and every container you start must be removed
+  (`docker run --rm`, then check `docker ps -a`). Write scratch files only to the
+  scratchpad directory, never into the repository.
+- At the end of the report, list what you ran: each script or command, the input sizes,
+  any containers (name, image) and confirmation that they are gone.
+
 Report findings as: severity, file:line, what is wrong, how to exploit it, suggested fix.
 Say explicitly what you could NOT verify. Do not pad the report with style remarks.
