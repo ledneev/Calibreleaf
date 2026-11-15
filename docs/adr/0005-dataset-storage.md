@@ -56,10 +56,21 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
 - Tables `datasets` and `dataset_items`, each with its own `org_id`, the tenant policy
   (`ENABLE` + `FORCE`) and composite foreign keys `(org_id, project_id) -> projects` and
   `(org_id, dataset_id) -> datasets` (ADR-0004). Deleting a project or a dataset cascades.
-- An item is a flat JSON object: column names (1-100 characters, no control or format
-  characters) to scalars (string, number, boolean, null). Nested values are rejected for
-  now. `columns` is the union of keys in first-seen order. CSV is parsed by the browser
-  into this shape.
+- An item is a flat JSON object: column names to scalars (string, number, boolean,
+  null). Nested values are rejected for now. `columns` is the union of keys in first-seen
+  order. CSV is parsed by the browser into this shape.
+- Names (projects, datasets) and column names follow `validation.py` (revision
+  2026-11-15, security reviews of PR #12): NFC-normalized; column names trimmed, and two
+  keys of one item that normalize to the same name are `duplicate_column`; refused are
+  control, format and separator characters (Cc, Cf, Zl, Zp), the Unicode
+  Default_Ignorable_Code_Point set (a table generated from DerivedCoreProperties of the
+  Unicode version of Python's `unicodedata`, 15.1.0 for Python 3.13) and U+2800; a name
+  must contain at least one character that is not a combining mark (Mn, Me).
+- Known limitation: ZWNJ (U+200C), ZWJ (U+200D) and the emoji variation selector
+  U+FE0F are refused in names and column names, although Persian and several Indic
+  scripts need ZWNJ/ZWJ and emoji sequences use ZWJ and U+FE0F. Allowing them means
+  allowing invisible differences between names; revisit if those users appear. Values
+  inside items are not restricted this way.
 - Upload is `POST .../projects/{id}/datasets` with `{name, items}` as JSON. Session,
   CSRF, membership and an upload slot are checked first, so a non-member or a busy server
   never gets the body read; then the body is read with its size checked by

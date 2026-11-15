@@ -5,8 +5,14 @@ characters (composed and decomposed) are one name for uniqueness and display, an
 not contain characters that hide or fake what is shown:
 - control (Cc) and format (Cf): NUL fails in Postgres, bidi overrides (U+202E) reorder text;
 - line and paragraph separators (Zl, Zp): a line break inside a single-line name;
-- characters that render blank although they are letters or symbols (`_BLANK`).
-Lookalikes from other scripts (Latin A vs Cyrillic U+0410) are out of scope.
+- Unicode Default_Ignorable_Code_Point (fillers such as U+3164, U+115F, U+FFA0, the
+  combining grapheme joiner, variation selectors, ZWNJ/ZWJ), from a table generated from
+  the Unicode data files (`security/unicode_tables.py`);
+- characters that render blank although they are visible symbols (`_BLANK`: U+2800).
+A name must also contain at least one character that is not a combining mark (Mn, Me).
+Known limitation (ADR-0005): ZWNJ, ZWJ and U+FE0F are refused although some scripts and
+emoji sequences need them. Lookalikes from other scripts (Latin A vs Cyrillic U+0410) are
+out of scope.
 """
 
 import unicodedata
@@ -15,10 +21,13 @@ from typing import Annotated
 from pydantic import AfterValidator, StringConstraints
 
 from benchpress_api.repositories.users import normalize_email
+from benchpress_api.security.unicode_tables import is_default_ignorable
 
 _FORBIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
-# Letters and symbols that display as nothing (security review of PR #12, L2).
-_BLANK = frozenset({"ㅤ", "⠀"})  # Hangul filler, Braille pattern blank
+# Visible-class symbols that display as nothing and are not default-ignorable (security
+# review of PR #12, L2). U+3164 is default-ignorable; kept here as the reviewed example.
+_BLANK = frozenset({"\u3164", "\u2800"})  # Hangul filler, Braille pattern blank
+_COMBINING = frozenset({"Mn", "Me"})
 
 
 def _visible(value: str, allowed: str = "") -> str:
@@ -27,8 +36,19 @@ def _visible(value: str, allowed: str = "") -> str:
     for c in value:
         if c in allowed:
             continue
-        if unicodedata.category(c) in _FORBIDDEN_CATEGORIES or c in _BLANK:
+        if (
+            unicodedata.category(c) in _FORBIDDEN_CATEGORIES
+            or c in _BLANK
+            or is_default_ignorable(c)
+        ):
             raise ValueError("contains control, invisible or blank characters")
+    return value
+
+
+def _visible_name(value: str) -> str:
+    value = _visible(value)
+    if value and all(unicodedata.category(c) in _COMBINING for c in value):
+        raise ValueError("needs at least one character that is not a combining mark")
     return value
 
 
@@ -73,7 +93,7 @@ Email = Annotated[
 DisplayName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
-    AfterValidator(_visible),
+    AfterValidator(_visible_name),
 ]
 
 # Free text shown to other users (project description). Line breaks and tabs allowed.
@@ -92,7 +112,7 @@ def check_column_name(value: str) -> str:
     Dataset items are checked by hand, not by pydantic, so that a large invalid upload
     fails at its first problem instead of collecting one error per value.
     """
-    value = _visible(value).strip()
+    value = _visible_name(value).strip()
     if not 1 <= len(value) <= 100:
         raise ValueError("column name must be 1-100 characters")
     return value
