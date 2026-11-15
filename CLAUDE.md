@@ -14,6 +14,10 @@ so they can pick the cheapest model that passes their tests.
 - Do not add dependencies without asking. Prefer what is already in the stack below.
 - Do not touch: `.env*`, existing migrations (add new ones), CI secrets, lockfiles by hand.
 - Before changing apps/web, read docs/adr/0006-frontend-architecture.md and docs/frontend-rules.md.
+- Final reports for the reviewer (end of a task or PR) go to a file
+  `.claude/reports/YYYY-MM-DD-<topic>.md` (gitignored, Russian like the replies); the chat
+  reply gives a short summary and the file path, so the user attaches the file instead of
+  copying from the terminal.
 
 ## Stack (fixed, see docs/adr/)
 - Monorepo: pnpm workspaces + Turborepo (JS/TS), uv (Python)
