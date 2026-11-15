@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from benchpress_api.auth import CsrfProtectedSession, SettingsDep
 from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
-from benchpress_api.errors import InvalidDataset, PayloadTooLarge
+from benchpress_api.errors import BodyTimeout, InvalidDataset, PayloadTooLarge
 from benchpress_api.models import Dataset
 from benchpress_api.org_access import MemberContext
 from benchpress_api.security.in_flight import Slots
@@ -160,7 +160,11 @@ async def upload_dataset(
     transaction, so each upload in progress holds one pooled connection while its body
     arrives; the slots bound how many (dataset_max_concurrent_uploads per process).
     """
-    raw = await read_body(request, settings.dataset_max_bytes)
+    try:
+        with anyio.fail_after(settings.dataset_body_timeout):
+            raw = await read_body(request, settings.dataset_max_bytes)
+    except TimeoutError:
+        raise BodyTimeout from None
     # Off the event loop: decoding and checking 10 MB must not stall other requests.
     body = await anyio.to_thread.run_sync(parse_upload, raw, settings)
     dataset = await datasets.create(

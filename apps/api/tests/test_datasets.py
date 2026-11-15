@@ -489,3 +489,26 @@ async def test_an_admin_deletes_anyones_dataset(
     response = await other_client.delete(org(everyone, "datasets", alices["id"]), headers=admin)
 
     assert response.status_code == 204
+
+
+async def test_a_body_that_arrives_too_slowly_is_408(
+    alice: World, make_client: Callable[..., Awaitable[AsyncClient]]
+) -> None:
+    # Second security review of PR #12, M-A: a trickled body held a slot (and the
+    # request) with no time limit.
+    client = await make_client(dataset_body_timeout=0.5)
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, alice, headers)
+
+    async def trickle() -> AsyncIterator[bytes]:
+        yield b'{"name": "slow", "items": ['
+        await anyio.sleep(2)
+        yield b'{"a": 1}]}'
+
+    with anyio.fail_after(20):
+        response = await client.post(
+            org(alice, "projects", project, "datasets"), content=trickle(), headers=headers
+        )
+
+    assert response.status_code == 408
+    assert response.json() == {"error": {"code": "body_timeout"}}

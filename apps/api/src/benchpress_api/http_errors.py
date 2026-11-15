@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from benchpress_api.errors import (
+    BodyTimeout,
     Conflict,
     CsrfInvalid,
     DomainError,
@@ -37,6 +38,7 @@ STATUS_BY_ERROR: tuple[tuple[type[DomainError], int], ...] = (
     (WeakPassword, 422),
     (InvalidDataset, 422),
     (PayloadTooLarge, 413),
+    (BodyTimeout, 408),
     (RateLimited, 429),
     (HashingBusy, 503),
     (UploadsBusy, 503),

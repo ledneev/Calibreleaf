@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     # connections held while bodies arrive. Others get 503 uploads_busy. Measured worst
     # case ~306 MB per upload at the 10 MB limit: see ADR-0005 before raising it.
     dataset_max_concurrent_uploads: int = Field(default=2, ge=1)
+    # The whole body must arrive within this time, or 408 body_timeout: a trickled body
+    # must not hold an upload slot indefinitely. 10 MB in 60 s is about 170 KB/s.
+    dataset_body_timeout: float = Field(default=60.0, gt=0)
 
     # The single origin the SPA and API are served from (ADR-0004, "Cookie и деплой").
     # The default is the Vite dev server, which proxies /api.

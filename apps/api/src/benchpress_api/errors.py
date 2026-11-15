@@ -88,6 +88,12 @@ class CsrfInvalid(DomainError):
     code = "csrf_invalid"
 
 
+class BodyTimeout(DomainError):
+    """The request body did not arrive in time."""
+
+    code = "body_timeout"
+
+
 class PayloadTooLarge(DomainError):
     """The request body exceeds the limit; detected before it is parsed."""
 
