@@ -11,10 +11,13 @@ import anyio
 import pytest
 from fastapi import Request
 from httpx import AsyncClient, Response
+from sqlalchemy import text, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from benchpress_api.models import Dataset
 from benchpress_api.routers import datasets as datasets_router
 
-from world import World, sign_in
+from world import World, set_role, sign_in
 
 pytestmark = pytest.mark.anyio
 
@@ -445,3 +448,44 @@ async def test_column_names_are_normalized(
         assert list(page.json()["items"][0]) == outcome
     else:
         assert response.json() == {"error": {"code": "invalid_dataset", "reason": outcome}}
+
+
+async def test_a_dataset_of_unknown_author_counts_as_someone_elses(
+    everyone: World,
+    client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    # Security review of PR #12, L4: created_by NULL (author gone) must block a member.
+    member = await sign_in(client, "carol@example.com")
+    project = await new_project(client, everyone, member, "Carol's project")
+    dataset = (await upload(client, everyone, member, project)).json()
+    async with app_sessions() as s, s.begin():
+        await s.execute(
+            text("select set_config('app.org_id', :v, true)"), {"v": str(everyone.org_a)}
+        )
+        await s.execute(
+            update(Dataset).where(Dataset.id == uuid.UUID(dataset["id"])).values(created_by=None)
+        )
+
+    response = await client.delete(org(everyone, "projects", project), headers=member)
+
+    assert response.status_code == 409
+    assert response.json() == {"error": {"code": "project_has_foreign_datasets"}}
+
+
+async def test_an_admin_deletes_anyones_dataset(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    # Security review of PR #12, L4: the admin branch of R13, not only the owner.
+    owner = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, owner)
+    alices = (await upload(client, everyone, owner, project)).json()
+    await set_role(app_sessions, everyone.org_a, everyone.carol, "admin")
+    admin = await sign_in(other_client, "carol@example.com")
+
+    response = await other_client.delete(org(everyone, "datasets", alices["id"]), headers=admin)
+
+    assert response.status_code == 204
