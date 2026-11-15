@@ -82,6 +82,9 @@ async def test_items_are_paged_in_upload_order(everyone: World, client: AsyncCli
     assert (page["offset"], page["items"]) == (2, [{"n": 2}, {"n": 3}, {"n": 4}])
     assert (await client.get(url, params={"limit": 101})).status_code == 422
     assert (await client.get(url, params={"offset": -1})).status_code == 422
+    # Security review of PR #12, L1: beyond int8 the database rejected it with a 500.
+    assert (await client.get(url, params={"offset": 2**63})).status_code == 422
+    assert (await client.get(url, params={"offset": 10**6})).json()["items"] == []
 
 
 @pytest.mark.parametrize(

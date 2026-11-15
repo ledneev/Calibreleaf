@@ -229,7 +229,10 @@ export type UploadDatasetBody = {
 };
 
 export type ListDatasetItemsParams = {
-  /** @minimum 0 */
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
   offset?: number;
   /**
    * @minimum 1

@@ -27,6 +27,8 @@ from benchpress_api.validation import ColumnName, DisplayName
 
 router = APIRouter(prefix="/api/orgs/{org_id}", tags=["datasets"])
 
+MAX_OFFSET = 2**31 - 1
+
 
 class DatasetUpload(BaseModel):
     name: DisplayName
@@ -190,7 +192,8 @@ async def list_dataset_items(
     dataset_id: uuid.UUID,
     ctx: MemberContext,
     db: DbSession,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    # Bounded: a value past int8 was a database error (500). Far above any dataset size.
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> ItemsPage:
     dataset, page = await datasets.items_page(db, ctx, dataset_id, offset=offset, limit=limit)
