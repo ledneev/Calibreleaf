@@ -62,6 +62,22 @@ class Settings(BaseSettings):
     # Invitations (ADR-0004, "Регистрация: только по приглашениям"): single use, this long.
     invitation_ttl: timedelta = timedelta(days=7)
 
+    # Dataset upload limits (ADR-0005). The body size is checked before parsing.
+    dataset_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1)
+    dataset_max_rows: int = Field(default=10_000, ge=1)
+    dataset_max_columns: int = Field(default=100, ge=1)
+    dataset_max_value_chars: int = Field(default=65_536, ge=1)
+    # Uploads read and parsed at once per process; bounds memory and the pooled
+    # connections held while bodies arrive. Others get 503 uploads_busy. Measured worst
+    # case ~306 MB per upload at the 10 MB limit: see ADR-0005 before raising it.
+    dataset_max_concurrent_uploads: int = Field(default=2, ge=1)
+    # Per organization; None means max(1, dataset_max_concurrent_uploads - 1), so one
+    # tenant never holds every slot of a process (and a single slot still allows one).
+    dataset_max_concurrent_uploads_per_org: int | None = Field(default=None, ge=1)
+    # The whole body must arrive within this time, or 408 body_timeout: a trickled body
+    # must not hold an upload slot indefinitely. 10 MB in 60 s is about 170 KB/s.
+    dataset_body_timeout: float = Field(default=60.0, gt=0)
+
     # The single origin the SPA and API are served from (ADR-0004, "Cookie и деплой").
     # The default is the Vite dev server, which proxies /api.
     allowed_origin: str = "http://localhost:5173"
@@ -84,6 +100,12 @@ class Settings(BaseSettings):
     # proxy"). Applied by the app itself; `benchpress serve` keeps uvicorn's handling off.
     forwarded_allow_ips: list[str] = Field(default_factory=lambda: ["127.0.0.1", "::1"])
 
+    @property
+    def dataset_uploads_per_org(self) -> int:
+        if self.dataset_max_concurrent_uploads_per_org is not None:
+            return self.dataset_max_concurrent_uploads_per_org
+        return max(1, self.dataset_max_concurrent_uploads - 1)
+
     @field_validator("forwarded_allow_ips")
     @classmethod
     def _no_wildcard_proxy(cls, value: list[str]) -> list[str]:
@@ -91,6 +113,19 @@ class Settings(BaseSettings):
             # With '*' uvicorn takes the leftmost X-Forwarded-For entry, which any client forges.
             raise ValueError("'*' is not allowed: list the reverse proxy addresses")
         return value
+
+    @model_validator(mode="after")
+    def _no_tenant_takes_every_upload_slot(self) -> Self:
+        # Fourth security review of PR #12, L3: a per-org limit at or above the process
+        # slots lets one tenant (an admin with extra accounts) hold all of them again.
+        per_org = self.dataset_max_concurrent_uploads_per_org
+        slots = self.dataset_max_concurrent_uploads
+        if per_org is not None and slots > 1 and per_org >= slots:
+            raise ValueError(
+                "dataset_max_concurrent_uploads_per_org must be below "
+                "dataset_max_concurrent_uploads (per_org < slots)"
+            )
+        return self
 
     @model_validator(mode="after")
     def _no_dev_secrets_in_prod(self) -> Self:
