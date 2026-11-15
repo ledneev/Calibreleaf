@@ -214,3 +214,35 @@ def test_joiners_do_not_split_a_run_of_combining_marks(joiner: str) -> None:
     stacked = "x" + (ACCENT * 4 + joiner) * 3
     assert _description_refused(stacked)
     assert not _description_refused("x" + ACCENT * 2 + joiner + ACCENT * 2)  # 4 in all
+
+
+# Fourth security review of PR #12, L4: text people type today that the name rules refuse.
+FREE_TEXT_SAMPLES = {
+    # Emoji 16.0 (iOS 18.4, Android 16): unassigned (Cn) in Python 3.13's Unicode 15.1
+    "emoji_16": "Tired " + chr(0x1FAE9),
+    # Flag of England: black flag + tag characters (Cf) + cancel tag
+    "subdivision_flag": _text(0x1F3F4, 0xE0067, 0xE0062, 0xE0065, 0xE006E, 0xE0067, 0xE007F),
+    "text_style_selector": "Love " + _text(0x2764, 0xFE0E),
+    # Biblical Hebrew: shin dot, dagesh, qamats and two accents on one letter (5 marks)
+    "biblical_hebrew": _text(0x05E9, 0x05C1, 0x05BC, 0x05B8, 0x0591, 0x05A5),
+    # Quranic Arabic: lam + shadda, fatha, superscript alef, sukun, maddah (5 marks)
+    "quranic_arabic": _text(0x0644, 0x0651, 0x064E, 0x0670, 0x06E1, 0x0653),
+}
+
+
+@pytest.mark.parametrize("name", sorted(FREE_TEXT_SAMPLES))
+def test_descriptions_accept_text_that_names_refuse(name: str) -> None:
+    value = FREE_TEXT_SAMPLES[name]
+    assert not _description_refused(value), name
+    assert _refused_as_name(value), name  # names stay strict (ADR-0005)
+
+
+def test_descriptions_allow_8_combining_marks_in_a_row_names_4() -> None:
+    eight = "x" + _text(0x0300, 0x0301, 0x0302, 0x0303, 0x0304, 0x0306, 0x0307, 0x0308)
+    assert not _description_refused(eight)
+    assert _description_refused(eight + chr(0x0309))  # 9
+    assert _refused_as_name("x" + _text(0x0300, 0x0301, 0x0302, 0x0303, 0x0304))  # 5
+
+
+def test_a_description_of_tag_characters_only_is_refused() -> None:
+    assert _description_refused(_text(0xE0067, 0xE0062, 0xE007F))

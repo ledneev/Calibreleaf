@@ -42,24 +42,25 @@ _MAX_COMBINING_RUN = 4
 _JOINERS = frozenset(map(chr, (0x200C, 0x200D)))
 
 
-def _visible(value: str, allowed: str = "") -> str:
+def _visible(
+    value: str,
+    allowed: str = "",
+    forbidden: frozenset[str] = _FORBIDDEN_CATEGORIES,
+    max_run: int = _MAX_COMBINING_RUN,
+) -> str:
     """NFC-normalize and refuse hidden or faking characters (module docstring)."""
     value = unicodedata.normalize("NFC", value)
     for c in value:
         if c in allowed:
             continue
-        if (
-            unicodedata.category(c) in _FORBIDDEN_CATEGORIES
-            or c in _BLANK
-            or is_default_ignorable(c)
-        ):
+        if unicodedata.category(c) in forbidden or c in _BLANK or is_default_ignorable(c):
             raise ValueError("contains control, invisible or blank characters")
     run = 0
     for c in value:
         if c in _JOINERS:  # transparent: marks after a joiner stay on the same base
             continue
         run = run + 1 if unicodedata.category(c) in _COMBINING else 0
-        if run > _MAX_COMBINING_RUN:
+        if run > max_run:
             raise ValueError("too many combining marks in a row")
     return value
 
@@ -89,7 +90,16 @@ def _bounded(value: str, max_chars: int, max_bytes: int) -> str:
 # third security review of PR #12): ZWNJ and ZWJ (Persian, Indic scripts, emoji ZWJ
 # sequences) and the emoji variation selector U+FE0F. Bidi controls (including LRM/RLM),
 # other control and format characters and line/paragraph separators stay refused.
-_TEXT_ALLOWED = "\n\t" + "".join(map(chr, (0x200C, 0x200D, 0xFE0F)))
+_TEXT_EXTRA = "\n\t" + "".join(map(chr, (0x200C, 0x200D, 0xFE0F, 0xFE0E)))
+# Tag characters: subdivision flags (England, Scotland, Wales) are a black flag followed
+# by tags (fourth security review of PR #12, L4). A text of tags alone is not visible.
+_TAGS = "".join(map(chr, range(0xE0020, 0xE0080)))
+_TEXT_ALLOWED = _TEXT_EXTRA + _TAGS
+# Free text is not refused for unassigned (Cn) code points: emoji newer than this Python's
+# Unicode version (Emoji 16 on 3.13) are typed today. Names keep refusing them.
+_TEXT_FORBIDDEN = _FORBIDDEN_CATEGORIES - {"Cn"}
+# Liturgical Hebrew and Quranic Arabic put 5 marks on a letter; names keep the limit of 4.
+_TEXT_MAX_COMBINING_RUN = 8
 _INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zs", "Zl", "Zp", "Mn", "Me"})
 
 
@@ -102,7 +112,12 @@ def _is_visible(c: str) -> bool:
 def _visible_text(value: str) -> str:
     # Free text may span lines: line feeds and tabs are allowed, plus _TEXT_ALLOWED. A
     # non-empty text needs one visible character, or a string of joiners is a blank text.
-    value = _visible(value, allowed=_TEXT_ALLOWED)
+    value = _visible(
+        value,
+        allowed=_TEXT_ALLOWED,
+        forbidden=_TEXT_FORBIDDEN,
+        max_run=_TEXT_MAX_COMBINING_RUN,
+    )
     if value and not any(_is_visible(c) for c in value):
         raise ValueError("needs at least one visible character")
     return _bounded(value, max_chars=2000, max_bytes=6000)

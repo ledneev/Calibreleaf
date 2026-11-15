@@ -78,7 +78,14 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
   inside items are not restricted this way. Project descriptions (free text) do allow
   ZWNJ, ZWJ and U+FE0F, but not bidi controls (LRM/RLM included, until a test shows they
   are needed), other control and format characters or line separators, and a non-empty
-  description needs at least one visible character.
+  description needs at least one visible character. Descriptions also differ from names
+  in three ways (fourth security review of PR #12): unassigned (Cn) code points are
+  allowed, so emoji newer than Python's Unicode version (Emoji 16 on Python 3.13) can be
+  typed; tag characters and U+FE0E are allowed (subdivision flags, text-style emoji); and
+  up to 8 combining marks in a row are allowed (Biblical Hebrew and Quranic Arabic put 5
+  on a letter). Names keep refusing Cn and keep the limit of 4, so liturgical spellings
+  and new emoji are refused in names: a known limitation. ZWNJ/ZWJ never end a run of
+  marks.
 - Upload is `POST .../projects/{id}/datasets` with `{name, items}` as JSON (revision
   2026-11-15, two security reviews of PR #12; the first version read the body before
   the membership check):
