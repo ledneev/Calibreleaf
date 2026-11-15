@@ -51,7 +51,9 @@ export function Menus() {
     <Section title="Menu">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="secondary">Actions ▾</Button>
+          <Button variant="secondary" className="self-start">
+            Actions ▾
+          </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
           <DropdownMenuItem>Duplicate run</DropdownMenuItem>
