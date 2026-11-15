@@ -5,16 +5,16 @@ World in org A: alice owner, carol member. bob is the owner of B only.
 
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
+from typing import Any, cast
 
 import anyio
 import pytest
-from fastapi import Request
+from fastapi import FastAPI, Request
 from httpx import AsyncClient, Response
-from sqlalchemy import text, update
+from sqlalchemy import delete, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from benchpress_api.models import Dataset
+from benchpress_api.models import Dataset, Membership
 from benchpress_api.routers import datasets as datasets_router
 
 from world import World, set_role, sign_in
@@ -559,3 +559,57 @@ async def test_one_upload_at_a_time_per_user(
     assert outcomes["alice again"].json() == {"error": {"code": "uploads_busy"}}
     assert outcomes["carol"].status_code == 201
     assert first[0].status_code == 201
+
+
+async def test_no_pooled_connection_is_held_while_the_body_arrives(
+    everyone: World,
+    app: FastAPI,
+    client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Membership is pre-checked in a short transaction, the body read with no connection,
+    # and membership checked again when the write transaction starts.
+    headers = await sign_in(client, "carol@example.com")
+    project = await new_project(client, everyone, headers)
+    pool = (
+        cast(async_sessionmaker[AsyncSession], app.state.session_factory)
+        .kw["bind"]
+        .sync_engine.pool
+    )
+    held: list[int] = []
+    original = datasets_router.read_body
+
+    async def observe(request: Request, limit: int) -> bytes:
+        held.append(pool.checkedout())
+        return await original(request, limit)
+
+    monkeypatch.setattr(datasets_router, "read_body", observe)
+
+    assert (await upload(client, everyone, headers, project)).status_code == 201
+    assert held == [0]
+
+
+async def test_membership_revoked_while_the_body_arrives_is_404(
+    everyone: World,
+    client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = await sign_in(client, "carol@example.com")
+    project = await new_project(client, everyone, headers)
+    original = datasets_router.read_body
+
+    async def carol_removed_meanwhile(request: Request, limit: int) -> bytes:
+        async with app_sessions() as s, s.begin():
+            await s.execute(
+                text("select set_config('app.org_id', :v, true)"), {"v": str(everyone.org_a)}
+            )
+            await s.execute(delete(Membership).where(Membership.user_id == everyone.carol))
+        return await original(request, limit)
+
+    monkeypatch.setattr(datasets_router, "read_body", carol_removed_meanwhile)
+
+    response = await upload(client, everyone, headers, project)
+
+    assert response.status_code == 404

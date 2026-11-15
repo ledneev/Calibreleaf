@@ -10,13 +10,13 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from benchpress_api.auth import CurrentSessionDep
+from benchpress_api.auth import CurrentSessionDep, SessionFactoryDep
 from benchpress_api.db import DbSession
 from benchpress_api.errors import Forbidden
-from benchpress_api.tenancy import OrgContext, Role, enter_org_context
+from benchpress_api.tenancy import OrgContext, Role, enter_org_context, enter_user_context
 
-# Every dependency built by require_member, so the route-table test can recognise them.
-MEMBERSHIP_CHECKS: set[Callable[..., Awaitable[OrgContext]]] = set()
+# Every membership-checking dependency, so the route-table test can recognise them.
+MEMBERSHIP_CHECKS: set[Callable[..., Awaitable[object]]] = set()
 
 
 def require_member(
@@ -36,6 +36,33 @@ def require_member(
     return dependency
 
 
+def precheck_member(
+    min_role: Role = Role.MEMBER,
+) -> Callable[[uuid.UUID, CurrentSessionDep, SessionFactoryDep], Awaitable[None]]:
+    """Membership and role checked in a short transaction of its own; the request
+    transaction is left untouched and holds no pooled connection.
+
+    For routes that wait on the client after the check (a large upload): they must call
+    `enter_org_context` on the request session before touching tenant data, which checks
+    membership again and sets `app.org_id`. Returns nothing on purpose, so there is no
+    OrgContext to use without that second check.
+    """
+
+    async def dependency(
+        org_id: uuid.UUID, current: CurrentSessionDep, factory: SessionFactoryDep
+    ) -> None:
+        async with factory() as s, s.begin():
+            user = await enter_user_context(s, current.user.user_id)
+            ctx = await enter_org_context(s, user, org_id)  # NotFound for non-members
+        if not ctx.role.at_least(min_role):
+            raise Forbidden
+
+    dependency.__name__ = f"precheck_{min_role.value}"
+    MEMBERSHIP_CHECKS.add(dependency)
+    return dependency
+
+
 MemberContext = Annotated[OrgContext, Depends(require_member(Role.MEMBER))]
 AdminContext = Annotated[OrgContext, Depends(require_member(Role.ADMIN))]
 OwnerContext = Annotated[OrgContext, Depends(require_member(Role.OWNER))]
+MemberPrecheck = Annotated[None, Depends(precheck_member(Role.MEMBER))]

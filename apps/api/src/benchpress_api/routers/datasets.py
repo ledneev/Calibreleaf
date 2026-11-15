@@ -18,11 +18,12 @@ from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
 from benchpress_api.errors import BodyTimeout, InvalidDataset, PayloadTooLarge
 from benchpress_api.models import Dataset
-from benchpress_api.org_access import MemberContext
+from benchpress_api.org_access import MemberContext, MemberPrecheck
 from benchpress_api.security.in_flight import InFlight, Slots
 from benchpress_api.services import datasets
 from benchpress_api.services.datasets import Scalar
 from benchpress_api.settings import Settings
+from benchpress_api.tenancy import enter_org_context
 from benchpress_api.validation import ColumnName, DisplayName
 
 router = APIRouter(prefix="/api/orgs/{org_id}", tags=["datasets"])
@@ -155,10 +156,11 @@ UploadSlot = Annotated[None, Depends(upload_slot, scope="function")]
     },
 )
 async def upload_dataset(
+    org_id: uuid.UUID,
     project_id: uuid.UUID,
     request: Request,
-    _csrf: CsrfProtectedSession,
-    ctx: MemberContext,
+    current: CsrfProtectedSession,
+    _member: MemberPrecheck,
     _slot: UploadSlot,
     db: DbSession,
     settings: SettingsDep,
@@ -166,9 +168,9 @@ async def upload_dataset(
     """Members upload; the dataset is immutable afterwards (ADR-0005).
 
     Session, CSRF, membership and an upload slot come first: a non-member or a busy
-    server never gets the body read or parsed. The membership check opens the request
-    transaction, so each upload in progress holds one pooled connection while its body
-    arrives; the slots bound how many (dataset_max_concurrent_uploads per process).
+    server never gets the body read or parsed. Membership is pre-checked in its own
+    short transaction, so no pooled connection is held while the body arrives; the
+    write transaction checks membership again before it touches tenant data.
     """
     try:
         with anyio.fail_after(settings.dataset_body_timeout):
@@ -177,6 +179,8 @@ async def upload_dataset(
         raise BodyTimeout from None
     # Off the event loop: decoding and checking 10 MB must not stall other requests.
     body = await anyio.to_thread.run_sync(parse_upload, raw, settings)
+    # The request transaction starts here: membership again, as it may have changed.
+    ctx = await enter_org_context(db, current.user, org_id)
     dataset = await datasets.create(
         db,
         ctx,

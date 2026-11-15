@@ -983,19 +983,9 @@
       "post": {
         "tags": ["datasets"],
         "summary": "Upload Dataset",
-        "description": "Members upload; the dataset is immutable afterwards (ADR-0005).\n\nSession, CSRF, membership and an upload slot come first: a non-member or a busy\nserver never gets the body read or parsed. The membership check opens the request\ntransaction, so each upload in progress holds one pooled connection while its body\narrives; the slots bound how many (dataset_max_concurrent_uploads per process).",
+        "description": "Members upload; the dataset is immutable afterwards (ADR-0005).\n\nSession, CSRF, membership and an upload slot come first: a non-member or a busy\nserver never gets the body read or parsed. Membership is pre-checked in its own\nshort transaction, so no pooled connection is held while the body arrives; the\nwrite transaction checks membership again before it touches tenant data.",
         "operationId": "upload_dataset",
         "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          },
           {
             "name": "org_id",
             "in": "path",
@@ -1004,6 +994,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Org Id"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
             }
           }
         ],
