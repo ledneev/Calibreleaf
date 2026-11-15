@@ -13,6 +13,7 @@ so they can pick the cheapest model that passes their tests.
 - If a requirement is ambiguous, ask. Do not invent product behaviour.
 - Do not add dependencies without asking. Prefer what is already in the stack below.
 - Do not touch: `.env*`, existing migrations (add new ones), CI secrets, lockfiles by hand.
+- Before changing apps/web, read docs/adr/0006-frontend-architecture.md and docs/frontend-rules.md.
 
 ## Stack (fixed, see docs/adr/)
 - Monorepo: pnpm workspaces + Turborepo (JS/TS), uv (Python)
