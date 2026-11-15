@@ -79,8 +79,15 @@ async def update(
 async def delete(db: AsyncSession, ctx: OrgContext, project_id: uuid.UUID) -> None:
     """Deleting a project deletes its datasets (cascade). An admin/owner may do that to
     anyone's; the author, as a member, only while every dataset in it is their own
-    (projects decision 5), or a member could delete others' datasets through it."""
-    project = await get(db, ctx, project_id)
+    (projects decision 5), or a member could delete others' datasets through it.
+
+    The project row is locked first and the datasets are checked after the lock is held:
+    otherwise an upload still in progress is not seen by the check, and the cascade then
+    deletes it once it commits (security review of PR #12, M3).
+    """
+    project = await projects.get_for_update(db, ctx, project_id)
+    if project is None:
+        raise NotFound
     if not can_modify(ctx, project.created_by):
         raise Forbidden
     if not ctx.role.at_least(Role.ADMIN) and await datasets.has_datasets_not_by(

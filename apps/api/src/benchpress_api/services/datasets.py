@@ -25,6 +25,7 @@ from benchpress_api.validation import check_column_name
 
 Scalar = str | int | float | bool | None
 _NAME_UNIQUE = "uq_datasets_org_id_project_id_name"
+_PROJECT_FK = "fk_datasets_org_id_projects"
 
 
 _SCALARS = (str, int, float, bool, type(None))
@@ -119,6 +120,8 @@ async def create(
     except IntegrityError as exc:
         if violated_constraint(exc) == _NAME_UNIQUE:
             raise NameTaken from None
+        if violated_constraint(exc) == _PROJECT_FK:
+            raise NotFound from None  # the project was deleted after it was read
         raise
     await datasets.insert_items(db, ctx, dataset.id, list(items))
     return dataset
