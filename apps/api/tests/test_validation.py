@@ -205,3 +205,12 @@ def test_a_description_needs_a_visible_character(value: str) -> None:
 
 def test_an_empty_description_is_allowed() -> None:
     assert DESCRIPTION.validate_python("") == ""
+
+
+@pytest.mark.parametrize("joiner", [chr(0x200D), chr(0x200C)])
+def test_joiners_do_not_split_a_run_of_combining_marks(joiner: str) -> None:
+    # Fourth security review of PR #12, L1: ZWJ/ZWNJ reset the run counter, so a
+    # description could stack hundreds of marks on one letter (one grapheme, UAX #29).
+    stacked = "x" + (ACCENT * 4 + joiner) * 3
+    assert _description_refused(stacked)
+    assert not _description_refused("x" + ACCENT * 2 + joiner + ACCENT * 2)  # 4 in all

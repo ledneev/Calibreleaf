@@ -37,6 +37,9 @@ _COMBINING = frozenset({"Mn", "Me"})
 # cantillation, Hindi, Tamil, Thai; tests/test_validation.py) stays under it, stacked
 # "zalgo" marks that spill over neighbouring lines do not. Tibetan stacks not checked.
 _MAX_COMBINING_RUN = 4
+# ZWNJ and ZWJ (allowed in descriptions) do not end a run: under UAX #29 the marks after
+# them belong to the same grapheme (fourth security review of PR #12, L1).
+_JOINERS = frozenset(map(chr, (0x200C, 0x200D)))
 
 
 def _visible(value: str, allowed: str = "") -> str:
@@ -53,6 +56,8 @@ def _visible(value: str, allowed: str = "") -> str:
             raise ValueError("contains control, invisible or blank characters")
     run = 0
     for c in value:
+        if c in _JOINERS:  # transparent: marks after a joiner stay on the same base
+            continue
         run = run + 1 if unicodedata.category(c) in _COMBINING else 0
         if run > _MAX_COMBINING_RUN:
             raise ValueError("too many combining marks in a row")
