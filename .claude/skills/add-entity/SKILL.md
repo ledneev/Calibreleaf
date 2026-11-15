@@ -67,7 +67,8 @@ endpoints. Wait for approval if anything about permissions is ambiguous.
   and the slots (per user `InFlight` + per process `Slots`) run first; then read with a
   size cap and a deadline, parse in a worker thread, check large collections by hand
   stopping at the first problem (never let pydantic collect one error per element), and
-  call `enter_org_context` on the request session before writing (membership again).
+  call `org_access.enter_checked` with the same role on the request session before writing
+  (membership and role again; tests/test_org_access.py checks every prechecked route).
   Measure peak memory at the limits (ADR-0005) before choosing the slot count. Describe
   the body in OpenAPI with `openapi_extra`.
 - Writing test or source files: the tools that write files here turn a typed

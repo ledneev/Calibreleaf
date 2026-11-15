@@ -9,14 +9,38 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.auth import CurrentSessionDep, SessionFactoryDep
 from benchpress_api.db import DbSession
 from benchpress_api.errors import Forbidden
-from benchpress_api.tenancy import OrgContext, Role, enter_org_context, enter_user_context
+from benchpress_api.tenancy import (
+    OrgContext,
+    Role,
+    UserContext,
+    enter_org_context,
+    enter_user_context,
+)
 
 # Every membership-checking dependency, so the route-table test can recognise them.
 MEMBERSHIP_CHECKS: set[Callable[..., Awaitable[object]]] = set()
+# The pre-checks among them: their routes must call `enter_checked` before tenant data
+# (tests/test_org_access.py checks the source of every such route).
+PRECHECKS: set[Callable[..., Awaitable[object]]] = set()
+
+
+async def enter_checked(
+    db: AsyncSession, user: UserContext, org_id: uuid.UUID, min_role: Role
+) -> OrgContext:
+    """Membership and role, again, in the request transaction, and `app.org_id` set.
+
+    The second half of `precheck_member`: the role is checked here too, so a demotion
+    while the route waited on the client is caught (third security review of PR #12, L3).
+    """
+    ctx = await enter_org_context(db, user, org_id)  # NotFound for non-members
+    if not ctx.role.at_least(min_role):
+        raise Forbidden
+    return ctx
 
 
 def require_member(
@@ -43,9 +67,9 @@ def precheck_member(
     transaction is left untouched and holds no pooled connection.
 
     For routes that wait on the client after the check (a large upload): they must call
-    `enter_org_context` on the request session before touching tenant data, which checks
-    membership again and sets `app.org_id`. Returns nothing on purpose, so there is no
-    OrgContext to use without that second check.
+    `enter_checked` with the same role on the request session before touching tenant data,
+    which checks membership and role again and sets `app.org_id`. Returns nothing on
+    purpose, so there is no OrgContext to use without that second check.
     """
 
     async def dependency(
@@ -59,6 +83,7 @@ def precheck_member(
 
     dependency.__name__ = f"precheck_{min_role.value}"
     MEMBERSHIP_CHECKS.add(dependency)
+    PRECHECKS.add(dependency)
     return dependency
 
 

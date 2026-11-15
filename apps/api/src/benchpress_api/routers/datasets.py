@@ -18,12 +18,12 @@ from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
 from benchpress_api.errors import BodyTimeout, InvalidDataset, PayloadTooLarge
 from benchpress_api.models import Dataset
-from benchpress_api.org_access import MemberContext, MemberPrecheck
+from benchpress_api.org_access import MemberContext, MemberPrecheck, enter_checked
 from benchpress_api.security.in_flight import InFlight, KeyedSlots, Slots
 from benchpress_api.services import datasets
 from benchpress_api.services.datasets import Scalar
 from benchpress_api.settings import Settings
-from benchpress_api.tenancy import enter_org_context
+from benchpress_api.tenancy import Role
 from benchpress_api.validation import ColumnName, DisplayName
 
 router = APIRouter(prefix="/api/orgs/{org_id}", tags=["datasets"])
@@ -186,8 +186,9 @@ async def upload_dataset(
         raise BodyTimeout from None
     # Off the event loop: decoding and checking 10 MB must not stall other requests.
     body = await anyio.to_thread.run_sync(parse_upload, raw, settings)
-    # The request transaction starts here: membership again, as it may have changed.
-    ctx = await enter_org_context(db, current.user, org_id)
+    # The request transaction starts here: membership and role again (MemberPrecheck's
+    # role), as they may have changed while the body arrived.
+    ctx = await enter_checked(db, current.user, org_id, Role.MEMBER)
     dataset = await datasets.create(
         db,
         ctx,
