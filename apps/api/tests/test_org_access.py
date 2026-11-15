@@ -8,21 +8,26 @@ request transaction starts: a demotion while it waited must be caught.
 import ast
 import inspect
 import textwrap
+import uuid
 from collections.abc import Callable, Iterator
-from typing import cast
+from typing import Annotated, cast
 
 import pytest
+from fastapi import Depends, FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from benchpress_api.auth import CsrfProtectedSession
+from benchpress_api.db import DbSession
 from benchpress_api.errors import Forbidden, NotFound
 from benchpress_api.main import create_app
-from benchpress_api.org_access import PRECHECKS, enter_checked
+from benchpress_api.org_access import PRECHECKS, enter_checked, precheck_member
 from benchpress_api.settings import Settings
 from benchpress_api.tenancy import Role, enter_user_context
 
-from world import World
+from world import World, set_role, sign_in
 
 Sessions = async_sessionmaker[AsyncSession]
 
@@ -95,3 +100,31 @@ def test_every_route_with_a_precheck_calls_enter_checked_with_its_role() -> None
         for role in precheck_roles:
             assert role.name in called, f"{route.name}: enter_checked must re-check {role}"
     assert checked == 1  # guard: upload_dataset; the test must not pass vacuously
+
+
+@pytest.mark.anyio
+async def test_a_demotion_while_the_route_waits_is_caught(
+    everyone: World, app: FastAPI, client: AsyncClient, app_sessions: Sessions
+) -> None:
+    # Fifth security review of PR #12, LOW-3: the AST test is a pattern match; this checks
+    # the behaviour. An admin passes the pre-check, is demoted while the route waits (as an
+    # upload waits for its body), and enter_checked must refuse.
+    await set_role(app_sessions, everyone.org_a, everyone.carol, "admin")
+
+    @app.post("/api/orgs/{org_id}/_test/admin-waits")
+    async def admin_waits(  # pyright: ignore[reportUnusedFunction]
+        org_id: uuid.UUID,
+        current: CsrfProtectedSession,
+        _admin: Annotated[None, Depends(precheck_member(Role.ADMIN))],
+        db: DbSession,
+    ) -> str:
+        await set_role(app_sessions, everyone.org_a, everyone.carol, "member")  # meanwhile
+        await enter_checked(db, current.user, org_id, Role.ADMIN)
+        return "written"
+
+    headers = await sign_in(client, "carol@example.com")
+
+    response = await client.post(f"/api/orgs/{everyone.org_a}/_test/admin-waits", headers=headers)
+
+    assert response.status_code == 403
+    assert response.json() == {"error": {"code": "forbidden"}}
