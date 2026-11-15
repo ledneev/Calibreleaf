@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     # connections held while bodies arrive. Others get 503 uploads_busy. Measured worst
     # case ~306 MB per upload at the 10 MB limit: see ADR-0005 before raising it.
     dataset_max_concurrent_uploads: int = Field(default=2, ge=1)
+    # Per organization; None means max(1, dataset_max_concurrent_uploads - 1), so one
+    # tenant never holds every slot of a process (and a single slot still allows one).
+    dataset_max_concurrent_uploads_per_org: int | None = Field(default=None, ge=1)
     # The whole body must arrive within this time, or 408 body_timeout: a trickled body
     # must not hold an upload slot indefinitely. 10 MB in 60 s is about 170 KB/s.
     dataset_body_timeout: float = Field(default=60.0, gt=0)
@@ -96,6 +99,12 @@ class Settings(BaseSettings):
     # Reverse proxies whose X-Forwarded-For is trusted (ADR-0004, "IP клиента за reverse
     # proxy"). Applied by the app itself; `benchpress serve` keeps uvicorn's handling off.
     forwarded_allow_ips: list[str] = Field(default_factory=lambda: ["127.0.0.1", "::1"])
+
+    @property
+    def dataset_uploads_per_org(self) -> int:
+        if self.dataset_max_concurrent_uploads_per_org is not None:
+            return self.dataset_max_concurrent_uploads_per_org
+        return max(1, self.dataset_max_concurrent_uploads - 1)
 
     @field_validator("forwarded_allow_ips")
     @classmethod

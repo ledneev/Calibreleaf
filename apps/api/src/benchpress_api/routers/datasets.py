@@ -19,7 +19,7 @@ from benchpress_api.db import DbSession
 from benchpress_api.errors import BodyTimeout, InvalidDataset, PayloadTooLarge
 from benchpress_api.models import Dataset
 from benchpress_api.org_access import MemberContext, MemberPrecheck
-from benchpress_api.security.in_flight import InFlight, Slots
+from benchpress_api.security.in_flight import InFlight, KeyedSlots, Slots
 from benchpress_api.services import datasets
 from benchpress_api.services.datasets import Scalar
 from benchpress_api.settings import Settings
@@ -130,14 +130,21 @@ def get_uploads_per_user(request: Request) -> InFlight:
     return cast(InFlight, request.app.state.uploads_per_user)
 
 
+def get_uploads_per_org(request: Request) -> KeyedSlots:
+    return cast(KeyedSlots, request.app.state.uploads_per_org)
+
+
 async def upload_slot(
+    org_id: uuid.UUID,
     current: CsrfProtectedSession,
     slots: Annotated[Slots, Depends(get_upload_slots)],
     per_user: Annotated[InFlight, Depends(get_uploads_per_user)],
+    per_org: Annotated[KeyedSlots, Depends(get_uploads_per_org)],
 ) -> AsyncIterator[None]:
-    """One upload at a time per user, and at most the process's slots overall: both
-    503 uploads_busy (second security review of PR #12, M-A)."""
-    with per_user.hold(current.user.user_id.bytes), slots.hold():
+    """One upload at a time per user, at most `dataset_uploads_per_org` per organization
+    and the process's slots overall, all 503 uploads_busy (security reviews of PR #12:
+    M-A, then M1 of the third: extra accounts of one admin must not take every slot)."""
+    with per_user.hold(current.user.user_id.bytes), per_org.hold(org_id.bytes), slots.hold():
         yield
 
 

@@ -530,6 +530,12 @@ async def test_one_upload_at_a_time_per_user(
     alice = await sign_in(client, "alice@example.com")
     project = await new_project(client, everyone, alice)
     carol = await sign_in(other_client, "carol@example.com")
+    # carol uploads into org B: org A's own limit is not what this test is about.
+    b_project = (
+        await other_client.post(
+            f"/api/orgs/{everyone.org_b}/projects", json={"name": "B"}, headers=carol
+        )
+    ).json()["id"]
     bare_client.cookies = client.cookies  # a second connection of alice's session
     reading, release = anyio.Event(), anyio.Event()
     original = datasets_router.read_body
@@ -556,7 +562,11 @@ async def test_one_upload_at_a_time_per_user(
                 json={"name": "Second", "items": ITEMS},
                 headers={**alice, "Sec-Fetch-Site": "same-origin"},
             )
-            outcomes["carol"] = await upload(other_client, everyone, carol, project, name="Carol's")
+            outcomes["carol"] = await other_client.post(
+                f"/api/orgs/{everyone.org_b}/projects/{b_project}/datasets",
+                json={"name": "Carol's", "items": ITEMS},
+                headers=carol,
+            )
             release.set()
 
     assert outcomes["alice again"].status_code == 503
@@ -708,3 +718,70 @@ def test_the_upload_route_declares_no_body_parameter() -> None:
         if isinstance(ctx.original_route, APIRoute) and ctx.name == "upload_dataset"
     ]
     assert route.dependant.body_params == []
+
+
+async def test_one_organization_cannot_take_every_upload_slot(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    bare_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Third security review of PR #12, M1: an admin could invite extra accounts and use
+    # them to hold both process slots. With 2 slots an organization gets max(1, 2 - 1) = 1.
+    alice = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, alice)
+    carol = await sign_in(other_client, "carol@example.com")  # also in org A
+    bare_client.headers["Sec-Fetch-Site"] = "same-origin"
+    bob = await sign_in(bare_client, "bob@example.com")  # org B
+    b_project = (
+        await bare_client.post(
+            f"/api/orgs/{everyone.org_b}/projects",
+            json={"name": "B"},
+            headers={**bob, "Sec-Fetch-Site": "same-origin"},
+        )
+    ).json()["id"]
+    reading, release = anyio.Event(), anyio.Event()
+    original = datasets_router.read_body
+
+    async def first_waits(request: Request, limit: int) -> bytes:
+        if not reading.is_set():
+            reading.set()
+            await release.wait()
+        return await original(request, limit)
+
+    monkeypatch.setattr(datasets_router, "read_body", first_waits)
+    first: list[Response] = []
+    outcomes: dict[str, Response] = {}
+
+    async def run_first() -> None:
+        first.append(await upload(client, everyone, alice, project, name="Alice's"))
+
+    with anyio.fail_after(20):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(run_first)
+            await reading.wait()
+            outcomes["carol, same org"] = await upload(
+                other_client, everyone, carol, project, name="Carol's"
+            )
+            outcomes["bob, other org"] = await bare_client.post(
+                f"/api/orgs/{everyone.org_b}/projects/{b_project}/datasets",
+                json={"name": "Bob's", "items": ITEMS},
+                headers={**bob, "Sec-Fetch-Site": "same-origin"},
+            )
+            release.set()
+
+    assert outcomes["carol, same org"].status_code == 503
+    assert outcomes["carol, same org"].json() == {"error": {"code": "uploads_busy"}}
+    assert outcomes["bob, other org"].status_code == 201
+    assert first[0].status_code == 201
+
+
+@pytest.mark.parametrize(("slots", "per_org"), [(1, 1), (2, 1), (3, 2), (5, 4)])
+def test_per_organization_upload_limit_defaults_to_max_1_slots_minus_1(
+    slots: int, per_org: int
+) -> None:
+    settings = Settings(environment="dev", dataset_max_concurrent_uploads=slots)
+    assert settings.dataset_uploads_per_org == per_org
+    explicit = Settings(environment="dev", dataset_max_concurrent_uploads_per_org=3)
+    assert explicit.dataset_uploads_per_org == 3
