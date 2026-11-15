@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,400..600,0..100&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--canvas:#E9E2D2;--background:#FAF6EC;--card:#FDFAF3;--muted:#F1EADA;--foreground:#2B2620;--muted-foreground:#6B6254;--border:#E2D8C3;--input:#968B74;--primary:#556B2F;--primary-foreground:#FAF6EC;--primary-subtle:#E8EDD3;--primary-text:#3F5120;--ring:#556B2F;--highlight:#E3B23C;--highlight-foreground:#2B2620;--destructive:#B3361F;--destructive-foreground:#FAF6EC;--destructive-subtle:#F8E4DC;--skeleton:#ECE4D2;--overlay:rgba(43,38,32,.38);--popover-shadow:0 10px 30px rgba(43,38,32,.12),0 2px 6px rgba(43,38,32,.08);--cell-py:8px;color-scheme:light}
+body{margin:0;background:var(--canvas);color:var(--foreground);font-family:"IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased}
+a{color:var(--primary-text);text-decoration:none}a:hover{text-decoration:underline}
+input[type=range]{accent-color:var(--primary)}input[type=checkbox]{accent-color:var(--primary)}
+::placeholder{color:var(--muted-foreground);opacity:1}
+@keyframes ys-spin{to{transform:rotate(360deg)}}
+</style>
+</helmet>
+<section id="t1" style="background:var(--canvas);min-height:100vh;padding:40px 48px 96px;display:flex;flex-direction:column;gap:64px">
+
+<header style="display:flex;justify-content:space-between;align-items:flex-start;gap:24px;flex-wrap:wrap;max-width:1200px">
+  <div style="display:flex;flex-direction:column;gap:8px;max-width:680px">
+    <div style="display:flex;align-items:center;gap:10px">
+      <span style="width:18px;height:18px;border-radius:5px;background:var(--primary)"></span>
+      <h1 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:30px;line-height:36px">Yardstick · interface design v2</h1>
+    </div>
+    <p style="margin:0;color:var(--muted-foreground);text-wrap:pretty">“Yardstick” is a placeholder product name. v2 restyles v1 with a paper-and-ink palette, IBM Plex and Fraunces; screens and states are unchanged. Models, prices and data are illustrative. Each artboard has a state switcher above it. The comparison table is live: sort any column, move the quality threshold, filter by prompt. In the delete dialog, type the project slug to enable the button.</p>
+  </div>
+  <div role="group" aria-label="Theme" style="display:flex;gap:2px;padding:2px;border:1px solid var(--border);border-radius:4px;background:var(--background)">
+    <sc-for list="{{ themeTabs }}" as="t" hint-placeholder-count="2">
+      <button onClick="{{ t.onClick }}" aria-pressed="{{ t.pressed }}" style="height:28px;padding:0 12px;border:0;border-radius:4px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;background:{{ t.bg }};color:{{ t.fg }}" style-focus="outline:2px solid var(--ring);outline-offset:1px">{{ t.label }}</button>
+    </sc-for>
+  </div>
+</header>
+
+<!-- 1a DESIGN SYSTEM -->
+<div id="1a" data-screen-label="Design system" style="display:flex;flex-direction:column;gap:12px">
+  <div style="display:flex;align-items:center;gap:12px"><a href="#1a" style="font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.06em;padding:4px 7px;background:var(--foreground);color:var(--background);border-radius:4px">1a</a><h2 style="margin:0;font-size:15px;font-weight:600">Design system</h2></div>
+  <div style="width:1200px;box-sizing:border-box;border:1px solid var(--foreground);border-radius:4px;background:var(--background);padding:32px;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:40px">
+    <div style="display:flex;flex-direction:column;gap:32px">
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <h3 style="margin:0;font-size:13px;font-weight:600">Color tokens</h3>
+        <table style="border-collapse:collapse;width:100%;font-size:13px">
+          <thead><tr style="color:var(--muted-foreground);text-align:left;font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em"><th style="font-weight:500;padding:0 8px 8px 0;border-bottom:1px solid var(--border)">Token</th><th style="font-weight:500;padding:0 8px 8px;border-bottom:1px solid var(--border)">Light</th><th style="font-weight:500;padding:0 8px 8px;border-bottom:1px solid var(--border)">Dark</th><th style="font-weight:500;padding:0 0 8px 8px;border-bottom:1px solid var(--border)">Use</th></tr></thead>
+          <tbody>
+            <sc-for list="{{ tokens }}" as="tk" hint-placeholder-count="12">
+              <tr>
+                <td style="padding:6px 8px 6px 0;border-bottom:1px solid var(--border);font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px">--{{ tk.name }}</td>
+                <td style="padding:6px 8px;border-bottom:1px solid var(--border)"><div style="display:flex;align-items:center;gap:8px"><span style="width:16px;height:16px;border-radius:4px;border:1px solid rgba(128,128,128,.35);background:{{ tk.light }}"></span><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;color:var(--muted-foreground)">{{ tk.light }}</span></div></td>
+                <td style="padding:6px 8px;border-bottom:1px solid var(--border)"><div style="display:flex;align-items:center;gap:8px"><span style="width:16px;height:16px;border-radius:4px;border:1px solid rgba(128,128,128,.35);background:{{ tk.dark }}"></span><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;color:var(--muted-foreground)">{{ tk.dark }}</span></div></td>
+                <td style="padding:6px 0 6px 8px;border-bottom:1px solid var(--border);color:var(--muted-foreground)">{{ tk.use }}</td>
+              </tr>
+            </sc-for>
+          </tbody>
+        </table>
+        <p style="margin:0;font-size:12px;line-height:16px;color:var(--muted-foreground)">Names match shadcn/ui CSS variables; primary-subtle, primary-text, highlight, highlight-foreground and destructive-subtle are additions. All text pairs meet 4.5:1 in both themes, including muted text on the best-value row tint.</p>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:32px">
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <h3 style="margin:0;font-size:13px;font-weight:600">Type scale</h3>
+        <div style="display:grid;grid-template-columns:200px minmax(0,1fr);gap:12px 16px;align-items:baseline">
+          <span style="font:12px/16px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">Display · Fraunces 30/36 · 500</span><span style="font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:30px;line-height:36px">Model comparison</span>
+          <span style="font:12px/16px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">Headline · Fraunces 24/30 · 500</span><span style="font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:24px;line-height:30px">Create your first project</span>
+          <span style="font:12px/16px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">Title · Plex Sans 16/24 · 600</span><span style="font-size:16px;line-height:24px;font-weight:600">Confirm your password</span>
+          <span style="font:12px/16px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">Body · Plex Sans 14/20 · 400</span><span style="font-size:14px;line-height:20px">Each configuration runs against all valid rows.</span>
+          <span style="font:12px/16px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">Label · Plex Sans 13/18 · 500</span><span style="font-size:13px;line-height:18px;font-weight:500">Quality threshold</span>
+          <span style="font:12px/16px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">Caption · Plex Sans 12/16 · 400</span><span style="font-size:12px;line-height:16px;color:var(--muted-foreground)">Updated 12 min ago</span>
+          <span style="font:12px/16px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">Data · Plex Mono 13/18 · tnum</span><span style="font:13px/18px 'IBM Plex Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums">88.4%  $0.42  1.1 s  row 1,032</span>
+          <span style="font:12px/16px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">Overline · Plex Mono 11/16 · caps</span><span style="font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em">Cost / 1k rows · Criteria · 01</span>
+        </div>
+        <p style="margin:0;font-size:12px;line-height:16px;color:var(--muted-foreground)">Tailwind: font-serif = Fraunces (page titles and empty-state headlines only, 24px and up), font-sans = IBM Plex Sans, font-mono = IBM Plex Mono with tabular-nums. Overline = text-[11px] uppercase tracking-[.06em].</p>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <h3 style="margin:0;font-size:13px;font-weight:600">Buttons</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <button style="white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Primary</button>
+          <button style="white-space:nowrap;height:36px;padding:0 14px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Secondary</button>
+          <button style="white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:4px;background:transparent;color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Ghost</button>
+          <button style="white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--destructive);color:var(--destructive-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Delete</button>
+          <button disabled="" style="height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--muted);color:var(--muted-foreground);font:inherit;font-weight:500">Disabled</button>
+          <button disabled="" aria-busy="true" style="height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;display:inline-flex;align-items:center;gap:8px;opacity:.85">{{ spinner }}Saving…</button>
+          <button style="white-space:nowrap;height:36px;padding:0 14px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;outline:2px solid var(--ring);outline-offset:2px">Focus ring</button>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <h3 style="margin:0;font-size:13px;font-weight:600">Inputs</h3>
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+          <label style="display:flex;flex-direction:column;gap:6px"><span style="font-size:13px;font-weight:500">Default</span><input placeholder="name@company.com" style="height:36px;padding:0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none" style-focus="outline:2px solid var(--ring);outline-offset:1px"></label>
+          <label style="display:flex;flex-direction:column;gap:6px"><span style="font-size:13px;font-weight:500">Focused</span><input value="maya.chen@nort" readonly="" style="height:36px;padding:0 12px;border:1px solid var(--ring);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:2px solid var(--ring);outline-offset:1px"></label>
+          <label style="display:flex;flex-direction:column;gap:6px"><span style="font-size:13px;font-weight:500">Error</span><input value="maya@" readonly="" aria-invalid="true" style="height:36px;padding:0 12px;border:1px solid var(--destructive);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none"><span style="font-size:12px;line-height:16px;color:var(--destructive)">Enter a full e-mail address</span></label>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <h3 style="margin:0;font-size:13px;font-weight:600">Data elements</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <span style="height:22px;padding:0 8px;border-radius:4px;background:var(--highlight);color:var(--highlight-foreground);border-radius:999px;font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;display:inline-flex;align-items:center;white-space:nowrap">Best value</span>
+          <span style="height:22px;padding:0 8px;border-radius:4px;border:1px solid var(--border);font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;display:inline-flex;align-items:center;white-space:nowrap">Pass</span>
+          <span style="height:22px;padding:0 8px;border-radius:4px;border:1px dashed var(--input);color:var(--muted-foreground);font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;display:inline-flex;align-items:center;white-space:nowrap">Below threshold</span>
+          <span style="height:22px;padding:0 8px;border-radius:4px;background:var(--destructive-subtle);color:var(--destructive);font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;display:inline-flex;align-items:center;white-space:nowrap">Failed</span>
+          <kbd style="font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;padding:4px 6px;border:1px solid var(--border);border-radius:4px;background:var(--muted);color:var(--muted-foreground)">⌘K</kbd>
+          <span style="width:120px;height:10px;border-radius:4px;background:var(--skeleton)"></span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <div style="position:relative;width:120px;height:6px;border-radius:3px;background:var(--muted);box-shadow:inset 0 0 0 1px var(--border)"><div style="width:88.4%;height:100%;border-radius:3px;background:var(--primary)"></div><div style="position:absolute;left:85%;top:-3px;width:1px;height:12px;background:var(--foreground)"></div></div>
+          <span style="font:13px 'IBM Plex Mono',ui-monospace,monospace">88.4%</span>
+          <span style="font-size:12px;color:var(--muted-foreground)">Quality bar · tick marks the threshold · olive only when passing</span>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <h3 style="margin:0;font-size:13px;font-weight:600">Where mustard (--highlight) is used</h3>
+        <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:18px">
+          <li>Model comparison table: background tint of the best-value row, <code style="font:12px 'IBM Plex Mono',ui-monospace,monospace">color-mix(--highlight 18%, --background)</code></li>
+          <li>Model comparison table: the “Best value” pill in that row, text in --highlight-foreground</li>
+          <li>This sheet and the deck’s token slide, as a reference swatch</li>
+        </ol>
+        <p style="margin:0;font-size:12px;line-height:16px;color:var(--muted-foreground)">Nowhere else: not on buttons, links, focus rings, quality bars, the summary strip or the projects list.</p>
+      </div>
+      <div style="display:flex;gap:16px;align-items:flex-start">
+        <div style="flex:1;display:flex;flex-direction:column;gap:12px">
+          <h3 style="margin:0;font-size:13px;font-weight:600">Shape and depth</h3>
+          <p style="margin:0;font-size:13px;line-height:18px;color:var(--muted-foreground)">Radius 4px on controls (rounded-sm), 6px on cards and dialogs (rounded-md). 1px hairlines in --border; each screen’s main container has a 1px ink border. Only popovers, menus and dialogs carry a shadow.</p>
+        </div>
+        <div role="menu" aria-label="Example popover" style="width:200px;flex:none;background:var(--card);border:1px solid var(--border);border-radius:6px;box-shadow:var(--popover-shadow);padding:4px;font-size:13px">
+          <div role="menuitem" style="padding:6px 8px;border-radius:4px;background:var(--muted)">Duplicate run</div>
+          <div role="menuitem" style="padding:6px 8px">Export CSV</div>
+          <div style="height:1px;background:var(--border);margin:4px 0"></div>
+          <div role="menuitem" style="padding:6px 8px;color:var(--destructive)">Delete project…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 1b SIGN IN -->
+<div id="1b" data-screen-label="Sign in" style="display:flex;gap:48px;flex-wrap:wrap;align-items:flex-start">
+<div style="display:flex;flex-direction:column;gap:12px">
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><a href="#1b" style="font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.06em;padding:4px 7px;background:var(--foreground);color:var(--background);border-radius:4px">1b</a><h2 style="margin:0;font-size:15px;font-weight:600">Sign in</h2>
+    <div role="group" aria-label="State" style="display:flex;gap:2px;padding:2px;border:1px solid var(--border);border-radius:4px;background:var(--background)"><sc-for list="{{ tabs.signin }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.onClick }}" aria-pressed="{{ t.pressed }}" style="height:26px;padding:0 10px;border:0;border-radius:4px;white-space:nowrap;font:inherit;font-size:12px;font-weight:500;cursor:pointer;background:{{ t.bg }};color:{{ t.fg }}" style-focus="outline:2px solid var(--ring);outline-offset:1px">{{ t.label }}</button></sc-for></div>
+  </div>
+  <div style="width:560px;height:640px;border:1px solid var(--foreground);border-radius:4px;overflow:hidden;background:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px">
+    <div style="display:flex;align-items:center;gap:8px;font-weight:600"><span style="width:18px;height:18px;border-radius:5px;background:var(--primary)"></span>Yardstick</div>
+    <form style="width:380px;box-sizing:border-box;background:var(--card);border:1px solid var(--border);border-radius:6px;padding:28px;display:flex;flex-direction:column;gap:16px">
+      <div style="display:flex;flex-direction:column;gap:4px"><h3 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:28px;line-height:34px">Sign in</h3><p style="margin:0;color:var(--muted-foreground)">Use your work e-mail.</p></div>
+      <sc-if value="{{ is.signin.error }}" hint-placeholder-val="{{ false }}">
+        <div role="alert" style="padding:10px 12px;border-radius:6px;background:var(--destructive-subtle);color:var(--destructive);font-size:13px;line-height:18px">E-mail or password is incorrect. After 5 attempts, sign-in is paused for 15 minutes.</div>
+      </sc-if>
+      <label style="display:flex;flex-direction:column;gap:6px"><span style="font-size:13px;font-weight:500">E-mail</span>
+        <sc-if value="{{ is.signin.empty }}" hint-placeholder-val="{{ true }}"><input type="email" autocomplete="email" placeholder="name@company.com" style="height:36px;padding:0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none" style-focus="outline:2px solid var(--ring);outline-offset:1px"></sc-if>
+        <sc-if value="{{ is.signin.filled }}" hint-placeholder-val="{{ false }}"><input type="email" value="maya.chen@northwind.io" readonly="" disabled="{{ is.signin.loading }}" style="height:36px;padding:0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none" style-focus="outline:2px solid var(--ring);outline-offset:1px"></sc-if>
+      </label>
+      <label style="display:flex;flex-direction:column;gap:6px">
+        <span style="display:flex;justify-content:space-between;font-size:13px;font-weight:500">Password<a href="#" style="font-weight:400">Forgot password?</a></span>
+        <sc-if value="{{ is.signin.empty }}" hint-placeholder-val="{{ true }}"><input type="password" autocomplete="current-password" style="height:36px;padding:0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none" style-focus="outline:2px solid var(--ring);outline-offset:1px"></sc-if>
+        <sc-if value="{{ is.signin.loading }}" hint-placeholder-val="{{ false }}"><input type="password" value="••••••••••••" readonly="" disabled="" style="height:36px;padding:0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none"></sc-if>
+        <sc-if value="{{ is.signin.error }}" hint-placeholder-val="{{ false }}"><input type="password" value="••••••••" readonly="" aria-invalid="true" style="height:36px;padding:0 12px;border:1px solid var(--destructive);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none" style-focus="outline:2px solid var(--ring);outline-offset:1px"></sc-if>
+      </label>
+      <sc-if value="{{ is.signin.loading }}" hint-placeholder-val="{{ false }}"><button type="button" disabled="" aria-busy="true" style="height:36px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;display:flex;align-items:center;justify-content:center;gap:8px;opacity:.85">{{ spinner }}Signing in…</button></sc-if>
+      <sc-if value="{{ is.signin.notLoading }}" hint-placeholder-val="{{ true }}"><button type="button" style="height:36px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Sign in</button></sc-if>
+      <div style="display:flex;align-items:center;gap:12px;color:var(--muted-foreground);font-size:12px"><span style="flex:1;height:1px;background:var(--border)"></span>or<span style="flex:1;height:1px;background:var(--border)"></span></div>
+      <button type="button" disabled="{{ is.signin.loading }}" style="height:36px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Continue with single sign-on</button>
+    </form>
+    <p style="margin:0;width:380px;text-align:center;font-size:13px;line-height:18px;color:var(--muted-foreground)">No account? Ask an admin in your organization for an invitation.</p>
+  </div>
+</div>
+
+<!-- 1c ACCEPT INVITATION -->
+<div id="1c" data-screen-label="Accept invitation" style="display:flex;flex-direction:column;gap:12px">
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><a href="#1c" style="font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.06em;padding:4px 7px;background:var(--foreground);color:var(--background);border-radius:4px">1c</a><h2 style="margin:0;font-size:15px;font-weight:600">Accept invitation</h2>
+    <div role="group" aria-label="State" style="display:flex;gap:2px;padding:2px;border:1px solid var(--border);border-radius:4px;background:var(--background)"><sc-for list="{{ tabs.invite }}" as="t" hint-placeholder-count="4"><button onClick="{{ t.onClick }}" aria-pressed="{{ t.pressed }}" style="height:26px;padding:0 10px;border:0;border-radius:4px;white-space:nowrap;font:inherit;font-size:12px;font-weight:500;cursor:pointer;background:{{ t.bg }};color:{{ t.fg }}" style-focus="outline:2px solid var(--ring);outline-offset:1px">{{ t.label }}</button></sc-for></div>
+  </div>
+  <div style="width:560px;height:640px;border:1px solid var(--foreground);border-radius:4px;overflow:hidden;background:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px">
+    <div style="display:flex;align-items:center;gap:8px;font-weight:600"><span style="width:18px;height:18px;border-radius:5px;background:var(--primary)"></span>Yardstick</div>
+    <div style="width:400px;box-sizing:border-box;background:var(--card);border:1px solid var(--border);border-radius:6px;padding:28px;display:flex;flex-direction:column;gap:20px">
+      <sc-if value="{{ is.invite.loading }}" hint-placeholder-val="{{ false }}">
+        <div aria-busy="true" aria-label="Loading invitation" style="display:flex;flex-direction:column;gap:16px">
+          <span style="width:220px;height:24px;border-radius:4px;background:var(--skeleton)"></span>
+          <span style="width:280px;height:12px;border-radius:4px;background:var(--skeleton)"></span>
+          <div style="display:flex;flex-direction:column;gap:12px;padding:14px;border:1px solid var(--border);border-radius:6px"><span style="width:100%;height:12px;border-radius:4px;background:var(--skeleton)"></span><span style="width:70%;height:12px;border-radius:4px;background:var(--skeleton)"></span><span style="width:85%;height:12px;border-radius:4px;background:var(--skeleton)"></span></div>
+          <span style="width:100%;height:36px;border-radius:4px;background:var(--skeleton)"></span>
+          <span style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted-foreground)">{{ spinner }}Checking invitation…</span>
+        </div>
+      </sc-if>
+      <sc-if value="{{ is.invite.error }}" hint-placeholder-val="{{ false }}">
+        <div role="alert" style="display:flex;flex-direction:column;gap:16px">
+          <div style="display:flex;flex-direction:column;gap:6px"><h3 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:28px;line-height:34px">This invitation has expired</h3><p style="margin:0;color:var(--muted-foreground);text-wrap:pretty">Invitations are valid for 7 days. This one was sent by Daniel Ortiz on Nov 3. Ask him or another admin of Northwind Labs to send a new one.</p></div>
+          <div style="font:12px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">Invitation inv_8Fq2·k91 · expired Nov 10, 14:02</div>
+          <button type="button" style="height:36px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Go to sign in</button>
+        </div>
+      </sc-if>
+      <sc-if value="{{ is.invite.ready }}" hint-placeholder-val="{{ true }}">
+        <div style="display:flex;flex-direction:column;gap:6px"><h3 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:28px;line-height:34px">Join Northwind Labs</h3><p style="margin:0;color:var(--muted-foreground)">Daniel Ortiz invited you. Expires in 6 days.</p></div>
+        <dl style="margin:0;display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px 12px;padding:14px;border:1px solid var(--border);border-radius:6px;font-size:13px;line-height:18px">
+          <dt style="color:var(--muted-foreground)">Organization</dt><dd style="margin:0;font-weight:500">Northwind Labs</dd>
+          <dt style="color:var(--muted-foreground)">Role</dt><dd style="margin:0"><span style="font-weight:500">Editor</span><br><span style="color:var(--muted-foreground)">Create projects, upload datasets, start runs</span></dd>
+          <dt style="color:var(--muted-foreground)">E-mail</dt><dd style="margin:0;font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px">maya.chen@northwind.io</dd>
+        </dl>
+      </sc-if>
+      <sc-if value="{{ is.invite.new }}" hint-placeholder-val="{{ true }}">
+        <label style="display:flex;flex-direction:column;gap:6px"><span style="font-size:13px;font-weight:500">Full name</span><input autocomplete="name" placeholder="Maya Chen" style="height:36px;padding:0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none" style-focus="outline:2px solid var(--ring);outline-offset:1px"></label>
+        <label style="display:flex;flex-direction:column;gap:6px"><span style="font-size:13px;font-weight:500">Set a password</span><input type="password" autocomplete="new-password" aria-describedby="pw-hint" style="height:36px;padding:0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none" style-focus="outline:2px solid var(--ring);outline-offset:1px"><span id="pw-hint" style="font-size:12px;line-height:16px;color:var(--muted-foreground)">At least 12 characters</span></label>
+        <button type="button" style="height:36px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Accept and create account</button>
+        <p style="margin:0;font-size:13px;color:var(--muted-foreground)">Already have an account? <a href="#">Sign in instead</a></p>
+      </sc-if>
+      <sc-if value="{{ is.invite.existing }}" hint-placeholder-val="{{ false }}">
+        <p style="margin:0;font-size:13px;line-height:18px">You already have a Yardstick account with this e-mail. Sign in to accept.</p>
+        <label style="display:flex;flex-direction:column;gap:6px"><span style="display:flex;justify-content:space-between;font-size:13px;font-weight:500">Password<a href="#" style="font-weight:400">Forgot password?</a></span><input type="password" autocomplete="current-password" style="height:36px;padding:0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none" style-focus="outline:2px solid var(--ring);outline-offset:1px"></label>
+        <div style="display:flex;gap:8px"><button type="button" style="flex:1;height:36px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Sign in and accept</button><button type="button" style="height:36px;padding:0 14px;border:0;border-radius:4px;background:transparent;color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Decline</button></div>
+      </sc-if>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- 1d PROJECTS -->
+<div id="1d" data-screen-label="Projects list" style="display:flex;flex-direction:column;gap:12px">
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><a href="#1d" style="font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.06em;padding:4px 7px;background:var(--foreground);color:var(--background);border-radius:4px">1d</a><h2 style="margin:0;font-size:15px;font-weight:600">Projects</h2>
+    <div role="group" aria-label="State" style="display:flex;gap:2px;padding:2px;border:1px solid var(--border);border-radius:4px;background:var(--background)"><sc-for list="{{ tabs.projects }}" as="t" hint-placeholder-count="4"><button onClick="{{ t.onClick }}" aria-pressed="{{ t.pressed }}" style="height:26px;padding:0 10px;border:0;border-radius:4px;white-space:nowrap;font:inherit;font-size:12px;font-weight:500;cursor:pointer;background:{{ t.bg }};color:{{ t.fg }}" style-focus="outline:2px solid var(--ring);outline-offset:1px">{{ t.label }}</button></sc-for></div>
+  </div>
+  <div style="width:1200px;height:720px;border:1px solid var(--foreground);border-radius:4px;overflow:hidden;background:var(--background);display:flex">
+    <aside style="width:216px;flex:none;border-right:1px solid var(--border);background:var(--muted);display:flex;flex-direction:column;padding:12px;gap:16px;box-sizing:border-box">
+      <button style="display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;border:1px solid var(--border);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer;text-align:left" style-focus="outline:2px solid var(--ring);outline-offset:1px"><span style="width:20px;height:20px;border-radius:5px;background:var(--foreground);color:var(--background);font-size:11px;font-weight:600;display:grid;place-items:center">N</span><span style="flex:1">Northwind Labs</span><span aria-hidden="true" style="color:var(--muted-foreground);font-size:11px">▾</span></button>
+      <nav aria-label="Main" style="display:flex;flex-direction:column;gap:2px">
+        <a href="#" aria-current="page" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;background:var(--background);border:1px solid var(--border);color:var(--foreground);font-weight:500">Projects</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Datasets</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Models and keys</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Members</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Settings</a>
+      </nav>
+      <div style="margin-top:auto;display:flex;align-items:center;gap:8px;padding:4px;font-size:13px;line-height:18px"><span style="width:28px;height:28px;border-radius:50%;background:var(--background);border:1px solid var(--border);display:grid;place-items:center;font-size:11px;font-weight:600">MC</span><div><div style="font-weight:500">Maya Chen</div><div style="font-size:12px;color:var(--muted-foreground)">Editor</div></div></div>
+    </aside>
+    <main style="flex:1;min-width:0;display:flex;flex-direction:column">
+      <div style="height:52px;flex:none;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 24px">
+        <span style="font-size:13px;color:var(--muted-foreground)">Northwind Labs</span>
+        <button style="height:32px;width:240px;padding:0 8px 0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--muted-foreground);font:inherit;font-size:13px;display:flex;align-items:center;justify-content:space-between;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:1px">Search projects and runs<kbd style="font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;padding:3px 5px;border:1px solid var(--border);border-radius:4px;background:var(--muted)">⌘K</kbd></button>
+      </div>
+      <div style="padding:24px;display:flex;flex-direction:column;gap:20px;flex:1;min-height:0">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <h1 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:30px;line-height:36px">Projects</h1>
+          <sc-if value="{{ is.projects.hasHeaderAction }}" hint-placeholder-val="{{ true }}"><button style="white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">New project</button></sc-if>
+        </div>
+        <sc-if value="{{ is.projects.populated }}" hint-placeholder-val="{{ true }}">
+          <table style="width:100%;border-collapse:collapse;font-size:13px;line-height:18px">
+            <thead><tr style="text-align:left;color:var(--muted-foreground);font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em">
+              <th scope="col" style="font-weight:500;padding:8px 12px;border-bottom:1px solid var(--border)">Name</th>
+              <th scope="col" style="font-weight:500;padding:8px 12px;border-bottom:1px solid var(--border)">Latest run</th>
+              <th scope="col" style="font-weight:500;padding:8px 12px;border-bottom:1px solid var(--border)">Best value</th>
+              <th scope="col" style="font-weight:500;padding:8px 12px;border-bottom:1px solid var(--border);text-align:right">Threshold</th>
+              <th scope="col" style="font-weight:500;padding:8px 12px;border-bottom:1px solid var(--border);text-align:right">Updated</th>
+            </tr></thead>
+            <tbody>
+              <sc-for list="{{ projects }}" as="p" hint-placeholder-count="6">
+                <tr tabindex="0" style="cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:-2px">
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border)"><div style="font-weight:500">{{ p.name }}</div><div style="font-size:12px;line-height:16px;color:var(--muted-foreground);font-family:'IBM Plex Mono',ui-monospace,monospace">{{ p.dataset }}</div></td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);color:{{ p.runColor }}">{{ p.run }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;color:{{ p.bestColor }}">{{ p.best }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);text-align:right;font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px">{{ p.thr }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);text-align:right;color:var(--muted-foreground)">{{ p.upd }}</td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </sc-if>
+        <sc-if value="{{ is.projects.loading }}" hint-placeholder-val="{{ false }}">
+          <div aria-busy="true" aria-label="Loading projects" style="display:flex;flex-direction:column">
+            <div style="height:34px;border-bottom:1px solid var(--border)"></div>
+            <sc-for list="{{ skeletonRows }}" as="s" hint-placeholder-count="6">
+              <div style="height:52px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:2fr 1.2fr 1.3fr .6fr .8fr;gap:24px;align-items:center;padding:0 12px">
+                <div style="display:flex;flex-direction:column;gap:6px"><span style="height:10px;border-radius:4px;background:var(--skeleton);width:{{ s.a }}"></span><span style="height:8px;border-radius:4px;background:var(--skeleton);width:{{ s.b }}"></span></div>
+                <span style="height:10px;border-radius:4px;background:var(--skeleton);width:70%"></span><span style="height:10px;border-radius:4px;background:var(--skeleton);width:{{ s.b }}"></span><span style="height:10px;border-radius:4px;background:var(--skeleton);width:40%;justify-self:end"></span><span style="height:10px;border-radius:4px;background:var(--skeleton);width:60%;justify-self:end"></span>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{ is.projects.empty }}" hint-placeholder-val="{{ false }}">
+          <div style="flex:1;display:flex;align-items:center;justify-content:center;border:1px dashed var(--input);border-radius:6px">
+            <div style="width:420px;display:flex;flex-direction:column;align-items:center;gap:20px;text-align:center">
+              <div style="display:flex;flex-direction:column;gap:6px"><h2 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:24px;line-height:30px">Create your first project</h2><p style="margin:0;color:var(--muted-foreground);text-wrap:pretty">A project holds one dataset, your quality criteria, and the runs that compare models and prompts against them.</p></div>
+              <ol style="margin:0;padding:0;list-style:none;display:flex;gap:8px;font-size:13px">
+                <li style="display:flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--border);border-radius:4px"><span style="font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground)">1</span>Upload data</li>
+                <li style="display:flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--border);border-radius:4px"><span style="font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground)">2</span>Set criteria</li>
+                <li style="display:flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--border);border-radius:4px"><span style="font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground)">3</span>Compare models</li>
+              </ol>
+              <button style="height:36px;padding:0 16px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Create project</button>
+              <a href="#" style="font-size:13px">Start from a sample dataset</a>
+            </div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ is.projects.error }}" hint-placeholder-val="{{ false }}">
+          <div role="alert" style="flex:1;display:flex;align-items:center;justify-content:center;border:1px solid var(--border);border-radius:6px">
+            <div style="width:400px;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center">
+              <div style="display:flex;flex-direction:column;gap:6px"><h2 style="margin:0;font-size:16px;line-height:24px;font-weight:600">Couldn’t load projects</h2><p style="margin:0;color:var(--muted-foreground)">The server didn’t respond within 10 seconds. Nothing was changed.</p></div>
+              <code style="font:12px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">Request ID 7f3a-21c9-b04e</code>
+              <div style="display:flex;gap:8px"><button style="white-space:nowrap;height:36px;padding:0 14px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Try again</button><button style="white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:4px;background:transparent;color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Status page</button></div>
+            </div>
+          </div>
+        </sc-if>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 1e DATASET -->
+<div id="1e" data-screen-label="Dataset preview" style="display:flex;flex-direction:column;gap:12px">
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><a href="#1e" style="font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.06em;padding:4px 7px;background:var(--foreground);color:var(--background);border-radius:4px">1e</a><h2 style="margin:0;font-size:15px;font-weight:600">Dataset preview</h2>
+    <div role="group" aria-label="State" style="display:flex;gap:2px;padding:2px;border:1px solid var(--border);border-radius:4px;background:var(--background)"><sc-for list="{{ tabs.dataset }}" as="t" hint-placeholder-count="4"><button onClick="{{ t.onClick }}" aria-pressed="{{ t.pressed }}" style="height:26px;padding:0 10px;border:0;border-radius:4px;white-space:nowrap;font:inherit;font-size:12px;font-weight:500;cursor:pointer;background:{{ t.bg }};color:{{ t.fg }}" style-focus="outline:2px solid var(--ring);outline-offset:1px">{{ t.label }}</button></sc-for></div>
+  </div>
+  <div style="width:1200px;height:760px;border:1px solid var(--foreground);border-radius:4px;overflow:hidden;background:var(--background);display:flex">
+    <aside style="width:216px;flex:none;border-right:1px solid var(--border);background:var(--muted);display:flex;flex-direction:column;padding:12px;gap:16px;box-sizing:border-box">
+      <button style="display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;border:1px solid var(--border);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer;text-align:left" style-focus="outline:2px solid var(--ring);outline-offset:1px"><span style="width:20px;height:20px;border-radius:5px;background:var(--foreground);color:var(--background);font-size:11px;font-weight:600;display:grid;place-items:center">N</span><span style="flex:1">Northwind Labs</span><span aria-hidden="true" style="color:var(--muted-foreground);font-size:11px">▾</span></button>
+      <nav aria-label="Main" style="display:flex;flex-direction:column;gap:2px">
+        <a href="#" aria-current="page" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;background:var(--background);border:1px solid var(--border);color:var(--foreground);font-weight:500">Projects</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Datasets</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Models and keys</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Members</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Settings</a>
+      </nav>
+      <div style="margin-top:auto;display:flex;align-items:center;gap:8px;padding:4px;font-size:13px;line-height:18px"><span style="width:28px;height:28px;border-radius:50%;background:var(--background);border:1px solid var(--border);display:grid;place-items:center;font-size:11px;font-weight:600">MC</span><div><div style="font-weight:500">Maya Chen</div><div style="font-size:12px;color:var(--muted-foreground)">Editor</div></div></div>
+    </aside>
+    <main style="flex:1;min-width:0;display:flex;flex-direction:column">
+      <div style="flex:none;border-bottom:1px solid var(--border);padding:0 24px;display:flex;flex-direction:column">
+        <div style="height:52px;display:flex;align-items:center;gap:8px;font-size:13px"><a href="#" style="color:var(--muted-foreground)">Projects</a><span style="color:var(--muted-foreground)">/</span><span style="font-weight:500">Support triage</span></div>
+        <nav aria-label="Project" style="display:flex;gap:20px;font-size:13px;font-weight:500">
+          <a href="#" aria-current="page" style="padding:0 0 10px;border-bottom:2px solid var(--foreground);color:var(--foreground)">Dataset</a>
+          <a href="#" style="padding:0 0 10px;border-bottom:2px solid transparent;color:var(--muted-foreground)">Criteria</a>
+          <a href="#" style="padding:0 0 10px;border-bottom:2px solid transparent;color:var(--muted-foreground)">Prompts</a>
+          <a href="#" style="padding:0 0 10px;border-bottom:2px solid transparent;color:var(--muted-foreground)">Runs</a>
+        </nav>
+      </div>
+      <div style="padding:24px;display:flex;flex-direction:column;gap:20px;flex:1;min-height:0">
+        <sc-if value="{{ is.dataset.preview }}" hint-placeholder-val="{{ true }}">
+          <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+            <div style="display:flex;flex-direction:column;gap:4px"><h1 style="margin:0;font:600 18px/26px 'IBM Plex Mono',ui-monospace,monospace">support_tickets_q3.csv</h1><p style="margin:0;font-size:13px;color:var(--muted-foreground)"><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;color:var(--foreground)">2,481</span> rows · <span style="font-family:'IBM Plex Mono',ui-monospace,monospace;color:var(--foreground)">5</span> columns · <span style="font-family:'IBM Plex Mono',ui-monospace,monospace">1.2 MB</span> · uploaded by Maya Chen, Nov 14</p></div>
+            <div style="display:flex;gap:8px"><button style="white-space:nowrap;height:36px;padding:0 14px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Replace file</button><button style="white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Continue to criteria</button></div>
+          </div>
+          <div role="region" aria-labelledby="upl-err" style="border:1px solid var(--border);border-radius:6px;overflow:hidden">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--destructive-subtle)">
+              <span id="upl-err" style="font-size:13px;font-weight:500;color:var(--destructive)">3 rows skipped. 2,478 rows will be used in runs.</span>
+              <button style="height:28px;padding:0 10px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-size:12px;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:1px">Download skipped rows</button>
+            </div>
+            <sc-for list="{{ uploadErrors }}" as="e" hint-placeholder-count="3">
+              <div style="display:grid;grid-template-columns:96px 160px minmax(0,1fr);gap:12px;padding:8px 14px;border-top:1px solid var(--border);font-size:13px;line-height:18px">
+                <span style="font-family:'IBM Plex Mono',ui-monospace,monospace">Row {{ e.row }}</span><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">{{ e.col }}</span><span>{{ e.msg }}</span>
+              </div>
+            </sc-for>
+          </div>
+          <div style="border:1px solid var(--border);border-radius:6px;overflow:hidden">
+            <table style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px;line-height:18px">
+              <colgroup><col style="width:56px"><col style="width:112px"><col><col style="width:150px"><col style="width:92px"><col style="width:84px"></colgroup>
+              <thead><tr style="text-align:left;background:var(--muted)">
+                <th scope="col" style="padding:8px 12px;border-bottom:1px solid var(--border);font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground);text-align:right">#</th>
+                <sc-for list="{{ columns }}" as="c" hint-placeholder-count="5">
+                  <th scope="col" style="padding:8px 12px;border-bottom:1px solid var(--border);border-left:1px solid var(--border);font-weight:500;vertical-align:top"><div style="font:500 12px/16px 'IBM Plex Mono',ui-monospace,monospace">{{ c.name }}</div><div style="font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;font-weight:400;color:var(--muted-foreground)">{{ c.type }}<span style="color:{{ c.roleColor }}">{{ c.role }}</span></div></th>
+                </sc-for>
+              </tr></thead>
+              <tbody>
+                <sc-for list="{{ dataRows }}" as="r" hint-placeholder-count="8">
+                  <tr>
+                    <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);font:12px 'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground);text-align:right">{{ r.n }}</td>
+                    <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);border-left:1px solid var(--border);font:12px 'IBM Plex Mono',ui-monospace,monospace">{{ r.id }}</td>
+                    <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);border-left:1px solid var(--border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="{{ r.input }}">{{ r.input }}</td>
+                    <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);border-left:1px solid var(--border);font:12px 'IBM Plex Mono',ui-monospace,monospace">{{ r.cat }}</td>
+                    <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);border-left:1px solid var(--border);font:12px 'IBM Plex Mono',ui-monospace,monospace">{{ r.pri }}</td>
+                    <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);border-left:1px solid var(--border);font:12px 'IBM Plex Mono',ui-monospace,monospace">{{ r.loc }}</td>
+                  </tr>
+                </sc-for>
+              </tbody>
+            </table>
+            <div style="padding:8px 12px;font-size:12px;color:var(--muted-foreground);display:flex;justify-content:space-between"><span>Showing rows <span style="font-family:'IBM Plex Mono',ui-monospace,monospace">1–8</span> of <span style="font-family:'IBM Plex Mono',ui-monospace,monospace">2,481</span></span><a href="#">Open full table</a></div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ is.dataset.empty }}" hint-placeholder-val="{{ false }}">
+          <h1 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:30px;line-height:36px">Dataset</h1>
+          <div style="flex:1;display:flex;align-items:center;justify-content:center;border:1px dashed var(--input);border-radius:6px;background:var(--muted)">
+            <div style="width:440px;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center">
+              <div style="display:flex;flex-direction:column;gap:6px"><h2 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:24px;line-height:30px">Upload a dataset</h2><p style="margin:0;color:var(--muted-foreground);text-wrap:pretty">CSV or JSONL, up to 50 MB. A CSV needs column names in row 1. You’ll map columns to input and expected output after upload.</p></div>
+              <div style="display:flex;align-items:center;gap:12px"><button style="height:36px;padding:0 16px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Choose file</button><span style="font-size:13px;color:var(--muted-foreground)">or drop it here</span></div>
+              <a href="#" style="font-size:13px">Download a sample file</a>
+            </div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ is.dataset.loading }}" hint-placeholder-val="{{ false }}">
+          <div aria-live="polite" style="display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;justify-content:space-between;align-items:baseline"><h1 style="margin:0;font:600 18px/26px 'IBM Plex Mono',ui-monospace,monospace">support_tickets_q3.csv</h1><button style="height:32px;padding:0 12px;border:0;border-radius:4px;background:transparent;color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Cancel</button></div>
+            <div role="progressbar" aria-valuenow="53" aria-valuemin="0" aria-valuemax="100" aria-label="Parsing" style="height:4px;border-radius:2px;background:var(--muted);overflow:hidden"><div style="width:53%;height:100%;background:var(--primary)"></div></div>
+            <div style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted-foreground)">{{ spinner }}Validating rows <span style="font-family:'IBM Plex Mono',ui-monospace,monospace;color:var(--foreground)">1,320</span> of about <span style="font-family:'IBM Plex Mono',ui-monospace,monospace">2,480</span></div>
+          </div>
+          <div aria-hidden="true" style="border:1px solid var(--border);border-radius:6px;overflow:hidden">
+            <div style="height:52px;background:var(--muted);border-bottom:1px solid var(--border)"></div>
+            <sc-for list="{{ skeletonRows }}" as="s" hint-placeholder-count="6">
+              <div style="height:37px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:32px 88px minmax(0,1fr) 126px 68px 60px;gap:24px;align-items:center;padding:0 12px"><span style="height:8px;border-radius:4px;background:var(--skeleton)"></span><span style="height:8px;border-radius:4px;background:var(--skeleton)"></span><span style="height:8px;border-radius:4px;background:var(--skeleton);width:{{ s.a }}"></span><span style="height:8px;border-radius:4px;background:var(--skeleton);width:{{ s.b }}"></span><span style="height:8px;border-radius:4px;background:var(--skeleton)"></span><span style="height:8px;border-radius:4px;background:var(--skeleton)"></span></div>
+            </sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{ is.dataset.error }}" hint-placeholder-val="{{ false }}">
+          <h1 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:30px;line-height:36px">Dataset</h1>
+          <div role="alert" style="border:1px solid var(--border);border-radius:6px;overflow:hidden">
+            <div style="padding:16px;background:var(--destructive-subtle);display:flex;flex-direction:column;gap:4px"><span style="font-weight:600;color:var(--destructive)">Couldn’t import support_tickets_q3.csv</span><span style="font-size:13px;line-height:18px">No rows were imported. Fix the file and upload it again.</span></div>
+            <div style="padding:16px;display:flex;flex-direction:column;gap:12px;font-size:13px;line-height:18px">
+              <div style="display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px"><span style="font-family:'IBM Plex Mono',ui-monospace,monospace">Row 2</span><span>Has 7 columns; the header in row 1 has 5. Check for unquoted commas in <code style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px">input</code>.</span></div>
+              <pre style="margin:0;padding:10px 12px;border-radius:4px;background:var(--muted);font:12px/18px 'IBM Plex Mono',ui-monospace,monospace;overflow:hidden;white-space:pre"><span style="color:var(--muted-foreground)">1 │ </span>id,input,expected_category,priority,locale
+<span style="color:var(--muted-foreground)">2 │ </span>tkt_10021,I was charged twice<span style="background:var(--destructive-subtle);color:var(--destructive)">,</span> once on Oct 3<span style="background:var(--destructive-subtle);color:var(--destructive)">,</span> once on Oct 4,billing,high,en-US</pre>
+              <div style="display:flex;gap:8px"><button style="white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Choose another file</button><button style="white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:4px;background:transparent;color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">CSV formatting guide</button></div>
+            </div>
+          </div>
+        </sc-if>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 1f COMPARISON -->
+<div id="1f" data-screen-label="Model comparison" style="display:flex;flex-direction:column;gap:12px">
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><a href="#1f" style="font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.06em;padding:4px 7px;background:var(--foreground);color:var(--background);border-radius:4px">1f</a><h2 style="margin:0;font-size:15px;font-weight:600">Model comparison</h2>
+    <div role="group" aria-label="State" style="display:flex;gap:2px;padding:2px;border:1px solid var(--border);border-radius:4px;background:var(--background)"><sc-for list="{{ tabs.compare }}" as="t" hint-placeholder-count="4"><button onClick="{{ t.onClick }}" aria-pressed="{{ t.pressed }}" style="height:26px;padding:0 10px;border:0;border-radius:4px;white-space:nowrap;font:inherit;font-size:12px;font-weight:500;cursor:pointer;background:{{ t.bg }};color:{{ t.fg }}" style-focus="outline:2px solid var(--ring);outline-offset:1px">{{ t.label }}</button></sc-for></div>
+  </div>
+  <div style="width:1200px;height:960px;border:1px solid var(--foreground);border-radius:4px;overflow:hidden;background:var(--background);display:flex">
+    <aside style="width:216px;flex:none;border-right:1px solid var(--border);background:var(--muted);display:flex;flex-direction:column;padding:12px;gap:16px;box-sizing:border-box">
+      <button style="display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;border:1px solid var(--border);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer;text-align:left" style-focus="outline:2px solid var(--ring);outline-offset:1px"><span style="width:20px;height:20px;border-radius:5px;background:var(--foreground);color:var(--background);font-size:11px;font-weight:600;display:grid;place-items:center">N</span><span style="flex:1">Northwind Labs</span><span aria-hidden="true" style="color:var(--muted-foreground);font-size:11px">▾</span></button>
+      <nav aria-label="Main" style="display:flex;flex-direction:column;gap:2px">
+        <a href="#" aria-current="page" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;background:var(--background);border:1px solid var(--border);color:var(--foreground);font-weight:500">Projects</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Datasets</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Models and keys</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Members</a>
+        <a href="#" style="height:32px;padding:0 8px;border-radius:4px;display:flex;align-items:center;border:1px solid transparent;color:var(--muted-foreground)">Settings</a>
+      </nav>
+      <div style="margin-top:auto;display:flex;align-items:center;gap:8px;padding:4px;font-size:13px;line-height:18px"><span style="width:28px;height:28px;border-radius:50%;background:var(--background);border:1px solid var(--border);display:grid;place-items:center;font-size:11px;font-weight:600">MC</span><div><div style="font-weight:500">Maya Chen</div><div style="font-size:12px;color:var(--muted-foreground)">Editor</div></div></div>
+    </aside>
+    <main style="flex:1;min-width:0;display:flex;flex-direction:column">
+      <div style="flex:none;border-bottom:1px solid var(--border);padding:0 24px;display:flex;flex-direction:column">
+        <div style="height:52px;display:flex;align-items:center;gap:8px;font-size:13px"><a href="#" style="color:var(--muted-foreground)">Projects</a><span style="color:var(--muted-foreground)">/</span><span style="font-weight:500">Support triage</span></div>
+        <nav aria-label="Project" style="display:flex;gap:20px;font-size:13px;font-weight:500">
+          <a href="#" style="padding:0 0 10px;border-bottom:2px solid transparent;color:var(--muted-foreground)">Dataset</a>
+          <a href="#" style="padding:0 0 10px;border-bottom:2px solid transparent;color:var(--muted-foreground)">Criteria</a>
+          <a href="#" style="padding:0 0 10px;border-bottom:2px solid transparent;color:var(--muted-foreground)">Prompts</a>
+          <a href="#" aria-current="page" style="padding:0 0 10px;border-bottom:2px solid var(--foreground);color:var(--foreground)">Runs</a>
+        </nav>
+      </div>
+      <div style="padding:24px;display:flex;flex-direction:column;gap:16px;flex:1;min-height:0;overflow:auto">
+        <sc-if value="{{ is.compare.empty }}" hint-placeholder-val="{{ false }}">
+          <h1 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:30px;line-height:36px">Runs</h1>
+          <div style="flex:1;display:flex;align-items:center;justify-content:center;border:1px dashed var(--input);border-radius:6px">
+            <div style="width:440px;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center">
+              <div style="display:flex;flex-direction:column;gap:6px"><h2 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:24px;line-height:30px">No runs yet</h2><p style="margin:0;color:var(--muted-foreground);text-wrap:pretty">Pick the models and prompts to compare. Each configuration runs against all 2,478 valid rows and is scored on your 3 criteria.</p></div>
+              <button style="height:36px;padding:0 16px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Start first run</button>
+            </div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ is.compare.hasRun }}" hint-placeholder-val="{{ true }}">
+          <div style="flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:16px">
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <h1 style="margin:0;font-family:Fraunces,Georgia,serif;font-variation-settings:'SOFT' 100;font-weight:500;letter-spacing:-0.01em;font-size:30px;line-height:36px">{{ runTitle }}</h1>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;line-height:16px;max-width:560px">
+                <span style="color:var(--muted-foreground);margin-right:2px;font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em">Criteria</span>
+                <span style="white-space:nowrap;padding:3px 8px;border:1px solid var(--border);border-radius:4px;font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em">Category matches expected</span>
+                <span style="white-space:nowrap;padding:3px 8px;border:1px solid var(--border);border-radius:4px;font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em">Reply under 120 words</span>
+                <span style="white-space:nowrap;padding:3px 8px;border:1px solid var(--border);border-radius:4px;font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em">No personal data</span>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <sc-if value="{{ is.compare.loading }}" hint-placeholder-val="{{ false }}"><button style="white-space:nowrap;height:36px;padding:0 14px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Cancel run</button></sc-if>
+              <sc-if value="{{ is.compare.done }}" hint-placeholder-val="{{ true }}"><button style="white-space:nowrap;height:36px;padding:0 14px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Export CSV</button><button style="white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">New run</button></sc-if>
+            </div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ is.compare.loading }}" hint-placeholder-val="{{ false }}">
+          <div aria-live="polite" style="display:flex;flex-direction:column;gap:8px;padding:14px 16px;border:1px solid var(--border);border-radius:6px">
+            <div style="display:flex;justify-content:space-between;font-size:13px"><span style="display:flex;align-items:center;gap:8px">{{ spinner }}<span><span style="font-family:'IBM Plex Mono',ui-monospace,monospace">13,412</span> of <span style="font-family:'IBM Plex Mono',ui-monospace,monospace">24,780</span> evaluations</span></span><span style="color:var(--muted-foreground)">About 4 min left · results appear as each configuration finishes</span></div>
+            <div role="progressbar" aria-valuenow="54" aria-valuemin="0" aria-valuemax="100" aria-label="Run progress" style="height:4px;border-radius:2px;background:var(--muted);overflow:hidden"><div style="width:54%;height:100%;background:var(--primary)"></div></div>
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:13px;line-height:18px">
+            <thead><tr style="text-align:left;color:var(--muted-foreground);font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em"><th scope="col" style="font-weight:500;padding:8px 12px;border-bottom:1px solid var(--border)">Model</th><th scope="col" style="font-weight:500;padding:8px 12px;border-bottom:1px solid var(--border)">Prompt</th><th scope="col" style="font-weight:500;padding:8px 12px;border-bottom:1px solid var(--border)">Progress</th><th scope="col" style="font-weight:500;padding:8px 12px;border-bottom:1px solid var(--border);text-align:right">Rows</th><th scope="col" style="font-weight:500;padding:8px 12px;border-bottom:1px solid var(--border);text-align:right">Status</th></tr></thead>
+            <tbody>
+              <sc-for list="{{ loadRows }}" as="r" hint-placeholder-count="10">
+                <tr>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);font-family:'IBM Plex Mono',ui-monospace,monospace;white-space:nowrap">{{ r.model }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);font-family:'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">{{ r.prompt }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border)"><div style="width:220px;height:6px;border-radius:3px;background:var(--muted);box-shadow:inset 0 0 0 1px var(--border);overflow:hidden"><div style="height:100%;background:var(--primary);width:{{ r.pct }}"></div></div></td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);text-align:right;font-family:'IBM Plex Mono',ui-monospace,monospace">{{ r.rows }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);text-align:right;color:var(--muted-foreground)">{{ r.status }}</td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </sc-if>
+        <sc-if value="{{ is.compare.done }}" hint-placeholder-val="{{ true }}">
+          <sc-if value="{{ is.compare.error }}" hint-placeholder-val="{{ false }}">
+            <div role="alert" style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 14px;border-radius:6px;background:var(--destructive-subtle)">
+              <span style="font-size:13px;line-height:18px"><span style="font-weight:500;color:var(--destructive)">2 of 10 configurations failed.</span> Best value and sorting below exclude them. Provider charges for failed calls: <span style="font-family:'IBM Plex Mono',ui-monospace,monospace">$0.07</span>.</span>
+              <button style="height:28px;padding:0 10px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-size:12px;font-weight:500;cursor:pointer;flex:none" style-focus="outline:2px solid var(--ring);outline-offset:1px">Retry failed</button>
+            </div>
+          </sc-if>
+          <sc-if value="{{ hasBest }}" hint-placeholder-val="{{ true }}">
+            <div style="flex:none;display:grid;grid-template-columns:minmax(0,1.2fr) repeat(3,max-content) minmax(0,1.5fr);align-items:center;gap:32px;padding:14px 16px;border-radius:4px;border:1px solid var(--border);background:var(--muted)">
+              <div style="display:flex;flex-direction:column;gap:4px;min-width:0"><span style="font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--primary-text);white-space:nowrap">Best value at ≥ {{ thrLabel }}</span><span style="font:500 15px/22px 'IBM Plex Mono',ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ best.model }} · {{ best.prompt }}</span></div>
+              <div style="display:flex;flex-direction:column;gap:4px"><span style="font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground);white-space:nowrap">Quality</span><span style="font:500 15px/22px 'IBM Plex Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap">{{ best.qStr }}</span></div>
+              <div style="display:flex;flex-direction:column;gap:4px"><span style="font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground);white-space:nowrap">Cost / 1k rows</span><span style="font:500 15px/22px 'IBM Plex Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap">{{ best.costStr }}</span></div>
+              <div style="display:flex;flex-direction:column;gap:4px"><span style="font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground);white-space:nowrap">Latency p50</span><span style="font:500 15px/22px 'IBM Plex Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap">{{ best.p50Str }}</span></div>
+              <p style="margin:0;font-size:12px;line-height:16px;color:var(--muted-foreground);text-wrap:pretty">{{ topNote }}</p>
+            </div>
+          </sc-if>
+          <sc-if value="{{ noBest }}" hint-placeholder-val="{{ false }}">
+            <div style="padding:14px 16px;border-radius:6px;border:1px dashed var(--input);font-size:13px;line-height:18px"><span style="font-weight:500">No configuration reaches {{ thrLabel }}.</span> <span style="color:var(--muted-foreground)">{{ topNote }}</span></div>
+          </sc-if>
+          <div style="flex:none;display:flex;align-items:center;gap:24px;flex-wrap:wrap;font-size:13px">
+            <label style="display:flex;align-items:center;gap:10px"><span style="font-weight:500">Quality threshold</span><input type="range" min="50" max="100" step="1" value="{{ threshold }}" onChange="{{ onThreshold }}" aria-valuetext="{{ thrLabel }}" style="width:160px"><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;width:40px">{{ thrLabel }}</span></label>
+            <div role="group" aria-label="Prompt" style="display:flex;align-items:center;gap:8px"><span style="font-weight:500">Prompt</span><div style="display:flex;gap:2px;padding:2px;border:1px solid var(--border);border-radius:6px"><sc-for list="{{ promptTabs }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.onClick }}" aria-pressed="{{ t.pressed }}" style="height:26px;padding:0 10px;border:0;border-radius:4px;white-space:nowrap;font:inherit;font-size:12px;font-weight:500;cursor:pointer;background:{{ t.bg }};color:{{ t.fg }}" style-focus="outline:2px solid var(--ring);outline-offset:1px">{{ t.label }}</button></sc-for></div></div>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" checked="{{ hideFailing }}" onChange="{{ onHideFailing }}" style="width:16px;height:16px;margin:0">Hide below threshold</label>
+            <span style="margin-left:auto;color:var(--muted-foreground)">{{ countLabel }}</span>
+          </div>
+          <table style="flex:none;width:100%;border-collapse:collapse;font-size:13px;line-height:18px">
+            <thead><tr style="text-align:left;color:var(--muted-foreground);font:500 11px/16px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em">
+              <th scope="col" aria-sort="{{ aria.model }}" style="padding:0;border-bottom:1px solid var(--border)"><button onClick="{{ sortBy.model }}" style="all:unset;box-sizing:border-box;width:100%;padding:8px 12px;font-weight:500;cursor:pointer;display:flex;gap:4px" style-focus="outline:2px solid var(--ring);outline-offset:-2px">Model<span aria-hidden="true">{{ ind.model }}</span></button></th>
+              <th scope="col" aria-sort="{{ aria.prompt }}" style="padding:0;border-bottom:1px solid var(--border)"><button onClick="{{ sortBy.prompt }}" style="all:unset;box-sizing:border-box;width:100%;padding:8px 12px;font-weight:500;cursor:pointer;display:flex;gap:4px" style-focus="outline:2px solid var(--ring);outline-offset:-2px">Prompt<span aria-hidden="true">{{ ind.prompt }}</span></button></th>
+              <th scope="col" aria-sort="{{ aria.q }}" style="padding:0;border-bottom:1px solid var(--border)"><button onClick="{{ sortBy.q }}" style="all:unset;box-sizing:border-box;width:100%;padding:8px 12px;font-weight:500;cursor:pointer;display:flex;gap:4px" style-focus="outline:2px solid var(--ring);outline-offset:-2px">Quality<span aria-hidden="true">{{ ind.q }}</span></button></th>
+              <th scope="col" style="padding:8px 12px;border-bottom:1px solid var(--border);font-weight:500">Result</th>
+              <th scope="col" aria-sort="{{ aria.cost }}" style="padding:0;border-bottom:1px solid var(--border)"><button onClick="{{ sortBy.cost }}" style="all:unset;box-sizing:border-box;width:100%;padding:8px 12px;font-weight:500;cursor:pointer;display:flex;justify-content:flex-end;gap:4px" style-focus="outline:2px solid var(--ring);outline-offset:-2px">Cost / 1k rows<span aria-hidden="true">{{ ind.cost }}</span></button></th>
+              <th scope="col" aria-sort="{{ aria.p50 }}" style="padding:0;border-bottom:1px solid var(--border)"><button onClick="{{ sortBy.p50 }}" style="all:unset;box-sizing:border-box;width:100%;padding:8px 12px;font-weight:500;cursor:pointer;display:flex;justify-content:flex-end;gap:4px" style-focus="outline:2px solid var(--ring);outline-offset:-2px">p50<span aria-hidden="true">{{ ind.p50 }}</span></button></th>
+              <th scope="col" aria-sort="{{ aria.p95 }}" style="padding:0;border-bottom:1px solid var(--border)"><button onClick="{{ sortBy.p95 }}" style="all:unset;box-sizing:border-box;width:100%;padding:8px 12px;font-weight:500;cursor:pointer;display:flex;justify-content:flex-end;gap:4px" style-focus="outline:2px solid var(--ring);outline-offset:-2px">p95<span aria-hidden="true">{{ ind.p95 }}</span></button></th>
+            </tr></thead>
+            <tbody>
+              <sc-for list="{{ rows }}" as="r" hint-placeholder-count="10">
+                <tr style="background:{{ r.bg }}">
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border)"><div style="display:flex;align-items:center;gap:8px;white-space:nowrap"><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;white-space:nowrap;font-weight:{{ r.weight }}">{{ r.model }}</span><sc-if value="{{ r.isBest }}" hint-placeholder-val="{{ false }}"><span style="flex:none;white-space:nowrap;height:20px;padding:0 8px;border-radius:999px;background:var(--highlight);color:var(--highlight-foreground);font:500 11px/20px 'IBM Plex Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;display:inline-flex;align-items:center">Best value</span></sc-if></div></td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);font-family:'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">{{ r.prompt }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border)"><div style="display:flex;align-items:center;gap:10px"><div style="position:relative;width:140px;height:6px;border-radius:3px;background:var(--muted);box-shadow:inset 0 0 0 1px var(--border)"><div style="height:100%;border-radius:3px;width:{{ r.barW }};background:{{ r.barColor }}"></div><div style="position:absolute;top:-3px;width:1px;height:12px;background:var(--foreground);left:{{ r.thrLeft }}"></div></div><span style="font-family:'IBM Plex Mono',ui-monospace,monospace">{{ r.qStr }}</span></div></td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);color:{{ r.resColor }}">{{ r.result }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);text-align:right;font-family:'IBM Plex Mono',ui-monospace,monospace">{{ r.costStr }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);text-align:right;font-family:'IBM Plex Mono',ui-monospace,monospace">{{ r.p50Str }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);text-align:right;font-family:'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">{{ r.p95Str }}</td>
+                </tr>
+              </sc-for>
+              <sc-for list="{{ errRows }}" as="r" hint-placeholder-count="0">
+                <tr>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);font-family:'IBM Plex Mono',ui-monospace,monospace;white-space:nowrap">{{ r.model }}</td>
+                  <td style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);font-family:'IBM Plex Mono',ui-monospace,monospace;color:var(--muted-foreground)">{{ r.prompt }}</td>
+                  <td colspan="2" style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);color:var(--destructive)">{{ r.msg }}</td>
+                  <td colspan="3" style="padding:var(--cell-py) 12px;border-bottom:1px solid var(--border);text-align:right"><a href="#" style="font-size:12px">View log</a></td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+          <p style="margin:0;font-size:12px;line-height:16px;color:var(--muted-foreground)">Quality is the share of rows that pass all 3 criteria. Cost uses provider list prices for input and output tokens. Latency is per request, measured from Yardstick.</p>
+        </sc-if>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- DIALOGS -->
+<div style="display:flex;gap:48px;flex-wrap:wrap;align-items:flex-start">
+<div id="1g" data-screen-label="Re-authentication dialog" style="display:flex;flex-direction:column;gap:12px">
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><a href="#1g" style="font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.06em;padding:4px 7px;background:var(--foreground);color:var(--background);border-radius:4px">1g</a><h2 style="margin:0;font-size:15px;font-weight:600">Re-authentication</h2>
+    <div role="group" aria-label="State" style="display:flex;gap:2px;padding:2px;border:1px solid var(--border);border-radius:4px;background:var(--background)"><sc-for list="{{ tabs.reauth }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.onClick }}" aria-pressed="{{ t.pressed }}" style="height:26px;padding:0 10px;border:0;border-radius:4px;white-space:nowrap;font:inherit;font-size:12px;font-weight:500;cursor:pointer;background:{{ t.bg }};color:{{ t.fg }}" style-focus="outline:2px solid var(--ring);outline-offset:1px">{{ t.label }}</button></sc-for></div>
+  </div>
+  <div style="position:relative;width:640px;height:520px;border:1px solid var(--foreground);border-radius:4px;overflow:hidden;background:var(--background)">
+    <div aria-hidden="true" style="padding:32px;display:flex;flex-direction:column;gap:14px"><span style="width:180px;height:14px;border-radius:4px;background:var(--skeleton)"></span><span style="width:420px;height:10px;border-radius:4px;background:var(--skeleton)"></span><span style="width:360px;height:10px;border-radius:4px;background:var(--skeleton)"></span><span style="width:100%;height:120px;border-radius:6px;border:1px solid var(--border)"></span></div>
+    <div style="position:absolute;inset:0;background:var(--overlay);display:flex;align-items:center;justify-content:center">
+      <div role="dialog" aria-modal="true" aria-labelledby="ra-t" aria-describedby="ra-d" style="width:420px;box-sizing:border-box;background:var(--card);border:1px solid var(--border);border-radius:6px;box-shadow:var(--popover-shadow);padding:24px;display:flex;flex-direction:column;gap:16px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><h3 id="ra-t" style="margin:0;font-size:16px;line-height:24px;font-weight:600">Confirm your password</h3><p id="ra-d" style="margin:0;font-size:13px;line-height:18px;color:var(--muted-foreground);text-wrap:pretty">Rotating the production API key signs out every integration that uses it. Enter your password to continue.</p></div><button aria-label="Close" style="width:28px;height:28px;flex:none;border:0;border-radius:4px;background:transparent;color:var(--muted-foreground);font-size:18px;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:1px">×</button></div>
+        <div style="font-size:13px;color:var(--muted-foreground)">Signed in as <span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;color:var(--foreground)">maya.chen@northwind.io</span></div>
+        <label style="display:flex;flex-direction:column;gap:6px"><span style="display:flex;justify-content:space-between;font-size:13px;font-weight:500">Password<a href="#" style="font-weight:400">Forgot password?</a></span>
+          <sc-if value="{{ is.reauth.default }}" hint-placeholder-val="{{ true }}"><input type="password" autocomplete="current-password" style="height:36px;padding:0 12px;border:1px solid var(--ring);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:2px solid var(--ring);outline-offset:1px"></sc-if>
+          <sc-if value="{{ is.reauth.loading }}" hint-placeholder-val="{{ false }}"><input type="password" value="••••••••••••" readonly="" disabled="" style="height:36px;padding:0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none"></sc-if>
+          <sc-if value="{{ is.reauth.error }}" hint-placeholder-val="{{ false }}"><input type="password" value="••••••••" readonly="" aria-invalid="true" aria-describedby="ra-e" style="height:36px;padding:0 12px;border:1px solid var(--destructive);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;outline:none"><span id="ra-e" role="alert" style="font-size:12px;line-height:16px;color:var(--destructive)">Incorrect password. 4 attempts left before a 15-minute lockout.</span></sc-if>
+        </label>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <span style="font-size:12px;color:var(--muted-foreground)">You won’t be asked again for 10 min.</span>
+          <div style="display:flex;gap:8px">
+            <button style="white-space:nowrap;height:36px;padding:0 14px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Cancel</button>
+            <sc-if value="{{ is.reauth.loading }}" hint-placeholder-val="{{ false }}"><button disabled="" aria-busy="true" style="height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;display:inline-flex;align-items:center;gap:8px;opacity:.85">{{ spinner }}Confirming…</button></sc-if>
+            <sc-if value="{{ is.reauth.notLoading }}" hint-placeholder-val="{{ true }}"><button style="white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--primary);color:var(--primary-foreground);font:inherit;font-weight:500;cursor:pointer" style-focus="outline:2px solid var(--ring);outline-offset:2px">Confirm</button></sc-if>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="1h" data-screen-label="Delete confirmation" style="display:flex;flex-direction:column;gap:12px">
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><a href="#1h" style="font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.06em;padding:4px 7px;background:var(--foreground);color:var(--background);border-radius:4px">1h</a><h2 style="margin:0;font-size:15px;font-weight:600">Destructive confirmation</h2>
+    <div role="group" aria-label="State" style="display:flex;gap:2px;padding:2px;border:1px solid var(--border);border-radius:4px;background:var(--background)"><sc-for list="{{ tabs.destroy }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.onClick }}" aria-pressed="{{ t.pressed }}" style="height:26px;padding:0 10px;border:0;border-radius:4px;white-space:nowrap;font:inherit;font-size:12px;font-weight:500;cursor:pointer;background:{{ t.bg }};color:{{ t.fg }}" style-focus="outline:2px solid var(--ring);outline-offset:1px">{{ t.label }}</button></sc-for></div>
+  </div>
+  <div style="position:relative;width:640px;height:520px;border:1px solid var(--foreground);border-radius:4px;overflow:hidden;background:var(--background)">
+    <div aria-hidden="true" style="padding:32px;display:flex;flex-direction:column;gap:14px"><span style="width:180px;height:14px;border-radius:4px;background:var(--skeleton)"></span><span style="width:420px;height:10px;border-radius:4px;background:var(--skeleton)"></span><span style="width:360px;height:10px;border-radius:4px;background:var(--skeleton)"></span><span style="width:100%;height:120px;border-radius:6px;border:1px solid var(--border)"></span></div>
+    <div style="position:absolute;inset:0;background:var(--overlay);display:flex;align-items:center;justify-content:center">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="dl-t" aria-describedby="dl-d" style="width:440px;box-sizing:border-box;background:var(--card);border:1px solid var(--border);border-radius:6px;box-shadow:var(--popover-shadow);padding:24px;display:flex;flex-direction:column;gap:16px">
+        <div style="display:flex;flex-direction:column;gap:6px"><h3 id="dl-t" style="margin:0;font-size:16px;line-height:24px;font-weight:600">Delete “Support triage”?</h3><p id="dl-d" style="margin:0;font-size:13px;line-height:18px;color:var(--muted-foreground);text-wrap:pretty">This permanently deletes the project, its dataset (<span style="font-family:'IBM Plex Mono',ui-monospace,monospace">2,481</span> rows), <span style="font-family:'IBM Plex Mono',ui-monospace,monospace">14</span> runs and all results. Members lose access immediately. This can’t be undone.</p></div>
+        <sc-if value="{{ is.destroy.error }}" hint-placeholder-val="{{ false }}"><div role="alert" style="padding:10px 12px;border-radius:6px;background:var(--destructive-subtle);font-size:13px;line-height:18px"><span style="font-weight:500;color:var(--destructive)">Couldn’t delete the project.</span> Run #15 is still in progress. Cancel it, then try again.</div></sc-if>
+        <label style="display:flex;flex-direction:column;gap:6px"><span style="font-size:13px;font-weight:500">Type <code style="font:500 12px 'IBM Plex Mono',ui-monospace,monospace;padding:1px 5px;border-radius:4px;background:var(--muted)">support-triage</code> to confirm</span>
+          <input value="{{ confirmText }}" onChange="{{ onConfirmText }}" readonly="{{ is.destroy.notDefault }}" disabled="{{ is.destroy.loading }}" autocomplete="off" spellcheck="false" style="height:36px;padding:0 12px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:13px 'IBM Plex Mono',ui-monospace,monospace;outline:none" style-focus="outline:2px solid var(--ring);outline-offset:1px"></label>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button style="white-space:nowrap;height:36px;padding:0 14px;border:1px solid var(--input);border-radius:4px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer" style-hover="background:var(--muted)" style-focus="outline:2px solid var(--ring);outline-offset:2px">Cancel</button>
+          <sc-if value="{{ is.destroy.loading }}" hint-placeholder-val="{{ false }}"><button disabled="" aria-busy="true" style="height:36px;padding:0 14px;border:0;border-radius:4px;background:var(--destructive);color:var(--destructive-foreground);font:inherit;font-weight:500;display:inline-flex;align-items:center;gap:8px;opacity:.85">{{ spinner }}Deleting…</button></sc-if>
+          <sc-if value="{{ is.destroy.notLoading }}" hint-placeholder-val="{{ true }}"><button disabled="{{ destroyDisabled }}" style="height:36px;padding:0 14px;border:0;border-radius:4px;font:inherit;font-weight:500;cursor:pointer;background:{{ destroyBg }};color:{{ destroyFg }}" style-focus="outline:2px solid var(--ring);outline-offset:2px">Delete project</button></sc-if>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;light&quot;,&quot;dark&quot;],&quot;default&quot;:&quot;light&quot;,&quot;tsType&quot;:&quot;'light'|'dark'&quot;},&quot;density&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;compact&quot;,&quot;comfortable&quot;],&quot;default&quot;:&quot;compact&quot;,&quot;tsType&quot;:&quot;'compact'|'comfortable'&quot;}}">
+const LIGHT={canvas:'#E9E2D2',background:'#FAF6EC',card:'#FDFAF3',muted:'#F1EADA',foreground:'#2B2620','muted-foreground':'#6B6254',border:'#E2D8C3',input:'#968B74',primary:'#556B2F','primary-foreground':'#FAF6EC','primary-subtle':'#E8EDD3','primary-text':'#3F5120',ring:'#556B2F',highlight:'#E3B23C','highlight-foreground':'#2B2620',destructive:'#B3361F','destructive-foreground':'#FAF6EC','destructive-subtle':'#F8E4DC',skeleton:'#ECE4D2',overlay:'rgba(43,38,32,.38)','popover-shadow':'0 10px 30px rgba(43,38,32,.12),0 2px 6px rgba(43,38,32,.08)'};
+const DARK={canvas:'#110F0C',background:'#1B1814',card:'#211D18',muted:'#26221C',foreground:'#EFE8DA','muted-foreground':'#A89F90',border:'#36302A',input:'#776D5E',primary:'#9DB75A','primary-foreground':'#1B1814','primary-subtle':'#2A3016','primary-text':'#B8CE7E',ring:'#9DB75A',highlight:'#E3B23C','highlight-foreground':'#2B2620',destructive:'#F08A6E','destructive-foreground':'#1B1814','destructive-subtle':'#33201A',skeleton:'#2C2721',overlay:'rgba(0,0,0,.6)','popover-shadow':'0 12px 32px rgba(0,0,0,.5),0 2px 6px rgba(0,0,0,.35)'};
+const TOKEN_USE={background:'Page',card:'Cards, dialogs',muted:'Sidebar, table head',foreground:'Text','muted-foreground':'Secondary text',border:'Hairlines',input:'Input borders',primary:'Olive: actions, passing bars',
+'primary-foreground':'Text on accent','primary-subtle':'Best-value row','primary-text':'Links, accent text',highlight:'Best-value row and badge only','highlight-foreground':'Text on highlight',destructive:'Rust: errors, delete','destructive-subtle':'Error surfaces',skeleton:'Loading'};
+const STATES={
+  signin:[['empty','Empty'],['loading','Loading'],['error','Error']],
+  invite:[['new','New user'],['existing','Existing account'],['loading','Loading'],['error','Expired']],
+  projects:[['populated','Populated'],['empty','Empty'],['loading','Loading'],['error','Error']],
+  dataset:[['preview','Preview'],['empty','Empty'],['loading','Loading'],['error','Error']],
+  compare:[['results','Results'],['empty','Empty'],['loading','Running'],['error','Partial failure']],
+  reauth:[['default','Default'],['loading','Loading'],['error','Error']],
+  destroy:[['default','Default'],['loading','Loading'],['error','Error']],
+};
+const RUNS=[
+  {model:'claude-sonnet-4.5',prompt:'v2',q:94.2,cost:5.10,p50:2.4,p95:5.1},
+  {model:'gpt-5',prompt:'v2',q:93.1,cost:4.80,p50:2.9,p95:6.4},
+  {model:'claude-sonnet-4.5',prompt:'v1',q:91.0,cost:4.95,p50:2.3,p95:4.9},
+  {model:'gpt-5-mini',prompt:'v2',q:89.6,cost:0.92,p50:1.6,p95:3.8},
+  {model:'gemini-2.5-flash',prompt:'v2',q:88.4,cost:0.42,p50:1.1,p95:2.6},
+  {model:'claude-haiku-4.5',prompt:'v2',q:87.9,cost:1.20,p50:0.9,p95:2.0},
+  {model:'gpt-5-mini',prompt:'v1',q:86.2,cost:0.90,p50:1.5,p95:3.6},
+  {model:'gemini-2.5-flash',prompt:'v1',q:84.1,cost:0.40,p50:1.0,p95:2.5},
+  {model:'llama-3.3-70b',prompt:'v2',q:82.7,cost:0.66,p50:1.4,p95:3.9},
+  {model:'mistral-small-3.2',prompt:'v2',q:76.3,cost:0.18,p50:0.8,p95:1.9},
+];
+const FAILED={'llama-3.3-70b':'Rate limited by provider after 3 retries on 212 rows','mistral-small-3.2':'Timed out after 60 s on 41 rows'};
+const PROGRESS=[100,100,100,86,74,61,40,22,0,0];
+const PROJECTS=[
+  {name:'Support triage',dataset:'support_tickets_q3.csv · 2,481 rows',run:'Run #14 · finished',best:'gemini-2.5-flash · v2',thr:'85%',upd:'12 min ago'},
+  {name:'Release notes summarizer',dataset:'changelog_pairs.jsonl · 640 rows',run:'Run #6 · finished',best:'claude-haiku-4.5 · v1',thr:'80%',upd:'Yesterday'},
+  {name:'SQL from questions',dataset:'nl2sql_eval.jsonl · 1,150 rows',run:'Run #9 · running, 62%',best:'—',thr:'90%',upd:'2 min ago'},
+  {name:'Invoice field extraction',dataset:'invoices_sample.csv · 312 rows',run:'Run #4 · finished',best:'None passes',thr:'95%',upd:'3 days ago'},
+  {name:'Search query rewrite',dataset:'queries_oct.csv · 5,000 rows',run:'Run #3 · failed',best:'—',thr:'85%',upd:'Oct 28'},
+  {name:'Contract clause tagging',dataset:'No dataset yet',run:'No runs',best:'—',thr:'—',upd:'Oct 21'},
+];
+const COLUMNS=[
+  {name:'id',type:'string · ',role:'ID'},
+  {name:'input',type:'text · ',role:'Input'},
+  {name:'expected_category',type:'6 values · ',role:'Expected'},
+  {name:'priority',type:'3 values · ',role:'Metadata'},
+  {name:'locale',type:'string · ',role:'Metadata'},
+];
+const DATA=[
+  ['tkt_10021','I was charged twice for the October invoice and need one refunded','billing','high','en-US'],
+  ['tkt_10022','The export button does nothing on Safari 17','bug','medium','en-GB'],
+  ['tkt_10023','Can I add a second admin to our workspace?','account','low','en-US'],
+  ['tkt_10024','Bitte kündigen Sie mein Abo zum Monatsende','cancellation','medium','de-DE'],
+  ['tkt_10025','API returns 429 even though we are well under the documented limit','bug','high','en-US'],
+  ['tkt_10026','How do I change the billing address on future invoices?','billing','low','en-CA'],
+  ['tkt_10027','SSO login loops back to the sign-in page after Okta redirect','bug','high','en-US'],
+  ['tkt_10028','Feature request: dark mode for the reporting dashboard','feedback','low','en-AU'],
+];
+const UPLOAD_ERRORS=[
+  {row:'214',col:'expected_category',msg:'Empty value. Expected outputs are required for scoring.'},
+  {row:'1,032',col:'metadata',msg:'Not valid JSON: unexpected token at position 18.'},
+  {row:'1,877',col:'input',msg:'41,203 characters; the limit is 32,000.'},
+];
+const fmtCost=c=>'$'+c.toFixed(2);
+
+class Component extends DCLogic {
+  state={theme:null,views:{signin:'empty',invite:'new',projects:'populated',dataset:'preview',compare:'results',reauth:'default',destroy:'default'},
+    threshold:85,promptFilter:'all',hideFailing:false,sortKey:'q',sortDir:'desc',confirmText:''};
+  spinner=React.createElement('span',{'aria-hidden':true,style:{width:14,height:14,boxSizing:'border-box',borderRadius:'50%',border:'2px solid currentColor',borderRightColor:'transparent',display:'inline-block',animation:'ys-spin .7s linear infinite',flex:'none'}});
+  theme(){return this.state.theme??this.props.theme??'light';}
+  applyTheme(){
+    const t=this.theme()==='dark'?DARK:LIGHT, s=document.documentElement.style;
+    Object.entries(t).forEach(([k,v])=>s.setProperty('--'+k,v));
+    s.setProperty('--cell-py',(this.props.density??'compact')==='comfortable'?'12px':'8px');
+    s.setProperty('color-scheme',this.theme());s.background='var(--canvas)';
+  }
+  componentDidMount(){this.applyTheme();}
+  componentDidUpdate(){this.applyTheme();}
+  setView(k,v){this.setState(s=>({views:{...s.views,[k]:v},...(k==='destroy'?{confirmText:v==='default'?'':'support-triage'}:{})}));}
+  seg(active){return {bg:active?'var(--foreground)':'transparent',fg:active?'var(--background)':'var(--muted-foreground)',pressed:active?'true':'false'};}
+  renderVals(){
+    const st=this.state, V=st.views;
+    const tabs={}, is={};
+    Object.entries(STATES).forEach(([k,list])=>{
+      tabs[k]=list.map(([id,label])=>({label,onClick:()=>this.setView(k,id),...this.seg(V[k]===id)}));
+      is[k]={}; list.forEach(([id])=>is[k][id]=V[k]===id);
+      is[k].notLoading=V[k]!=='loading';
+    });
+    is.signin.filled=V.signin!=='empty';
+    is.invite.ready=V.invite==='new'||V.invite==='existing';
+    is.projects.hasHeaderAction=V.projects==='populated'||V.projects==='loading';
+    is.compare.hasRun=V.compare!=='empty';
+    is.compare.done=V.compare==='results'||V.compare==='error';
+    is.destroy.notDefault=V.destroy!=='default';
+
+    // comparison
+    const thr=st.threshold, failed=V.compare==='error'?FAILED:{};
+    let all=RUNS.filter(r=>!failed[r.model]);
+    if(st.promptFilter!=='all') all=all.filter(r=>r.prompt===st.promptFilter);
+    const passing=all.filter(r=>r.q>=thr);
+    const best=passing.slice().sort((a,b)=>a.cost-b.cost)[0];
+    const top=all.slice().sort((a,b)=>b.q-a.q)[0];
+    let rows=st.hideFailing?passing.slice():all.slice();
+    const k=st.sortKey, dir=st.sortDir==='asc'?1:-1;
+    rows.sort((a,b)=>(typeof a[k]==='string'?a[k].localeCompare(b[k]):a[k]-b[k])*dir);
+    const fmt=r=>({...r,qStr:r.q.toFixed(1)+'%',costStr:fmtCost(r.cost),p50Str:r.p50.toFixed(1)+' s',p95Str:r.p95.toFixed(1)+' s'});
+    const displayRows=rows.map(r=>{const pass=r.q>=thr, isBest=r===best; return {...fmt(r),isBest,
+      bg:isBest?'color-mix(in srgb, var(--highlight) 18%, var(--background))':'transparent',weight:isBest?'500':'400',barW:r.q+'%',barColor:pass?'var(--primary)':'var(--muted-foreground)',
+      thrLeft:thr+'%',result:pass?'Pass':'Below',resColor:pass?'var(--foreground)':'var(--muted-foreground)'};});
+    let topNote='';
+    if(best&&top&&top!==best) topNote=`Highest quality is ${top.model} · ${top.prompt} at ${top.q.toFixed(1)}%, for ${fmtCost(top.cost)} per 1k rows (${(top.cost/best.cost).toFixed(1)}× the cost).`;
+    else if(best) topNote='This is also the highest-quality configuration.';
+    else if(top) topNote=`Highest is ${top.model} · ${top.prompt} at ${top.q.toFixed(1)}%. Lower the threshold or try another prompt.`;
+    const keys=['model','prompt','q','cost','p50','p95'], sortBy={}, ind={}, aria={};
+    keys.forEach(key=>{
+      const active=st.sortKey===key;
+      sortBy[key]=()=>this.setState(s=>({sortKey:key,sortDir:s.sortKey===key?(s.sortDir==='asc'?'desc':'asc'):(key==='q'?'desc':'asc')}));
+      ind[key]=active?(st.sortDir==='asc'?'↑':'↓'):'';
+      aria[key]=active?(st.sortDir==='asc'?'ascending':'descending'):'none';
+    });
+    const failedCount=Object.keys(failed).length;
+
+    return {
+      spinner:this.spinner, tabs, is,
+      themeTabs:[['light','Light'],['dark','Dark']].map(([id,label])=>({label,onClick:()=>this.setState({theme:id}),...this.seg(this.theme()===id)})),
+      tokens:Object.keys(TOKEN_USE).map(n=>({name:n,light:LIGHT[n],dark:DARK[n],use:TOKEN_USE[n]})),
+      projects:PROJECTS.map(p=>({...p,runColor:p.run.includes('failed')?'var(--destructive)':(p.run==='No runs'?'var(--muted-foreground)':'var(--foreground)'),bestColor:p.best.includes('·')?'var(--foreground)':'var(--muted-foreground)'})),
+      skeletonRows:['62%','48%','70%','55%','66%','44%'].map((a,i)=>({a,b:['40%','58%','35%','50%','45%','52%'][i]})),
+      columns:COLUMNS.map(c=>({...c,roleColor:c.role==='Input'||c.role==='Expected'?'var(--primary-text)':'var(--muted-foreground)'})),
+      dataRows:DATA.map((d,i)=>({n:i+1,id:d[0],input:d[1],cat:d[2],pri:d[3],loc:d[4]})),
+      uploadErrors:UPLOAD_ERRORS,
+      runTitle:V.compare==='loading'?'Run #15 · running':'Run #14',
+      loadRows:RUNS.map((r,i)=>{const p=PROGRESS[i];return {model:r.model,prompt:r.prompt,pct:p+'%',rows:Math.round(2478*p/100).toLocaleString('en-US')+' / 2,478',status:p===100?'Scoring done':(p===0?'Queued':'Running')};}),
+      rows:displayRows,
+      errRows:Object.entries(failed).map(([model,msg])=>({model,prompt:'v2',msg:'Failed · '+msg})),
+      hasBest:!!best, noBest:!best,
+      best:best?fmt(best):{},
+      topNote, thrLabel:thr+'%', threshold:thr,
+      countLabel:`${rows.length} of ${RUNS.length-failedCount} configurations · ${passing.length} pass`,
+      onThreshold:e=>this.setState({threshold:Number(e.target.value)}),
+      promptTabs:[['all','All'],['v1','v1'],['v2','v2']].map(([id,label])=>({label,onClick:()=>this.setState({promptFilter:id}),...this.seg(st.promptFilter===id)})),
+      hideFailing:st.hideFailing,
+      onHideFailing:e=>this.setState({hideFailing:e.target.checked}),
+      sortBy, ind, aria,
+      confirmText:st.confirmText,
+      onConfirmText:e=>this.setState({confirmText:e.target.value}),
+      destroyDisabled:V.destroy==='error'?false:st.confirmText!=='support-triage',
+      destroyBg:st.confirmText==='support-triage'?'var(--destructive)':'var(--muted)',
+      destroyFg:st.confirmText==='support-triage'?'var(--destructive-foreground)':'var(--muted-foreground)',
+    };
+  }
+}
+</script>
+</body>
+</html>
