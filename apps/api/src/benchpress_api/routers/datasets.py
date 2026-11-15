@@ -19,7 +19,7 @@ from benchpress_api.db import DbSession
 from benchpress_api.errors import BodyTimeout, InvalidDataset, PayloadTooLarge
 from benchpress_api.models import Dataset
 from benchpress_api.org_access import MemberContext
-from benchpress_api.security.in_flight import Slots
+from benchpress_api.security.in_flight import InFlight, Slots
 from benchpress_api.services import datasets
 from benchpress_api.services.datasets import Scalar
 from benchpress_api.settings import Settings
@@ -125,8 +125,18 @@ def get_upload_slots(request: Request) -> Slots:
     return cast(Slots, request.app.state.upload_slots)
 
 
-async def upload_slot(slots: Annotated[Slots, Depends(get_upload_slots)]) -> AsyncIterator[None]:
-    with slots.hold():
+def get_uploads_per_user(request: Request) -> InFlight:
+    return cast(InFlight, request.app.state.uploads_per_user)
+
+
+async def upload_slot(
+    current: CsrfProtectedSession,
+    slots: Annotated[Slots, Depends(get_upload_slots)],
+    per_user: Annotated[InFlight, Depends(get_uploads_per_user)],
+) -> AsyncIterator[None]:
+    """One upload at a time per user, and at most the process's slots overall: both
+    503 uploads_busy (second security review of PR #12, M-A)."""
+    with per_user.hold(current.user.user_id.bytes), slots.hold():
         yield
 
 

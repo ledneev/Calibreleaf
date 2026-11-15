@@ -11,19 +11,20 @@ from contextlib import contextmanager
 
 import anyio
 
-from benchpress_api.errors import HashingBusy, UploadsBusy
+from benchpress_api.errors import HashingBusy, RetryLater, UploadsBusy
 
 
 class InFlight:
-    def __init__(self, retry_after: int = 1) -> None:
+    def __init__(self, retry_after: int = 1, busy: type[RetryLater] = HashingBusy) -> None:
         self._keys: set[bytes] = set()
         self._retry_after = retry_after
+        self._busy = busy
 
     @contextmanager
     def hold(self, key: bytes) -> Generator[None]:
-        """Raises `HashingBusy` (503 + Retry-After) if the key is already held."""
+        """Raises `busy` (503 + Retry-After) if the key is already held."""
         if key in self._keys:
-            raise HashingBusy(self._retry_after)
+            raise self._busy(self._retry_after)
         self._keys.add(key)
         try:
             yield

@@ -512,3 +512,50 @@ async def test_a_body_that_arrives_too_slowly_is_408(
 
     assert response.status_code == 408
     assert response.json() == {"error": {"code": "body_timeout"}}
+
+
+async def test_one_upload_at_a_time_per_user(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    bare_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Second security review of PR #12, M-A: the process slots are shared by every
+    # tenant, so one account must not take them all.
+    alice = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, alice)
+    carol = await sign_in(other_client, "carol@example.com")
+    bare_client.cookies = client.cookies  # a second connection of alice's session
+    reading, release = anyio.Event(), anyio.Event()
+    original = datasets_router.read_body
+
+    async def first_waits(request: Request, limit: int) -> bytes:
+        if not reading.is_set():
+            reading.set()
+            await release.wait()
+        return await original(request, limit)
+
+    monkeypatch.setattr(datasets_router, "read_body", first_waits)
+    first: list[Response] = []
+    outcomes: dict[str, Response] = {}
+
+    async def run_first() -> None:
+        first.append(await upload(client, everyone, alice, project, name="First"))
+
+    with anyio.fail_after(20):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(run_first)
+            await reading.wait()
+            outcomes["alice again"] = await bare_client.post(
+                org(everyone, "projects", project, "datasets"),
+                json={"name": "Second", "items": ITEMS},
+                headers={**alice, "Sec-Fetch-Site": "same-origin"},
+            )
+            outcomes["carol"] = await upload(other_client, everyone, carol, project, name="Carol's")
+            release.set()
+
+    assert outcomes["alice again"].status_code == 503
+    assert outcomes["alice again"].json() == {"error": {"code": "uploads_busy"}}
+    assert outcomes["carol"].status_code == 201
+    assert first[0].status_code == 201

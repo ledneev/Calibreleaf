@@ -12,6 +12,7 @@ from benchpress_api.db import (
     create_engine,
     create_session_factory,
 )
+from benchpress_api.errors import UploadsBusy
 from benchpress_api.routers import auth as auth_router
 from benchpress_api.routers import datasets as datasets_router
 from benchpress_api.routers import invitations as invitations_router
@@ -70,6 +71,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # One password hash per invitation token at a time (accept-new).
     app.state.invitation_hashing = InFlight()
     app.state.upload_slots = Slots(app_settings.dataset_max_concurrent_uploads)
+    # One upload at a time per user, so one account cannot take every slot.
+    app.state.uploads_per_user = InFlight(retry_after=5, busy=UploadsBusy)
     http_errors.install(app)
     app.add_middleware(FetchMetadataMiddleware, allowed_origin=app_settings.allowed_origin)
     # Added last, so it runs first: every later layer sees the real client address.
