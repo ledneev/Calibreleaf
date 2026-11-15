@@ -126,7 +126,7 @@ def check_column_name(value: str) -> str:
     Dataset items are checked by hand, not by pydantic, so that a large invalid upload
     fails at its first problem instead of collecting one error per value.
     """
-    value = _visible_name(value).strip()
+    value = _visible_name(unicodedata.normalize("NFC", value).strip())
     if not value:
         raise ValueError("column name must not be empty")
     return _bounded(value, max_chars=100, max_bytes=300)

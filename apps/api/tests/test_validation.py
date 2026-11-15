@@ -95,3 +95,17 @@ def test_description_length_is_checked_after_normalization_and_in_bytes() -> Non
     assert refused(EXPANDS * 700)  # 2100 code points after NFC
     assert refused(WIDE * 1501)  # 6004 bytes
     assert not refused(CJK * 2000)  # 6000 bytes
+
+
+ACCENT = chr(0x0301)  # COMBINING ACUTE ACCENT
+
+
+@pytest.mark.parametrize(
+    "value", [" " + ACCENT, ACCENT + " ", ACCENT + chr(0x3000), chr(0x3000) + ACCENT]
+)
+def test_column_name_is_trimmed_before_it_is_checked(value: str) -> None:
+    # Third security review of PR #12, L1: trimming after the check left a column whose
+    # name is a lone floating accent.
+    assert _refused_as_column(value)
+    assert _refused_as_name(value)
+
