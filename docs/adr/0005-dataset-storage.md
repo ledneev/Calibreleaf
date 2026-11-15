@@ -81,11 +81,14 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
   description needs at least one visible character. Descriptions also differ from names
   in three ways (fourth security review of PR #12): unassigned (Cn) code points are
   allowed, so emoji newer than Python's Unicode version (Emoji 16 on Python 3.13) can be
-  typed; tag characters and U+FE0E are allowed (subdivision flags, text-style emoji); and
+  typed; tag characters are allowed only inside a flag sequence (black flag, 1-6 tag
+  letters or digits, cancel tag: subdivision flags), because tags elsewhere would carry
+  invisible ASCII text; U+FE0E is allowed (text-style emoji); and
   up to 8 combining marks in a row are allowed (Biblical Hebrew and Quranic Arabic put 5
   on a letter). Names keep refusing Cn and keep the limit of 4, so liturgical spellings
-  and new emoji are refused in names: a known limitation. ZWNJ/ZWJ never end a run of
-  marks.
+  and new emoji are refused in names: a known limitation. ZWNJ, ZWJ and tags never end
+  a run of marks, and an unassigned code point counts as a mark (some are marks in newer
+  Unicode) and not as a visible character (fifth security review of PR #12).
 - Upload is `POST .../projects/{id}/datasets` with `{name, items}` as JSON (revision
   2026-11-15, two security reviews of PR #12; the first version read the body before
   the membership check):
