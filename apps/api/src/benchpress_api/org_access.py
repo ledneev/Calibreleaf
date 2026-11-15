@@ -24,9 +24,9 @@ from benchpress_api.tenancy import (
 
 # Every membership-checking dependency, so the route-table test can recognise them.
 MEMBERSHIP_CHECKS: set[Callable[..., Awaitable[object]]] = set()
-# The pre-checks among them: their routes must call `enter_checked` before tenant data
-# (tests/test_org_access.py checks the source of every such route).
-PRECHECKS: set[Callable[..., Awaitable[object]]] = set()
+# The pre-checks among them, with their role: their routes must call `enter_checked` with
+# that role before tenant data (tests/test_org_access.py checks every such route's code).
+PRECHECKS: dict[Callable[..., Awaitable[object]], Role] = {}
 
 
 async def enter_checked(
@@ -83,7 +83,7 @@ def precheck_member(
 
     dependency.__name__ = f"precheck_{min_role.value}"
     MEMBERSHIP_CHECKS.add(dependency)
-    PRECHECKS.add(dependency)
+    PRECHECKS[dependency] = min_role
     return dependency
 
 
