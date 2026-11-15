@@ -109,3 +109,49 @@ def test_column_name_is_trimmed_before_it_is_checked(value: str) -> None:
     assert _refused_as_column(value)
     assert _refused_as_name(value)
 
+
+def _text(*codes: int) -> str:
+    return "".join(map(chr, codes))
+
+
+# Real text with combining marks: the "at most 4 in a row" rule must let it through.
+REAL_SAMPLES = {
+    # Hebrew with niqqud (dagesh + sheva, shin dot + hiriq): "bereshit"
+    "hebrew": _text(0x05D1, 0x05BC, 0x05B0, 0x05E8, 0x05B5, 0x05D0, 0x05E9, 0x05C1, 0x05B4)
+    + _text(0x05D9, 0x05EA),
+    # ... and with a cantillation mark stacked on the same letter (3 marks)
+    "hebrew_cantillation": _text(0x05D1, 0x05BC, 0x05B0, 0x05E8, 0x05B5, 0x05D0)
+    + _text(0x05E9, 0x05C1, 0x05B4, 0x0596, 0x05D9, 0x05EA),
+    "hindi": _text(0x0915, 0x094D, 0x0937, 0x0924, 0x094D, 0x0930, 0x093F, 0x092F),
+    "hindi_2": _text(0x0939, 0x093F, 0x0928, 0x094D, 0x0926, 0x0940),
+    "tamil": _text(0x0BA4, 0x0BAE, 0x0BBF, 0x0BB4, 0x0BCD),
+    "thai": _text(0x0E19, 0x0E49, 0x0E33, 0x0E17, 0x0E35, 0x0E48),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REAL_SAMPLES))
+def test_real_text_with_combining_marks_passes(name: str) -> None:
+    value = REAL_SAMPLES[name]
+    assert not _refused_as_name(value), name
+    assert not _refused_as_column(value), name
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        chr(0x1D159),  # MUSICAL SYMBOL NULL NOTEHEAD: So, renders as nothing
+        chr(0xE000),  # private use (Co)
+        chr(0x0378),  # unassigned (Cn) in Unicode 15.1
+        "Alpha" + chr(0xF8FF),  # private use inside a name
+        "x" + ACCENT * 5,  # "zalgo": 5 marks in a row ("x" has no precomposed form)
+        "a" + ACCENT * 199,
+    ],
+)
+def test_blank_private_unassigned_and_stacked_marks_are_refused(value: str) -> None:
+    # Third security review of PR #12, L2.
+    assert _refused_as_name(value)
+    assert _refused_as_column(value)
+
+
+def test_four_combining_marks_in_a_row_are_allowed() -> None:
+    assert not _refused_as_name("x" + _text(0x0301, 0x0302, 0x0303, 0x0304))

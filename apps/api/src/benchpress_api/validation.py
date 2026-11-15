@@ -23,11 +23,20 @@ from pydantic import AfterValidator, StringConstraints
 from benchpress_api.repositories.users import normalize_email
 from benchpress_api.security.unicode_tables import is_default_ignorable
 
-_FORBIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+# Cc control, Cf format, Zl/Zp separators, Co private use, Cn unassigned. Cn follows the
+# Unicode version of this Python's unicodedata (15.1.0 on 3.13): characters added later
+# are refused until Python is upgraded (ADR-0005).
+_FORBIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn"})
 # Visible-class symbols that display as nothing and are not default-ignorable (security
 # review of PR #12, L2). U+3164 is default-ignorable; kept here as the reviewed example.
-_BLANK = frozenset({"\u3164", "\u2800"})  # Hangul filler, Braille pattern blank
+# Hangul filler, Braille pattern blank, musical symbol null notehead (So, blank in
+# common fonts; third security review of PR #12, L2).
+_BLANK = frozenset(map(chr, (0x3164, 0x2800, 0x1D159)))
 _COMBINING = frozenset({"Mn", "Me"})
+# At most this many combining marks in a row: real text (Hebrew with niqqud and
+# cantillation, Hindi, Tamil, Thai; tests/test_validation.py) stays under it, stacked
+# "zalgo" marks that spill over neighbouring lines do not. Tibetan stacks not checked.
+_MAX_COMBINING_RUN = 4
 
 
 def _visible(value: str, allowed: str = "") -> str:
@@ -42,6 +51,11 @@ def _visible(value: str, allowed: str = "") -> str:
             or is_default_ignorable(c)
         ):
             raise ValueError("contains control, invisible or blank characters")
+    run = 0
+    for c in value:
+        run = run + 1 if unicodedata.category(c) in _COMBINING else 0
+        if run > _MAX_COMBINING_RUN:
+            raise ValueError("too many combining marks in a row")
     return value
 
 

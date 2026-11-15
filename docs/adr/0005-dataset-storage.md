@@ -66,6 +66,11 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
   Default_Ignorable_Code_Point set (a table generated from DerivedCoreProperties of the
   Unicode version of Python's `unicodedata`, 15.1.0 for Python 3.13) and U+2800; a name
   must contain at least one character that is not a combining mark (Mn, Me).
+- Also refused (third security review of PR #12): private use (Co) and unassigned (Cn)
+  code points, U+1D159, and more than 4 combining marks in a row. Cn follows the Unicode
+  version of Python's unicodedata: characters added in later Unicode versions are refused
+  until Python is upgraded. The limit of 4 is tested on Hebrew with niqqud and
+  cantillation, Hindi, Tamil and Thai; Tibetan stacks are not checked (known limitation).
 - Known limitation: ZWNJ (U+200C), ZWJ (U+200D) and the emoji variation selector
   U+FE0F are refused in names and column names, although Persian and several Indic
   scripts need ZWNJ/ZWJ and emoji sequences use ZWJ and U+FE0F. Allowing them means
