@@ -392,3 +392,20 @@ async def test_uploads_beyond_the_slots_are_refused_before_reading(
     assert second[0].headers["Retry-After"] == "5"
     assert len(reads) == 1  # the refused upload was not read
     assert first[0].status_code == 201
+
+
+async def test_deep_nesting_is_a_422_not_a_500(everyone: World, client: AsyncClient) -> None:
+    # Security review of PR #12, M1: json.loads raises RecursionError, not ValueError,
+    # and a few KB of brackets gave an unhandled 500.
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, headers)
+    deep = b'{"name": "n", "items": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+
+    response = await client.post(
+        org(everyone, "projects", project, "datasets"),
+        content=deep,
+        headers={**headers, "Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"error": {"code": "invalid_dataset", "reason": "too_deep"}}

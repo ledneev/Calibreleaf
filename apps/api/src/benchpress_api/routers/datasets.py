@@ -105,6 +105,8 @@ def parse_upload(body: bytes, settings: Settings) -> ParsedUpload:
         document: Any = json.loads(body, parse_constant=_no_constants)
     except ValueError:  # includes invalid UTF-8
         raise InvalidDataset("not_json") from None
+    except RecursionError:  # not a ValueError: deeply nested arrays or objects
+        raise InvalidDataset("too_deep") from None
     if not isinstance(document, dict):
         raise InvalidDataset("not_an_object")
     fields = cast(dict[str, object], document)
