@@ -29,6 +29,9 @@ pnpm --filter web dev               # http://localhost:5173
 proxy-header handling, and the app applies `X-Forwarded-For` itself from
 `BENCHPRESS_FORWARDED_ALLOW_IPS` (ADR-0004).
 
+Memory: give each API process a limit of 1.5 GiB (two concurrent worst-case dataset
+uploads plus password hashing; measured in ADR-0005).
+
 There is no sign-up: the first account is created on the server with `create-owner`
 (the password is never accepted in argv; `--password-stdin` reads it from stdin for
 scripts). An e-mail that already has an account is an error and nothing is changed.

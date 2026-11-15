@@ -68,7 +68,8 @@ class Settings(BaseSettings):
     dataset_max_columns: int = Field(default=100, ge=1)
     dataset_max_value_chars: int = Field(default=65_536, ge=1)
     # Uploads read and parsed at once per process; bounds memory and the pooled
-    # connections held while bodies arrive. Others get 503 uploads_busy.
+    # connections held while bodies arrive. Others get 503 uploads_busy. Measured worst
+    # case ~306 MB per upload at the 10 MB limit: see ADR-0005 before raising it.
     dataset_max_concurrent_uploads: int = Field(default=2, ge=1)
 
     # The single origin the SPA and API are served from (ADR-0004, "Cookie и деплой").

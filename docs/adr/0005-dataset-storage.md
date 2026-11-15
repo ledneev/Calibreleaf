@@ -21,6 +21,25 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
   `FORCE ROW LEVEL SECURITY`; foreign key checks are not filtered by policies, so the
   composite keys reject cross-organization references (tests in `test_rls_datasets.py`).
 
+- Memory per upload, measured 2026-11-15 (revision after the security review of PR #12):
+  peak working set of a process that reads a 10 MB body, decodes and checks it and builds
+  the insert parameters, above its baseline (app imported, body in memory: ~92 MB).
+  Windows, Python 3.13, one case per process; the database write is not included.
+
+  | Body (10 MB unless noted) | Outcome | Peak above baseline | Time |
+  |---|---|---|---|
+  | ~1.2M items `{"a":[]}` | 422 too_many_rows | 306 MB | 0.36 s |
+  | ~3.5M items `{}` | 422 too_many_rows | 274 MB | 0.19 s |
+  | ~1.3M items `{"a":1}` | 422 too_many_rows | 262 MB | 0.22 s |
+  | one item, ~1M distinct keys | 422 too_many_columns | 116 MB | 0.28 s |
+  | 10 000 rows x 100 columns (8.6 MB) | valid | 66 MB | 0.34 s |
+  | 150 values of 64 KB (9.4 MB) | valid | 19 MB | 0.03 s |
+  | nesting ~5M levels deep | 422 too_deep | 11 MB | 0.00 s |
+
+  The worst cases are invalid bodies of many tiny objects: `json.loads` builds them all
+  before the row count can be checked. Before the fix the same 10 MB body made pydantic
+  allocate over 1 GB and abort the process.
+
 ## Options
 1. **One Postgres row per item, `data jsonb` (chosen).** Same transaction, backup and RLS
    as the rest of the tenant data; paging is an indexed range on `(dataset_id, idx)`.
@@ -61,7 +80,17 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
 ## Consequences
 - Items are inserted with one `executemany` in the request transaction, so the
   transaction grows with the dataset; the limits keep it bounded. Upload time at the
-  limits has not been measured yet: do it before raising them.
+  limits including the database write has not been measured yet: do it before raising
+  them.
+- Uploads run at most `dataset_max_concurrent_uploads` at once per process (default 2;
+  503 `uploads_busy` otherwise), after session, CSRF and membership checks. Each one holds
+  a pooled connection while its body arrives, so the slots also bound that.
+- Memory: one API process needs about 92 MB at rest, up to 2 x 306 MB for two worst-case
+  uploads, and 4 x 64 MiB for password hashing (`hash_concurrency` x
+  `argon2_memory_cost`), about 0.95 GB in total. Give each API process (container) a
+  memory limit of 1.5 GiB, which leaves headroom for other requests. Raising the slots,
+  the hashing concurrency or the body limit means recomputing this. There is no API
+  container yet (the API runs from `uv` locally); the deployment ADR must set the limit.
 - Stage 2 run results can reference items by `(dataset_id, idx)`.
 - Raising the limits is a settings change; storing files larger than a few tens of MB is
   a new decision (option 3), not a settings change.
