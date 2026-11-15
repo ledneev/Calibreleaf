@@ -71,13 +71,19 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
   scripts need ZWNJ/ZWJ and emoji sequences use ZWJ and U+FE0F. Allowing them means
   allowing invisible differences between names; revisit if those users appear. Values
   inside items are not restricted this way.
-- Upload is `POST .../projects/{id}/datasets` with `{name, items}` as JSON. Session,
-  CSRF, membership and an upload slot are checked first, so a non-member or a busy server
-  never gets the body read; then the body is read with its size checked by
-  `Content-Length` and by the bytes actually read, before parsing (revision 2026-11-15:
-  the first version read the body before the membership check). Items are checked by
-  hand, stopping at the first problem, with the row count checked before any item;
-  decoding and checking run in a worker thread.
+- Upload is `POST .../projects/{id}/datasets` with `{name, items}` as JSON (revision
+  2026-11-15, two security reviews of PR #12; the first version read the body before
+  the membership check):
+  1. session and CSRF; membership pre-checked in a short transaction of its own, so no
+     pooled connection is held from here on; an upload slot (one per user, at most
+     `dataset_max_concurrent_uploads` per process). A non-member or a busy server never
+     gets the body read.
+  2. the body is read with its size checked by `Content-Length` and by the bytes actually
+     read, and must arrive within `dataset_body_timeout` (60 s; 408 `body_timeout`).
+  3. decoding and checking run in a worker thread; items are checked by hand, stopping
+     at the first problem, with the row count checked before any item.
+  4. the write transaction starts with a second membership check (a member removed
+     meanwhile gets 404), then inserts.
 - Limits, all in `Settings` and therefore configurable: body 10 MB, 10 000 rows,
   100 columns, 65 536 characters per value. Breaking one gives
   `422 invalid_dataset` with a `reason`; an oversized body gives `413 payload_too_large`.
@@ -97,9 +103,11 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
   transaction grows with the dataset; the limits keep it bounded. Upload time at the
   limits including the database write has not been measured yet: do it before raising
   them.
-- Uploads run at most `dataset_max_concurrent_uploads` at once per process (default 2;
-  503 `uploads_busy` otherwise), after session, CSRF and membership checks. Each one holds
-  a pooled connection while its body arrives, so the slots also bound that.
+- Uploads run at most `dataset_max_concurrent_uploads` at once per process (default 2)
+  and one at a time per user; otherwise 503 `uploads_busy`. No pooled connection or
+  transaction is held while a body arrives; a slow client holds only its slot, for at
+  most `dataset_body_timeout`. Whether a reverse proxy buffers bodies in front of the API
+  is a question for the deployment ADR.
 - Memory: one API process needs about 92 MB at rest, up to 2 x 306 MB for two worst-case
   uploads, and 4 x 64 MiB for password hashing (`hash_concurrency` x
   `argon2_memory_cost`), about 0.95 GB in total. Give each API process (container) a
