@@ -1,6 +1,6 @@
 # ADR-0005: Dataset storage
 
-Status: proposed
+Status: accepted (by the project owner, 2026-11-15, after three security reviews)
 Date: 2026-11-10 (facts checked against PostgreSQL 18 and Python 3.13 on this date)
 
 ## Context
