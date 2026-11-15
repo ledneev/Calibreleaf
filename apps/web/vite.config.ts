@@ -13,5 +13,8 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test-setup.ts"],
+    // Without this Vitest returns an empty string for CSS, even for `?raw` imports, and the
+    // token tests would read nothing.
+    css: { include: [/[\\/]src[\\/].*\.css(?:\?|$)/] },
   },
 });

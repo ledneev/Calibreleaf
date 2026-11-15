@@ -48,6 +48,8 @@ product decision, the product decision wins.
 | User's full name on the invitation form and in the sidebar | Users are identified by e-mail; avatars use initials of the e-mail local part | ADR-0006 |
 | Density switch (compact / comfortable) | Compact only | ADR-0006 |
 | Theme switch in the page header | Follows the system; `data-theme` on `<html>` overrides; the user-facing switch is decided at step e | ADR-0006 |
+| `--canvas` (backdrop behind the artboards) | Not a product token; pages use `--background` | design tool only |
+| Dark popover shadow `0 12px 32px`, `0 2px 6px` | One geometry for both themes (`0 10px 30px`, `0 2px 6px`), only the shadow colors differ per theme, so every token is a single `light-dark()` | `tokens.css` |
 
 Not implemented (product behaviour not decided): single sign-on, the ⌘K search, "Start from a
 sample dataset", the status page link, the "Models and keys" section, and the run columns of
