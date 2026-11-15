@@ -60,10 +60,13 @@ endpoints. Wait for approval if anything about permissions is ambiguous.
   HTTPException in services.
 - Input validated with Pydantic; reuse `validation.py`: `DisplayName` (names, no line
   breaks), `Description` (free text with line breaks), `Email`, `ColumnName`.
-- Large request bodies: read them in a dependency with a size cap (Content-Length and the
-  bytes read), declared BEFORE `MemberContext` in the handler signature, so a slow upload
-  holds no pooled connection (`routers/datasets.py` `read_upload`, and its route-order test).
-  Describe such a body in OpenAPI with `openapi_extra` so the client gets the type.
+- Large request bodies (pattern: `routers/datasets.py` `upload_dataset`): take the raw
+  `Request`; let session, CSRF, membership and a concurrency slot (`security/in_flight.Slots`)
+  run first, so a non-member or a busy server never gets the body read; then read it with
+  a size cap (Content-Length and the bytes read), parse it in a worker thread, and check
+  large collections by hand, stopping at the first problem (never let pydantic collect one
+  error per element of a big body). Measure peak memory at the limits (ADR-0005) before
+  choosing the slot count. Describe the body in OpenAPI with `openapi_extra`.
 - Routes live under `/api/orgs/{org_id}/...` and take `MemberContext` / `AdminContext` /
   `OwnerContext` from `org_access.py` (built on `require_member(Role.X)`); non-members get 404.
   Unsafe methods take `CsrfProtectedSession` (`auth.py`). `tests/test_routes.py` enforces

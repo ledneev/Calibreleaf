@@ -60,9 +60,13 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
   characters) to scalars (string, number, boolean, null). Nested values are rejected for
   now. `columns` is the union of keys in first-seen order. CSV is parsed by the browser
   into this shape.
-- Upload is `POST .../projects/{id}/datasets` with `{name, items}` as JSON. The body size
-  is checked before parsing, by `Content-Length` and by the bytes actually read, and the
-  body is read before the membership check, so a slow upload holds no pooled connection.
+- Upload is `POST .../projects/{id}/datasets` with `{name, items}` as JSON. Session,
+  CSRF, membership and an upload slot are checked first, so a non-member or a busy server
+  never gets the body read; then the body is read with its size checked by
+  `Content-Length` and by the bytes actually read, before parsing (revision 2026-11-15:
+  the first version read the body before the membership check). Items are checked by
+  hand, stopping at the first problem, with the row count checked before any item;
+  decoding and checking run in a worker thread.
 - Limits, all in `Settings` and therefore configurable: body 10 MB, 10 000 rows,
   100 columns, 65 536 characters per value. Breaking one gives
   `422 invalid_dataset` with a `reason`; an oversized body gives `413 payload_too_large`.
