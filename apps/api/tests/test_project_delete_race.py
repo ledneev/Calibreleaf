@@ -115,7 +115,7 @@ async def test_upload_into_a_project_deleted_meanwhile_is_404(
         db: AsyncSession, ctx: OrgContext, pid: uuid.UUID
     ) -> Project:
         project = await original(db, ctx, pid)
-        if not deleted:  # projects.delete calls get too: only the upload's call deletes
+        if not deleted:  # once: the patch must not fire again for later reads
             deleted.append(pid)
             async with app_sessions() as s, s.begin():  # committed before the insert
                 await projects.delete(s, await _ctx(s, world.alice, world), pid)

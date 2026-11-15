@@ -11,12 +11,15 @@ from typing import Any, cast
 import anyio
 import pytest
 from fastapi import FastAPI, Request
+from fastapi.routing import APIRoute, iter_route_contexts
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import delete, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from benchpress_api.main import create_app
 from benchpress_api.models import Dataset, Membership
 from benchpress_api.routers import datasets as datasets_router
+from benchpress_api.settings import Settings
 
 from world import World, set_role, sign_in
 
@@ -693,3 +696,15 @@ async def test_the_upload_slot_is_released_after_every_failure(
             assert status == expected[case], case
             after = await upload(client, alice, headers, project, name=f"after {case}")
             assert after.status_code == 201, f"slot not released after {case}: {after.text}"
+
+
+def test_the_upload_route_declares_no_body_parameter() -> None:
+    # Second security review of PR #12, L-D: a pydantic body parameter would make FastAPI
+    # read and parse the body BEFORE the dependencies (session, membership, slot), and
+    # the read_body spy in the tests above would not notice.
+    (route,) = [
+        ctx.original_route
+        for ctx in iter_route_contexts(create_app(Settings(environment="dev")).routes)
+        if isinstance(ctx.original_route, APIRoute) and ctx.name == "upload_dataset"
+    ]
+    assert route.dependant.body_params == []
