@@ -29,6 +29,16 @@ pnpm --filter web dev               # http://localhost:5173
 proxy-header handling, and the app applies `X-Forwarded-For` itself from
 `BENCHPRESS_FORWARDED_ALLOW_IPS` (ADR-0004).
 
+Dataset uploads (product limit): at most `BENCHPRESS_DATASET_MAX_CONCURRENT_UPLOADS`
+per API process (default 2), one at a time per user, and per organization at most
+max(1, slots - 1), configurable with `BENCHPRESS_DATASET_MAX_CONCURRENT_UPLOADS_PER_ORG`.
+With the defaults, while one member of an organization uploads, a second member of the
+same organization gets 503 `uploads_busy` and retries; other organizations are not
+affected. An upload body must arrive within 60 s.
+
+Memory: give each API process a limit of 1.5 GiB (two concurrent worst-case dataset
+uploads plus password hashing; measured in ADR-0005).
+
 There is no sign-up: the first account is created on the server with `create-owner`
 (the password is never accepted in argv; `--password-stdin` reads it from stdin for
 scripts). An e-mail that already has an account is an error and nothing is changed.

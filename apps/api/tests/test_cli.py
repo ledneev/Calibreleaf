@@ -145,7 +145,7 @@ async def test_weak_password_is_rejected(
         ("a@b.c", "   ", "org_name"),
         ("a@b.c", "Acme\x00", "org_name"),
         ("a@b.c", "Acme\nInc", "org_name"),
-        ("a@b.c", "‮emcA", "org_name"),
+        ("a@b.c", "\u202eemcA", "org_name"),
     ],
 )
 async def test_invalid_input_is_rejected_before_any_change(

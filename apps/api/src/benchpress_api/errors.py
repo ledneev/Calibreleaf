@@ -34,6 +34,18 @@ class InvitationEmailMismatch(Conflict):
     code = "invitation_email_mismatch"
 
 
+class NameTaken(Conflict):
+    """Another item with this name (ignoring case) exists where names must be unique."""
+
+    code = "name_taken"
+
+
+class ProjectHasForeignDatasets(Conflict):
+    """A member may delete their own project only while it holds no one else's datasets."""
+
+    code = "project_has_foreign_datasets"
+
+
 class LastOwner(Conflict):
     """The change would leave the organization without an owner."""
 
@@ -76,6 +88,28 @@ class CsrfInvalid(DomainError):
     code = "csrf_invalid"
 
 
+class BodyTimeout(DomainError):
+    """The request body did not arrive in time."""
+
+    code = "body_timeout"
+
+
+class PayloadTooLarge(DomainError):
+    """The request body exceeds the limit; detected before it is parsed."""
+
+    code = "payload_too_large"
+
+
+class InvalidDataset(DomainError):
+    """The uploaded dataset breaks a rule; `reason` says which (safe to show)."""
+
+    code = "invalid_dataset"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 class WeakPassword(DomainError):
     """The new password violates the policy; `reason` says which rule (safe to show)."""
 
@@ -98,6 +132,12 @@ class RateLimited(RetryLater):
     """Too many failed logins for this account or IP; wait instead of a hard lockout."""
 
     code = "rate_limited"
+
+
+class UploadsBusy(RetryLater):
+    """All dataset upload slots of this process are in use."""
+
+    code = "uploads_busy"
 
 
 class HashingBusy(RetryLater):

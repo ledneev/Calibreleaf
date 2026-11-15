@@ -12,12 +12,15 @@ from benchpress_api.db import (
     create_engine,
     create_session_factory,
 )
+from benchpress_api.errors import UploadsBusy
 from benchpress_api.routers import auth as auth_router
+from benchpress_api.routers import datasets as datasets_router
 from benchpress_api.routers import invitations as invitations_router
 from benchpress_api.routers import members as members_router
 from benchpress_api.routers import orgs as orgs_router
+from benchpress_api.routers import projects as projects_router
 from benchpress_api.security.csrf import FetchMetadataMiddleware
-from benchpress_api.security.in_flight import InFlight
+from benchpress_api.security.in_flight import InFlight, KeyedSlots, Slots
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.security.rate_limit import RateLimiter
 from benchpress_api.settings import Settings, load_settings
@@ -67,6 +70,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = app_settings
     # One password hash per invitation token at a time (accept-new).
     app.state.invitation_hashing = InFlight()
+    app.state.upload_slots = Slots(app_settings.dataset_max_concurrent_uploads)
+    # One upload at a time per user, so one account cannot take every slot.
+    app.state.uploads_per_user = InFlight(retry_after=5, busy=UploadsBusy)
+    # And at most dataset_uploads_per_org per organization, so no tenant takes all slots.
+    app.state.uploads_per_org = KeyedSlots(app_settings.dataset_uploads_per_org)
     http_errors.install(app)
     app.add_middleware(FetchMetadataMiddleware, allowed_origin=app_settings.allowed_origin)
     # Added last, so it runs first: every later layer sees the real client address.
@@ -82,5 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(invitations_router.router)
     app.include_router(invitations_router.public_router)
     app.include_router(members_router.router)
+    app.include_router(projects_router.router)
+    app.include_router(datasets_router.router)
 
     return app

@@ -65,6 +65,16 @@ export interface CreatedInvitationOut {
   link: string;
 }
 
+export interface DatasetOut {
+  id: string;
+  project_id: string;
+  name: string;
+  row_count: number;
+  columns: string[];
+  created_by: string | null;
+  created_at: string;
+}
+
 export type ValidationErrorCtx = { [key: string]: unknown };
 
 export interface ValidationError {
@@ -101,6 +111,14 @@ export interface InvitationPreview {
   organization: InvitedOrganization;
   role: Role;
   email: string;
+}
+
+export type ItemsPageItemsItem = { [key: string]: string | number | boolean | null };
+
+export interface ItemsPage {
+  dataset: DatasetOut;
+  offset: number;
+  items: ItemsPageItemsItem[];
 }
 
 export interface LoginRequest {
@@ -143,6 +161,29 @@ export interface PasswordRequest {
   password: string;
 }
 
+export interface ProjectIn {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /** @maxLength 2000 */
+  description?: string;
+}
+
+export interface ProjectOut {
+  id: string;
+  name: string;
+  description: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface ProjectPatch {
+  name?: string | null;
+  description?: string | null;
+}
+
 export interface RoleIn {
   role: Role;
 }
@@ -174,6 +215,31 @@ export interface TokenIn {
    */
   token: string;
 }
+
+export type UploadDatasetBodyItemsItem = { [key: string]: string | number | boolean | null };
+
+export type UploadDatasetBody = {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /** @minItems 1 */
+  items: UploadDatasetBodyItemsItem[];
+};
+
+export type ListDatasetItemsParams = {
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
 
 export type healthResponse200 = {
   data: HealthResponse;
@@ -1172,4 +1238,515 @@ export const leaveOrganization = async (
 
   const data: leaveOrganizationResponse["data"] = body ? JSON.parse(body) : undefined;
   return { data, status: res.status, headers: res.headers } as leaveOrganizationResponse;
+};
+
+export type listProjectsResponse200 = {
+  data: ProjectOut[];
+  status: 200;
+};
+
+export type listProjectsResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type listProjectsResponseSuccess = listProjectsResponse200 & {
+  headers: Headers;
+};
+export type listProjectsResponseError = listProjectsResponse422 & {
+  headers: Headers;
+};
+
+export type listProjectsResponse = listProjectsResponseSuccess | listProjectsResponseError;
+
+export const getListProjectsUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}/projects`;
+};
+
+/**
+ * @summary List Projects
+ */
+export const listProjects = async (
+  orgId: string,
+  options?: RequestInit,
+): Promise<listProjectsResponse> => {
+  const res = await fetch(getListProjectsUrl(orgId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listProjectsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as listProjectsResponse;
+};
+
+export type createProjectResponse201 = {
+  data: ProjectOut;
+  status: 201;
+};
+
+export type createProjectResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type createProjectResponseSuccess = createProjectResponse201 & {
+  headers: Headers;
+};
+export type createProjectResponseError = createProjectResponse422 & {
+  headers: Headers;
+};
+
+export type createProjectResponse = createProjectResponseSuccess | createProjectResponseError;
+
+export const getCreateProjectUrl = (orgId: string) => {
+  return `/api/orgs/${orgId}/projects`;
+};
+
+/**
+ * @summary Create Project
+ */
+export const createProject = async (
+  orgId: string,
+  projectIn: ProjectIn,
+  options?: RequestInit,
+): Promise<createProjectResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getCreateProjectUrl(orgId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(projectIn),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: createProjectResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as createProjectResponse;
+};
+
+export type getProjectResponse200 = {
+  data: ProjectOut;
+  status: 200;
+};
+
+export type getProjectResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type getProjectResponseSuccess = getProjectResponse200 & {
+  headers: Headers;
+};
+export type getProjectResponseError = getProjectResponse422 & {
+  headers: Headers;
+};
+
+export type getProjectResponse = getProjectResponseSuccess | getProjectResponseError;
+
+export const getGetProjectUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${orgId}/projects/${projectId}`;
+};
+
+/**
+ * @summary Get Project
+ */
+export const getProject = async (
+  orgId: string,
+  projectId: string,
+  options?: RequestInit,
+): Promise<getProjectResponse> => {
+  const res = await fetch(getGetProjectUrl(orgId, projectId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getProjectResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as getProjectResponse;
+};
+
+export type updateProjectResponse200 = {
+  data: ProjectOut;
+  status: 200;
+};
+
+export type updateProjectResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type updateProjectResponseSuccess = updateProjectResponse200 & {
+  headers: Headers;
+};
+export type updateProjectResponseError = updateProjectResponse422 & {
+  headers: Headers;
+};
+
+export type updateProjectResponse = updateProjectResponseSuccess | updateProjectResponseError;
+
+export const getUpdateProjectUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${orgId}/projects/${projectId}`;
+};
+
+/**
+ * The author or an admin/owner.
+ * @summary Update Project
+ */
+export const updateProject = async (
+  orgId: string,
+  projectId: string,
+  projectPatch: ProjectPatch,
+  options?: RequestInit,
+): Promise<updateProjectResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getUpdateProjectUrl(orgId, projectId), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(projectPatch),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: updateProjectResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as updateProjectResponse;
+};
+
+export type deleteProjectResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type deleteProjectResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type deleteProjectResponseSuccess = deleteProjectResponse204 & {
+  headers: Headers;
+};
+export type deleteProjectResponseError = deleteProjectResponse422 & {
+  headers: Headers;
+};
+
+export type deleteProjectResponse = deleteProjectResponseSuccess | deleteProjectResponseError;
+
+export const getDeleteProjectUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${orgId}/projects/${projectId}`;
+};
+
+/**
+ * The author or an admin/owner.
+ * @summary Delete Project
+ */
+export const deleteProject = async (
+  orgId: string,
+  projectId: string,
+  options?: RequestInit,
+): Promise<deleteProjectResponse> => {
+  const res = await fetch(getDeleteProjectUrl(orgId, projectId), {
+    ...options,
+    method: "DELETE",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: deleteProjectResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as deleteProjectResponse;
+};
+
+export type uploadDatasetResponse201 = {
+  data: DatasetOut;
+  status: 201;
+};
+
+export type uploadDatasetResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type uploadDatasetResponseSuccess = uploadDatasetResponse201 & {
+  headers: Headers;
+};
+export type uploadDatasetResponseError = uploadDatasetResponse422 & {
+  headers: Headers;
+};
+
+export type uploadDatasetResponse = uploadDatasetResponseSuccess | uploadDatasetResponseError;
+
+export const getUploadDatasetUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${orgId}/projects/${projectId}/datasets`;
+};
+
+/**
+ * Members upload; the dataset is immutable afterwards (ADR-0005).
+ *
+ * Session, CSRF, membership and an upload slot come first: a non-member or a busy
+ * server never gets the body read or parsed. Membership is pre-checked in its own
+ * short transaction, so no pooled connection is held while the body arrives; the
+ * write transaction checks membership again before it touches tenant data.
+ * @summary Upload Dataset
+ */
+export const uploadDataset = async (
+  orgId: string,
+  projectId: string,
+  uploadDatasetBody: UploadDatasetBody,
+  options?: RequestInit,
+): Promise<uploadDatasetResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  const res = await fetch(getUploadDatasetUrl(orgId, projectId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(uploadDatasetBody),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: uploadDatasetResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as uploadDatasetResponse;
+};
+
+export type listDatasetsResponse200 = {
+  data: DatasetOut[];
+  status: 200;
+};
+
+export type listDatasetsResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type listDatasetsResponseSuccess = listDatasetsResponse200 & {
+  headers: Headers;
+};
+export type listDatasetsResponseError = listDatasetsResponse422 & {
+  headers: Headers;
+};
+
+export type listDatasetsResponse = listDatasetsResponseSuccess | listDatasetsResponseError;
+
+export const getListDatasetsUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${orgId}/projects/${projectId}/datasets`;
+};
+
+/**
+ * @summary List Datasets
+ */
+export const listDatasets = async (
+  orgId: string,
+  projectId: string,
+  options?: RequestInit,
+): Promise<listDatasetsResponse> => {
+  const res = await fetch(getListDatasetsUrl(orgId, projectId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listDatasetsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as listDatasetsResponse;
+};
+
+export type getDatasetResponse200 = {
+  data: DatasetOut;
+  status: 200;
+};
+
+export type getDatasetResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type getDatasetResponseSuccess = getDatasetResponse200 & {
+  headers: Headers;
+};
+export type getDatasetResponseError = getDatasetResponse422 & {
+  headers: Headers;
+};
+
+export type getDatasetResponse = getDatasetResponseSuccess | getDatasetResponseError;
+
+export const getGetDatasetUrl = (orgId: string, datasetId: string) => {
+  return `/api/orgs/${orgId}/datasets/${datasetId}`;
+};
+
+/**
+ * @summary Get Dataset
+ */
+export const getDataset = async (
+  orgId: string,
+  datasetId: string,
+  options?: RequestInit,
+): Promise<getDatasetResponse> => {
+  const res = await fetch(getGetDatasetUrl(orgId, datasetId), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getDatasetResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as getDatasetResponse;
+};
+
+export type deleteDatasetResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type deleteDatasetResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type deleteDatasetResponseSuccess = deleteDatasetResponse204 & {
+  headers: Headers;
+};
+export type deleteDatasetResponseError = deleteDatasetResponse422 & {
+  headers: Headers;
+};
+
+export type deleteDatasetResponse = deleteDatasetResponseSuccess | deleteDatasetResponseError;
+
+export const getDeleteDatasetUrl = (orgId: string, datasetId: string) => {
+  return `/api/orgs/${orgId}/datasets/${datasetId}`;
+};
+
+/**
+ * The author or an admin/owner.
+ * @summary Delete Dataset
+ */
+export const deleteDataset = async (
+  orgId: string,
+  datasetId: string,
+  options?: RequestInit,
+): Promise<deleteDatasetResponse> => {
+  const res = await fetch(getDeleteDatasetUrl(orgId, datasetId), {
+    ...options,
+    method: "DELETE",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: deleteDatasetResponse["data"] = body ? JSON.parse(body) : undefined;
+  return { data, status: res.status, headers: res.headers } as deleteDatasetResponse;
+};
+
+export type listDatasetItemsResponse200 = {
+  data: ItemsPage;
+  status: 200;
+};
+
+export type listDatasetItemsResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type listDatasetItemsResponseSuccess = listDatasetItemsResponse200 & {
+  headers: Headers;
+};
+export type listDatasetItemsResponseError = listDatasetItemsResponse422 & {
+  headers: Headers;
+};
+
+export type listDatasetItemsResponse =
+  listDatasetItemsResponseSuccess | listDatasetItemsResponseError;
+
+export const getListDatasetItemsUrl = (
+  orgId: string,
+  datasetId: string,
+  params?: ListDatasetItemsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/orgs/${orgId}/datasets/${datasetId}/items?${stringifiedParams}`
+    : `/api/orgs/${orgId}/datasets/${datasetId}/items`;
+};
+
+/**
+ * @summary List Dataset Items
+ */
+export const listDatasetItems = async (
+  orgId: string,
+  datasetId: string,
+  params?: ListDatasetItemsParams,
+  options?: RequestInit,
+): Promise<listDatasetItemsResponse> => {
+  const res = await fetch(getListDatasetItemsUrl(orgId, datasetId, params), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listDatasetItemsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as listDatasetItemsResponse;
 };
