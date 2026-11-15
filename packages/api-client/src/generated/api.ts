@@ -1516,6 +1516,11 @@ export const getUploadDatasetUrl = (orgId: string, projectId: string) => {
 
 /**
  * Members upload; the dataset is immutable afterwards (ADR-0005).
+ *
+ * Session, CSRF, membership and an upload slot come first: a non-member or a busy
+ * server never gets the body read or parsed. The membership check opens the request
+ * transaction, so each upload in progress holds one pooled connection while its body
+ * arrives; the slots bound how many (dataset_max_concurrent_uploads per process).
  * @summary Upload Dataset
  */
 export const uploadDataset = async (

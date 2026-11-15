@@ -21,6 +21,7 @@ from benchpress_api.errors import (
     RateLimited,
     ReauthenticationRequired,
     RetryLater,
+    UploadsBusy,
     WeakPassword,
 )
 
@@ -38,6 +39,7 @@ STATUS_BY_ERROR: tuple[tuple[type[DomainError], int], ...] = (
     (PayloadTooLarge, 413),
     (RateLimited, 429),
     (HashingBusy, 503),
+    (UploadsBusy, 503),
 )
 
 

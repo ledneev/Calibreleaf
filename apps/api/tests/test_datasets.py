@@ -7,14 +7,12 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+import anyio
 import pytest
-from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi import Request
 from httpx import AsyncClient, Response
 
-from benchpress_api.main import create_app
-from benchpress_api.org_access import MEMBERSHIP_CHECKS
-from benchpress_api.routers.datasets import read_upload
-from benchpress_api.settings import Settings
+from benchpress_api.routers import datasets as datasets_router
 
 from world import World, sign_in
 
@@ -283,15 +281,71 @@ async def test_admin_or_owner_deletes_a_project_with_anyones_datasets(
     assert (await client.get(org(everyone, "datasets", dataset["id"]))).status_code == 404
 
 
-def test_upload_body_is_read_before_the_membership_check() -> None:
-    # The membership check opens the request transaction (a pooled connection); a slow
-    # 10 MB upload must not hold one while it arrives.
-    (route,) = [
-        ctx.original_route
-        for ctx in iter_route_contexts(create_app(Settings(environment="dev")).routes)
-        if isinstance(ctx.original_route, APIRoute) and ctx.name == "upload_dataset"
-    ]
-    calls = [d.call for d in route.dependant.dependencies]
-    body_at = calls.index(read_upload)
-    member_at = next(i for i, call in enumerate(calls) if call in MEMBERSHIP_CHECKS)
-    assert body_at < member_at
+@pytest.fixture
+def body_reads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Records every body read by the upload route (and lets it happen)."""
+    calls: list[int] = []
+    original = datasets_router.read_body
+
+    async def spy(request: Request, limit: int) -> bytes:
+        calls.append(limit)
+        return await original(request, limit)
+
+    monkeypatch.setattr(datasets_router, "read_body", spy)
+    return calls
+
+
+async def test_a_non_member_never_gets_the_body_read(
+    everyone: World, client: AsyncClient, other_client: AsyncClient, body_reads: list[int]
+) -> None:
+    # Security review of PR #12, H1 / point 1: session, CSRF, membership, then the body.
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, everyone, headers)
+    bob = await sign_in(other_client, "bob@example.com")  # not a member of A
+
+    response = await upload(other_client, everyone, bob, project)
+
+    assert response.status_code == 404
+    assert body_reads == []
+    assert (await upload(client, everyone, headers, project)).status_code == 201
+    assert len(body_reads) == 1  # the spy does see a real upload
+
+
+async def test_uploads_beyond_the_slots_are_refused_before_reading(
+    alice: World,
+    make_client: Callable[..., Awaitable[AsyncClient]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Security review of PR #12, L3: concurrent uploads per process are bounded.
+    client = await make_client(dataset_max_concurrent_uploads=1)
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, alice, headers)
+    reading, release = anyio.Event(), anyio.Event()
+    reads: list[int] = []
+    original = datasets_router.read_body
+
+    async def slow_read(request: Request, limit: int) -> bytes:
+        reads.append(limit)
+        reading.set()
+        await release.wait()
+        return await original(request, limit)
+
+    monkeypatch.setattr(datasets_router, "read_body", slow_read)
+    first: list[Response] = []
+    second: list[Response] = []
+
+    async def run_first() -> None:
+        first.append(await upload(client, alice, headers, project, name="First"))
+
+    with anyio.fail_after(20):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(run_first)
+            await reading.wait()
+            second.append(await upload(client, alice, headers, project, name="Second"))
+            release.set()
+
+    assert second[0].status_code == 503
+    assert second[0].json() == {"error": {"code": "uploads_busy"}}
+    assert second[0].headers["Retry-After"] == "5"
+    assert len(reads) == 1  # the refused upload was not read
+    assert first[0].status_code == 201

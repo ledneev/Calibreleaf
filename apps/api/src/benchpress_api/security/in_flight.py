@@ -9,7 +9,9 @@ them, so they cannot interleave. Several API processes allow one per process eac
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from benchpress_api.errors import HashingBusy
+import anyio
+
+from benchpress_api.errors import HashingBusy, UploadsBusy
 
 
 class InFlight:
@@ -27,3 +29,23 @@ class InFlight:
             yield
         finally:
             self._keys.discard(key)
+
+
+class Slots:
+    """At most `count` holders at once in this process; no waiting, the rest are refused."""
+
+    def __init__(self, count: int, retry_after: int = 5) -> None:
+        self._semaphore = anyio.Semaphore(count)
+        self._retry_after = retry_after
+
+    @contextmanager
+    def hold(self) -> Generator[None]:
+        """Raises `UploadsBusy` (503 + Retry-After) when every slot is taken."""
+        try:
+            self._semaphore.acquire_nowait()
+        except anyio.WouldBlock:
+            raise UploadsBusy(self._retry_after) from None
+        try:
+            yield
+        finally:
+            self._semaphore.release()

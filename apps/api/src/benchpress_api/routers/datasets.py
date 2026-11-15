@@ -2,8 +2,9 @@
 
 import json
 import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, NoReturn, cast
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -15,6 +16,7 @@ from benchpress_api.db import DbSession
 from benchpress_api.errors import InvalidDataset, PayloadTooLarge
 from benchpress_api.models import Dataset
 from benchpress_api.org_access import MemberContext
+from benchpress_api.security.in_flight import Slots
 from benchpress_api.services import datasets
 from benchpress_api.services.datasets import Scalar
 from benchpress_api.validation import ColumnName, DisplayName
@@ -61,14 +63,12 @@ def _no_constants(name: str) -> NoReturn:
     raise InvalidDataset("non_finite_number")
 
 
-async def read_upload(request: Request, settings: SettingsDep) -> DatasetUpload:
-    """The body, with its size checked before it is parsed (decision R10).
+async def read_body(request: Request, limit: int) -> bytes:
+    """The raw body, with its size checked before it is parsed (decision R10).
 
     Content-Length is checked first, then the bytes actually read, so a missing or false
-    header does not get around the limit. Declared before the membership check in the
-    route: a slow upload must not hold a pooled connection while it arrives.
+    header does not get around the limit.
     """
-    limit = settings.dataset_max_bytes
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > limit:
         raise PayloadTooLarge
@@ -77,8 +77,12 @@ async def read_upload(request: Request, settings: SettingsDep) -> DatasetUpload:
         body.extend(chunk)
         if len(body) > limit:
             raise PayloadTooLarge
+    return bytes(body)
+
+
+def parse_upload(body: bytes) -> DatasetUpload:
     try:
-        document: Any = json.loads(bytes(body), parse_constant=_no_constants)
+        document: Any = json.loads(body, parse_constant=_no_constants)
     except ValueError:  # includes invalid UTF-8
         raise InvalidDataset("not_json") from None
     try:
@@ -87,7 +91,17 @@ async def read_upload(request: Request, settings: SettingsDep) -> DatasetUpload:
         raise RequestValidationError(exc.errors()) from None
 
 
-UploadBody = Annotated[DatasetUpload, Depends(read_upload)]
+def get_upload_slots(request: Request) -> Slots:
+    return cast(Slots, request.app.state.upload_slots)
+
+
+async def upload_slot(slots: Annotated[Slots, Depends(get_upload_slots)]) -> AsyncIterator[None]:
+    with slots.hold():
+        yield
+
+
+# scope="function": the slot is released when the handler returns, not after the response.
+UploadSlot = Annotated[None, Depends(upload_slot, scope="function")]
 
 
 @router.post(
@@ -102,13 +116,21 @@ UploadBody = Annotated[DatasetUpload, Depends(read_upload)]
 )
 async def upload_dataset(
     project_id: uuid.UUID,
+    request: Request,
     _csrf: CsrfProtectedSession,
-    body: UploadBody,
     ctx: MemberContext,
+    _slot: UploadSlot,
     db: DbSession,
     settings: SettingsDep,
 ) -> DatasetOut:
-    """Members upload; the dataset is immutable afterwards (ADR-0005)."""
+    """Members upload; the dataset is immutable afterwards (ADR-0005).
+
+    Session, CSRF, membership and an upload slot come first: a non-member or a busy
+    server never gets the body read or parsed. The membership check opens the request
+    transaction, so each upload in progress holds one pooled connection while its body
+    arrives; the slots bound how many (dataset_max_concurrent_uploads per process).
+    """
+    body = parse_upload(await read_body(request, settings.dataset_max_bytes))
     dataset = await datasets.create(
         db, ctx, project_id, name=body.name, items=body.items, now=utc_now(), settings=settings
     )

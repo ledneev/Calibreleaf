@@ -128,6 +128,12 @@ class RateLimited(RetryLater):
     code = "rate_limited"
 
 
+class UploadsBusy(RetryLater):
+    """All dataset upload slots of this process are in use."""
+
+    code = "uploads_busy"
+
+
 class HashingBusy(RetryLater):
     """All password-hashing slots are busy and the wait queue is full or timed out."""
 
