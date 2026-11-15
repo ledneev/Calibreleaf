@@ -19,7 +19,7 @@ export function Section({ title, note, children }: SectionProps) {
 export function Example({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
-      <span className="overline text-muted-foreground">{label}</span>
+      <span className="overline-label text-muted-foreground">{label}</span>
       <div className="flex flex-wrap items-center gap-2">{children}</div>
     </div>
   );

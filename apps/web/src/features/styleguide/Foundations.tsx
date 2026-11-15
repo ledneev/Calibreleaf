@@ -123,14 +123,14 @@ const TYPE_SCALE = [
   ["Label · Plex Sans 13/18 · 500", "text-label font-medium", "Quality threshold"],
   ["Caption · Plex Sans 12/16 · 400", "text-caption text-muted-foreground", "Updated 12 min ago"],
   ["Data · Plex Mono 13/18 · tabular", "font-data text-label", "88.4%  $0.42  1.1 s  row 1,032"],
-  ["Overline · Plex Mono 11/16 · caps", "overline", "Cost / 1k rows · Criteria · 01"],
+  ["Overline · Plex Mono 11/16 · caps", "overline-label", "Cost / 1k rows · Criteria · 01"],
 ] as const;
 
 export function TypeScale() {
   return (
     <Section
       title="Type scale"
-      note="Fraunces only for headings of 24px and larger. Classes: font-heading, overline, font-data."
+      note="Fraunces only for headings of 24px and larger. Classes: font-heading, overline-label, font-data."
     >
       <dl className="grid grid-cols-[220px_minmax(0,1fr)] items-baseline gap-x-4 gap-y-3">
         {TYPE_SCALE.map(([label, cls, sample]) => (

@@ -45,7 +45,7 @@ export function TableHead({ className, scope, ...props }: ComponentProps<"th">) 
   return (
     <th
       scope={scope ?? "col"}
-      className={cn("overline border-b border-border px-3 py-2 font-medium", className)}
+      className={cn("overline-label border-b border-border px-3 py-2 font-medium", className)}
       {...props}
     />
   );
@@ -72,7 +72,7 @@ export function SortableHead({ children, sort, onSort, className }: SortableHead
       <button
         type="button"
         onClick={onSort}
-        className="overline flex w-full cursor-pointer items-center gap-1 px-3 py-2 text-left font-medium hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        className="overline-label flex w-full cursor-pointer items-center gap-1 px-3 py-2 text-left font-medium hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
         {children}
         <span aria-hidden="true" className="w-2.5">

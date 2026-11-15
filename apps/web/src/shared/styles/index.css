@@ -78,7 +78,7 @@
 }
 
 /* Overlines and table headers: small uppercase mono. */
-@utility overline {
+@utility overline-label {
   font-family: var(--font-mono);
   font-size: var(--text-overline);
   line-height: var(--text-overline--line-height);
