@@ -42,6 +42,7 @@ product decision, the product decision wins.
 | Design | Product | Source |
 |---|---|---|
 | Role "Editor" | Role "Member" (roles are owner, admin, member) | `memberships.role` |
+| Upload of "CSV or JSONL" | Step e accepts JSON and JSONL only. ADR-0005 has the browser parse CSV, but that needs a parser dependency, decided before the end of stage 1. Until then no UI text mentions CSV | Journal 2026-11-16 |
 | Upload limit "up to 50 MB", cell limit 32,000 characters | Limits come from the API; today 10 MB body and 10 000 rows (`Settings`). Until the API exposes them, UI text has a TODO instead of a number | ADR-0005, ADR-0006 |
 | "After 5 attempts, sign-in is paused for 15 minutes" | Text is based on the `Retry-After` header of the 429 response, no fixed numbers | ADR-0004 |
 | Re-authentication "You won't be asked again for 10 min" | Window comes from the API; today 15 minutes (`reauthentication_window`). TODO until exposed | ADR-0006 |
