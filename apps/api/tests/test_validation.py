@@ -277,3 +277,23 @@ def test_tag_characters_are_allowed_only_inside_a_flag(value: str) -> None:
 @pytest.mark.parametrize("region", ["gbeng", "gbsct", "gbwls", "usca"])
 def test_subdivision_flags_pass(region: str) -> None:
     assert not _description_refused("Team " + BLACK_FLAG + _tags(region) + CANCEL_TAG)
+
+
+PEPET = chr(0x0897)  # ARABIC PEPET: a combining mark in Unicode 16, unassigned (Cn) in 15.1
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x" + (chr(0x0300) * 8 + PEPET) * 50,  # Cn ended the run of marks
+        "x" + (chr(0x0300) * 8 + chr(0xE0020)) * 50,  # a tag ended the run of marks
+        PEPET * 100,  # only Cn "marks": counted as visible before
+    ],
+)
+def test_cn_and_tags_do_not_split_a_run_of_combining_marks(value: str) -> None:
+    # Fifth security review of PR #12, LOW-2: the L1 problem by another route.
+    assert _description_refused(value)
+
+
+def test_an_unassigned_letter_next_to_a_visible_one_still_passes() -> None:
+    assert not _description_refused("Tired " + chr(0x1FAE9))  # Emoji 16, Cn here

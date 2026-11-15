@@ -41,6 +41,10 @@ _MAX_COMBINING_RUN = 4
 # ZWNJ and ZWJ (allowed in descriptions) do not end a run: under UAX #29 the marks after
 # them belong to the same grapheme (fourth security review of PR #12, L1).
 _JOINERS = frozenset(map(chr, (0x200C, 0x200D)))
+# Tags do not end a run either, and an unassigned (Cn) code point counts as a mark: some
+# are combining marks in newer Unicode, e.g. U+0897 (fifth security review, LOW-2).
+_RUN_TRANSPARENT = _JOINERS | frozenset(map(chr, range(0xE0020, 0xE0080)))
+_RUN_COUNTED = _COMBINING | {"Cn"}
 
 
 def _visible(
@@ -58,9 +62,9 @@ def _visible(
             raise ValueError("contains control, invisible or blank characters")
     run = 0
     for c in value:
-        if c in _JOINERS:  # transparent: marks after a joiner stay on the same base
+        if c in _RUN_TRANSPARENT:  # marks after a joiner or tag stay on the same base
             continue
-        run = run + 1 if unicodedata.category(c) in _COMBINING else 0
+        run = run + 1 if unicodedata.category(c) in _RUN_COUNTED else 0
         if run > max_run:
             raise ValueError("too many combining marks in a row")
     return value
@@ -117,7 +121,8 @@ _TAG_SET = frozenset(_TAGS)
 _TEXT_FORBIDDEN = _FORBIDDEN_CATEGORIES - {"Cn"}
 # Liturgical Hebrew and Quranic Arabic put 5 marks on a letter; names keep the limit of 4.
 _TEXT_MAX_COMBINING_RUN = 8
-_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zs", "Zl", "Zp", "Mn", "Me"})
+# Cn is not "visible": it may be a mark of a newer Unicode version (LOW-2 above).
+_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zs", "Zl", "Zp", "Mn", "Me", "Cn"})
 
 
 def _is_visible(c: str) -> bool:
