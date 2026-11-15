@@ -48,7 +48,8 @@ docs/journal.md AI-assisted development log
   chars) and an `https://` `BENCHPRESS_ALLOWED_ORIGIN`.
   - First org + owner: `uv run benchpress create-owner --email <e-mail> --org-name <name>`
     (prompts for the password; `--password-stdin` for scripts; never pass it in argv).
-  - Web: `pnpm --filter web dev`
+  - Web: `pnpm --filter web dev`; dev-only styleguide at `/dev/styleguide` (tokens, type, every
+    `src/shared/ui` state; absent from production builds)
 - DB roles are created by `docker/postgres/init/` only on an empty volume; after changing
   it, run `docker compose down -v` (wipes local data).
 - Config: `BENCHPRESS_DATABASE_URL` (app role) and `BENCHPRESS_MIGRATIONS_DATABASE_URL`
