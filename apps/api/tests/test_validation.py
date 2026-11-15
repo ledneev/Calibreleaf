@@ -58,3 +58,40 @@ def test_table_matches_the_unicode_version_of_this_python() -> None:
     assert unicodedata.unidata_version == unicode_tables.UNICODE_VERSION
     assert unicode_tables.is_default_ignorable("\u00ad")
     assert not unicode_tables.is_default_ignorable("a")
+
+
+# Second security review of PR #12, L-B: lengths were checked before NFC, which can
+# multiply them (U+1D160 becomes 3 code points), and there was no bound in bytes.
+EXPANDS = chr(0x1D160)  # MUSICAL SYMBOL EIGHTH NOTE: NFC decomposes it into 3 code points
+WIDE = chr(0x1F600)  # 4 bytes in UTF-8
+CJK = chr(0x4E2D)  # 3 bytes in UTF-8
+
+
+def test_name_length_is_checked_after_normalization() -> None:
+    assert len(unicodedata.normalize("NFC", EXPANDS * 70)) == 210
+    assert _refused_as_name(EXPANDS * 70)
+    assert not _refused_as_name(EXPANDS * 50)  # 150 code points, 600 bytes
+
+
+def test_names_are_bounded_in_bytes_too() -> None:
+    assert not _refused_as_name(CJK * 200)  # 600 bytes: a full name in CJK fits
+    assert not _refused_as_name(WIDE * 150)  # 600 bytes
+    assert _refused_as_name(WIDE * 151)  # 604 bytes
+
+
+def test_column_names_are_bounded_in_bytes() -> None:
+    assert not _refused_as_column(CJK * 100)  # 300 bytes
+    assert _refused_as_column(WIDE * 76)  # 304 bytes, 76 code points
+
+
+def test_description_length_is_checked_after_normalization_and_in_bytes() -> None:
+    def refused(value: str) -> bool:
+        try:
+            DESCRIPTION.validate_python(value)
+        except ValidationError:
+            return True
+        return False
+
+    assert refused(EXPANDS * 700)  # 2100 code points after NFC
+    assert refused(WIDE * 1501)  # 6004 bytes
+    assert not refused(CJK * 2000)  # 6000 bytes

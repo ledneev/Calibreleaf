@@ -52,9 +52,23 @@ def _visible_name(value: str) -> str:
     return value
 
 
+def _display_name(value: str) -> str:
+    return _bounded(_visible_name(value), max_chars=200, max_bytes=600)
+
+
+def _bounded(value: str, max_chars: int, max_bytes: int) -> str:
+    """Length limits, checked AFTER normalization: NFC can turn one code point into
+    several (U+1D160 into 3), so a limit checked before it can be exceeded 3 times
+    (second security review of PR #12, L-B). The byte bound limits storage whatever the
+    script: three bytes per character fit (a full name in CJK), four-byte ones less."""
+    if len(value) > max_chars or len(value.encode("utf-8")) > max_bytes:
+        raise ValueError(f"at most {max_chars} characters and {max_bytes} bytes")
+    return value
+
+
 def _visible_text(value: str) -> str:
     # Free text may span lines: line feeds and tabs are allowed, nothing else above.
-    return _visible(value, allowed="\n\t")
+    return _bounded(_visible(value, allowed="\n\t"), max_chars=2000, max_bytes=6000)
 
 
 def _no_invisible(value: str) -> str:
@@ -93,7 +107,7 @@ Email = Annotated[
 DisplayName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
-    AfterValidator(_visible_name),
+    AfterValidator(_display_name),
 ]
 
 # Free text shown to other users (project description). Line breaks and tabs allowed.
@@ -113,9 +127,9 @@ def check_column_name(value: str) -> str:
     fails at its first problem instead of collecting one error per value.
     """
     value = _visible_name(value).strip()
-    if not 1 <= len(value) <= 100:
-        raise ValueError("column name must be 1-100 characters")
-    return value
+    if not value:
+        raise ValueError("column name must not be empty")
+    return _bounded(value, max_chars=100, max_bytes=300)
 
 
 # The same rules as a pydantic type, for the documented request schema.
