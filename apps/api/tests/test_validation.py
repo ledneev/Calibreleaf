@@ -155,3 +155,53 @@ def test_blank_private_unassigned_and_stacked_marks_are_refused(value: str) -> N
 
 def test_four_combining_marks_in_a_row_are_allowed() -> None:
     assert not _refused_as_name("x" + _text(0x0301, 0x0302, 0x0303, 0x0304))
+
+
+def _description_refused(value: str) -> bool:
+    try:
+        DESCRIPTION.validate_python(value)
+    except ValidationError:
+        return True
+    return False
+
+
+# Free text needs what names refuse (decision after the third review of PR #12).
+DESCRIPTION_SAMPLES = {
+    "persian_zwnj": _text(0x0645, 0x06CC, 0x200C, 0x062E, 0x0648, 0x0627, 0x0647, 0x0645),
+    "emoji_variation_selector": "Love " + _text(0x2764, 0xFE0F),
+    "emoji_zwj_sequence": "Team " + _text(0x1F468, 0x200D, 0x1F469, 0x200D, 0x1F467),
+    "lines": "First line\nsecond line\twith a tab",
+}
+
+
+@pytest.mark.parametrize("name", sorted(DESCRIPTION_SAMPLES))
+def test_descriptions_allow_joiners_and_the_emoji_selector(name: str) -> None:
+    value = DESCRIPTION_SAMPLES[name]
+    assert not _description_refused(value), name
+    if name != "lines":
+        assert _refused_as_name(value)  # names keep refusing them (ADR-0005)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "abc" + chr(0x202E) + "def",  # RIGHT-TO-LEFT OVERRIDE
+        "abc" + chr(0x2066) + "def",  # LEFT-TO-RIGHT ISOLATE
+        "abc" + chr(0x200E) + "def",  # LEFT-TO-RIGHT MARK: not allowed yet
+        "abc" + chr(0x2028) + "def",  # LINE SEPARATOR
+        "abc" + chr(0x0007) + "def",  # BEL
+    ],
+)
+def test_descriptions_refuse_bidi_controls_and_separators(value: str) -> None:
+    assert _description_refused(value)
+
+
+@pytest.mark.parametrize(
+    "value", [chr(0x200D) * 3, chr(0x200C), chr(0xFE0F), chr(0x200D) + "\n" + chr(0x200C)]
+)
+def test_a_description_needs_a_visible_character(value: str) -> None:
+    assert _description_refused(value)
+
+
+def test_an_empty_description_is_allowed() -> None:
+    assert DESCRIPTION.validate_python("") == ""

@@ -80,9 +80,27 @@ def _bounded(value: str, max_chars: int, max_bytes: int) -> str:
     return value
 
 
+# Free text also allows what scripts and emoji need and names refuse (decision after the
+# third security review of PR #12): ZWNJ and ZWJ (Persian, Indic scripts, emoji ZWJ
+# sequences) and the emoji variation selector U+FE0F. Bidi controls (including LRM/RLM),
+# other control and format characters and line/paragraph separators stay refused.
+_TEXT_ALLOWED = "\n\t" + "".join(map(chr, (0x200C, 0x200D, 0xFE0F)))
+_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zs", "Zl", "Zp", "Mn", "Me"})
+
+
+def _is_visible(c: str) -> bool:
+    return not (
+        unicodedata.category(c) in _INVISIBLE_CATEGORIES or is_default_ignorable(c) or c in _BLANK
+    )
+
+
 def _visible_text(value: str) -> str:
-    # Free text may span lines: line feeds and tabs are allowed, nothing else above.
-    return _bounded(_visible(value, allowed="\n\t"), max_chars=2000, max_bytes=6000)
+    # Free text may span lines: line feeds and tabs are allowed, plus _TEXT_ALLOWED. A
+    # non-empty text needs one visible character, or a string of joiners is a blank text.
+    value = _visible(value, allowed=_TEXT_ALLOWED)
+    if value and not any(_is_visible(c) for c in value):
+        raise ValueError("needs at least one visible character")
+    return _bounded(value, max_chars=2000, max_bytes=6000)
 
 
 def _no_invisible(value: str) -> str:

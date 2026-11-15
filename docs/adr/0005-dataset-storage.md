@@ -75,7 +75,10 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
   U+FE0F are refused in names and column names, although Persian and several Indic
   scripts need ZWNJ/ZWJ and emoji sequences use ZWJ and U+FE0F. Allowing them means
   allowing invisible differences between names; revisit if those users appear. Values
-  inside items are not restricted this way.
+  inside items are not restricted this way. Project descriptions (free text) do allow
+  ZWNJ, ZWJ and U+FE0F, but not bidi controls (LRM/RLM included, until a test shows they
+  are needed), other control and format characters or line separators, and a non-empty
+  description needs at least one visible character.
 - Upload is `POST .../projects/{id}/datasets` with `{name, items}` as JSON (revision
   2026-11-15, two security reviews of PR #12; the first version read the body before
   the membership check):
