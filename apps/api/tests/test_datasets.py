@@ -3,6 +3,7 @@
 World in org A: alice owner, carol member. bob is the owner of B only.
 """
 
+import contextlib
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, cast
@@ -10,7 +11,7 @@ from typing import Any, cast
 import anyio
 import pytest
 from fastapi import FastAPI, Request
-from httpx import AsyncClient, Response
+from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import delete, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -613,3 +614,82 @@ async def test_membership_revoked_while_the_body_arrives_is_404(
     response = await upload(client, everyone, headers, project)
 
     assert response.status_code == 404
+
+
+async def _disconnect_mid_body(client: AsyncClient, url: str, headers: dict[str, str]) -> None:
+    """Send part of a body straight to the app, then the client goes away."""
+    # The app behind the test client, to drive the ASGI protocol by hand.
+    application: Any = cast(ASGITransport, vars(client)["_transport"]).app
+    cookie = "; ".join(f"{name}={value}" for name, value in client.cookies.items())
+    raw_headers = [
+        (b"cookie", cookie.encode()),
+        (b"content-type", b"application/json"),
+        (b"content-length", b"1000"),
+        (b"sec-fetch-site", b"same-origin"),
+        *((k.lower().encode(), v.encode()) for k, v in headers.items()),
+    ]
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": url,
+        "raw_path": url.encode(),
+        "query_string": b"",
+        "headers": raw_headers,
+        "client": ("203.0.113.7", 40000),
+        "server": ("test", 80),
+    }
+    messages = iter(
+        [
+            {"type": "http.request", "body": b'{"name": "gone", "items": [', "more_body": True},
+            {"type": "http.disconnect"},
+        ]
+    )
+
+    async def receive() -> dict[str, Any]:
+        return next(messages, {"type": "http.disconnect"})
+
+    async def send(_message: dict[str, Any]) -> None:
+        return None
+
+    with contextlib.suppress(Exception):  # the app may raise on a vanished client
+        await application(scope, receive, send)
+
+
+async def test_the_upload_slot_is_released_after_every_failure(
+    alice: World, make_client: Callable[..., Awaitable[AsyncClient]]
+) -> None:
+    # Second security review of PR #12, L-C: a slot leaked on an error path would block
+    # all uploads of the process (one slot here, and one per user).
+    client = await make_client(
+        dataset_max_concurrent_uploads=1, dataset_max_bytes=2000, dataset_body_timeout=0.5
+    )
+    headers = await sign_in(client, "alice@example.com")
+    project = await new_project(client, alice, headers)
+    url = org(alice, "projects", project, "datasets")
+
+    async def slow() -> AsyncIterator[bytes]:
+        yield b'{"name": "slow", "items": ['
+        await anyio.sleep(2)
+        yield b"]}"
+
+    async def failures() -> AsyncIterator[tuple[str, int]]:
+        yield "413", (await client.post(url, content=b"x" * 3000, headers=headers)).status_code
+        bad: dict[str, Any] = {"name": "n", "items": [{"a": []}]}
+        yield "422", (await client.post(url, json=bad, headers=headers)).status_code
+        broken = await client.post(
+            url, content=b"{not json", headers={**headers, "Content-Type": "application/json"}
+        )
+        yield "invalid json", broken.status_code
+        yield "408", (await client.post(url, content=slow(), headers=headers)).status_code
+        await _disconnect_mid_body(client, url, headers)
+        yield "disconnect", 0
+
+    expected = {"413": 413, "422": 422, "invalid json": 422, "408": 408, "disconnect": 0}
+    with anyio.fail_after(30):
+        async for case, status in failures():
+            assert status == expected[case], case
+            after = await upload(client, alice, headers, project, name=f"after {case}")
+            assert after.status_code == 201, f"slot not released after {case}: {after.text}"
