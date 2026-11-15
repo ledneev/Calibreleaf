@@ -15,6 +15,7 @@ emoji sequences need them. Lookalikes from other scripts (Latin A vs Cyrillic U+
 out of scope.
 """
 
+import re
 import unicodedata
 from typing import Annotated
 
@@ -95,6 +96,22 @@ _TEXT_EXTRA = "\n\t" + "".join(map(chr, (0x200C, 0x200D, 0xFE0F, 0xFE0E)))
 # by tags (fourth security review of PR #12, L4). A text of tags alone is not visible.
 _TAGS = "".join(map(chr, range(0xE0020, 0xE0080)))
 _TEXT_ALLOWED = _TEXT_EXTRA + _TAGS
+# ... but only inside a flag: black flag, 1-6 tag letters or digits, cancel tag. Tags
+# anywhere else would carry invisible ASCII text that LLMs, search and copy-paste see
+# ("ASCII smuggling"; fifth security review of PR #12, LOW-1).
+_FLAG = re.compile(
+    chr(0x1F3F4)
+    + "["
+    + chr(0xE0030)
+    + "-"
+    + chr(0xE0039)
+    + chr(0xE0061)
+    + "-"
+    + chr(0xE007A)
+    + "]{1,6}"
+    + chr(0xE007F)
+)
+_TAG_SET = frozenset(_TAGS)
 # Free text is not refused for unassigned (Cn) code points: emoji newer than this Python's
 # Unicode version (Emoji 16 on 3.13) are typed today. Names keep refusing them.
 _TEXT_FORBIDDEN = _FORBIDDEN_CATEGORIES - {"Cn"}
@@ -120,6 +137,8 @@ def _visible_text(value: str) -> str:
     )
     if value and not any(_is_visible(c) for c in value):
         raise ValueError("needs at least one visible character")
+    if any(c in _TAG_SET for c in _FLAG.sub("", value)):
+        raise ValueError("tag characters are allowed only inside a flag")
     return _bounded(value, max_chars=2000, max_bytes=6000)
 
 
