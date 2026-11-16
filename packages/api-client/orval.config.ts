@@ -9,6 +9,9 @@ export default defineConfig({
       httpClient: "fetch",
       mode: "single",
       clean: true,
+      // Path parameters come from the address bar: encode them (orval wraps each one in
+      // encodeURIComponent). The fetch wrapper also refuses anything that is not a plain path.
+      urlEncodeParameters: true,
       override: {
         // Every request goes through the one hand-written wrapper (ADR-0006, API layer).
         mutator: { path: "./src/fetcher.ts", name: "apiFetch" },

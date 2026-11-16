@@ -1063,7 +1063,7 @@ export const useRevokeOtherSessions = <TError = unknown, TContext = unknown>(
 };
 
 export const getRevokeSessionUrl = (sessionId: string) => {
-  return `/api/auth/sessions/${sessionId}`;
+  return `/api/auth/sessions/${encodeURIComponent(String(sessionId))}`;
 };
 
 /**
@@ -1371,7 +1371,7 @@ export function useListMyOrganizations<
 }
 
 export const getGetOrganizationUrl = (orgId: string) => {
-  return `/api/orgs/${orgId}`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}`;
 };
 
 /**
@@ -1495,7 +1495,7 @@ export function useGetOrganization<
 }
 
 export const getCreateInvitationUrl = (orgId: string) => {
-  return `/api/orgs/${orgId}/invitations`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/invitations`;
 };
 
 /**
@@ -1604,7 +1604,7 @@ export const useCreateInvitation = <TError = HTTPValidationError, TContext = unk
 };
 
 export const getListInvitationsUrl = (orgId: string) => {
-  return `/api/orgs/${orgId}/invitations`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/invitations`;
 };
 
 /**
@@ -1728,7 +1728,7 @@ export function useListInvitations<
 }
 
 export const getRevokeInvitationUrl = (orgId: string, invitationId: string) => {
-  return `/api/orgs/${orgId}/invitations/${invitationId}`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/invitations/${encodeURIComponent(String(invitationId))}`;
 };
 
 /**
@@ -2143,7 +2143,7 @@ export const useAcceptInvitation = <TError = HTTPValidationError, TContext = unk
 };
 
 export const getListMembersUrl = (orgId: string) => {
-  return `/api/orgs/${orgId}/members`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/members`;
 };
 
 /**
@@ -2267,7 +2267,7 @@ export function useListMembers<
 }
 
 export const getChangeMemberRoleUrl = (orgId: string, userId: string) => {
-  return `/api/orgs/${orgId}/members/${userId}`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/members/${encodeURIComponent(String(userId))}`;
 };
 
 /**
@@ -2376,7 +2376,7 @@ export const useChangeMemberRole = <TError = HTTPValidationError, TContext = unk
 };
 
 export const getRemoveMemberUrl = (orgId: string, userId: string) => {
-  return `/api/orgs/${orgId}/members/${userId}`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/members/${encodeURIComponent(String(userId))}`;
 };
 
 /**
@@ -2461,7 +2461,7 @@ export const useRemoveMember = <TError = HTTPValidationError, TContext = unknown
 };
 
 export const getLeaveOrganizationUrl = (orgId: string) => {
-  return `/api/orgs/${orgId}/leave`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/leave`;
 };
 
 /**
@@ -2547,7 +2547,7 @@ export const useLeaveOrganization = <TError = HTTPValidationError, TContext = un
 };
 
 export const getListProjectsUrl = (orgId: string) => {
-  return `/api/orgs/${orgId}/projects`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects`;
 };
 
 /**
@@ -2671,7 +2671,7 @@ export function useListProjects<
 }
 
 export const getCreateProjectUrl = (orgId: string) => {
-  return `/api/orgs/${orgId}/projects`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects`;
 };
 
 /**
@@ -2776,7 +2776,7 @@ export const useCreateProject = <TError = HTTPValidationError, TContext = unknow
 };
 
 export const getGetProjectUrl = (orgId: string, projectId: string) => {
-  return `/api/orgs/${orgId}/projects/${projectId}`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}`;
 };
 
 /**
@@ -2906,7 +2906,7 @@ export function useGetProject<
 }
 
 export const getUpdateProjectUrl = (orgId: string, projectId: string) => {
-  return `/api/orgs/${orgId}/projects/${projectId}`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}`;
 };
 
 /**
@@ -3017,7 +3017,7 @@ export const useUpdateProject = <TError = HTTPValidationError, TContext = unknow
 };
 
 export const getDeleteProjectUrl = (orgId: string, projectId: string) => {
-  return `/api/orgs/${orgId}/projects/${projectId}`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}`;
 };
 
 /**
@@ -3102,7 +3102,7 @@ export const useDeleteProject = <TError = HTTPValidationError, TContext = unknow
 };
 
 export const getUploadDatasetUrl = (orgId: string, projectId: string) => {
-  return `/api/orgs/${orgId}/projects/${projectId}/datasets`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/datasets`;
 };
 
 /**
@@ -3218,7 +3218,7 @@ export const useUploadDataset = <TError = HTTPValidationError, TContext = unknow
 };
 
 export const getListDatasetsUrl = (orgId: string, projectId: string) => {
-  return `/api/orgs/${orgId}/projects/${projectId}/datasets`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/datasets`;
 };
 
 /**
@@ -3348,7 +3348,7 @@ export function useListDatasets<
 }
 
 export const getGetDatasetUrl = (orgId: string, datasetId: string) => {
-  return `/api/orgs/${orgId}/datasets/${datasetId}`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/datasets/${encodeURIComponent(String(datasetId))}`;
 };
 
 /**
@@ -3478,7 +3478,7 @@ export function useGetDataset<
 }
 
 export const getDeleteDatasetUrl = (orgId: string, datasetId: string) => {
-  return `/api/orgs/${orgId}/datasets/${datasetId}`;
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/datasets/${encodeURIComponent(String(datasetId))}`;
 };
 
 /**
@@ -3578,8 +3578,8 @@ export const getListDatasetItemsUrl = (
   const stringifiedParams = normalizedParams.toString();
 
   return stringifiedParams.length > 0
-    ? `/api/orgs/${orgId}/datasets/${datasetId}/items?${stringifiedParams}`
-    : `/api/orgs/${orgId}/datasets/${datasetId}/items`;
+    ? `/api/orgs/${encodeURIComponent(String(orgId))}/datasets/${encodeURIComponent(String(datasetId))}/items?${stringifiedParams}`
+    : `/api/orgs/${encodeURIComponent(String(orgId))}/datasets/${encodeURIComponent(String(datasetId))}/items`;
 };
 
 /**

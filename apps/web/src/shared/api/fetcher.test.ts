@@ -536,6 +536,34 @@ describe("request URL guard", () => {
     expect(error).toBeInstanceOf(UnsafeRequestUrl);
   });
 
+  it.each([
+    ["?", "a?b", "a%3Fb"],
+    ["#", "a#b", "a%23b"],
+    ["/", "a/b", null],
+    ["..", "..", null],
+  ])("encodes %s in a path parameter so it stays inside its segment", async (_n, id, sent) => {
+    await signIn("t1");
+    const paths: string[] = [];
+    server.use(
+      http.delete("/api/auth/sessions/:id", ({ request }) => {
+        paths.push(new URL(request.url).pathname);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const result = await revokeSession(id).then(
+      () => "sent",
+      (error: unknown) => error,
+    );
+    if (sent === null) {
+      // An encoded slash, or a lone dot segment, is refused by the guard.
+      expect(result).toBeInstanceOf(UnsafeRequestUrl);
+      expect(paths).toEqual([]);
+    } else {
+      expect(result).toBe("sent");
+      expect(paths).toEqual([`/api/auth/sessions/${sent}`]);
+    }
+  });
+
   it("sends a plain path with a query string", async () => {
     const handler = recorder([json({ items: [], total: 0 })]);
     server.use(http.get(`/api/orgs/${ORG}/datasets/D/items`, handler.resolver));
