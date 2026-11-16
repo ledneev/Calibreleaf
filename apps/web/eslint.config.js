@@ -20,6 +20,10 @@ const features = existsSync(featuresDir)
 
 const local = { rules: { "feature-boundaries": featureBoundaries } };
 
+const NETWORK_NAMES = "/^(fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource)$/";
+const NETWORK_MESSAGE =
+  "Direct network calls are forbidden: use the generated hooks from api-client (ADR-0006).";
+
 export default defineConfig([
   globalIgnores(["dist"]),
   {
@@ -50,6 +54,31 @@ export default defineConfig([
           selector: "Property[key.name='dangerouslySetInnerHTML']",
           message: "dangerouslySetInnerHTML is forbidden: render user data as text.",
         },
+        // A network API reached through any object: `globalThis.window.fetch`, `w.fetch`,
+        // `navigator.sendBeacon`, `x["fetch"]`, ``x[`fetch`]``. Best effort (frontend-rules.md).
+        {
+          selector: `MemberExpression[property.name=${NETWORK_NAMES}], MemberExpression[property.value=${NETWORK_NAMES}], MemberExpression[property.type='TemplateLiteral'][property.quasis.0.value.cooked=${NETWORK_NAMES}]`,
+          message: NETWORK_MESSAGE,
+        },
+        // `const { fetch } = window`, `const { fetch: f } = globalThis as typeof window`.
+        {
+          selector: `ObjectPattern > Property[key.name=${NETWORK_NAMES}]`,
+          message: NETWORK_MESSAGE,
+        },
+        // `Reflect.get(window, "fetch")`.
+        {
+          selector: `CallExpression[callee.object.name='Reflect'] > Literal[value=${NETWORK_NAMES}]`,
+          message: NETWORK_MESSAGE,
+        },
+      ],
+      // The generated client and its fetch wrapper are the only way to the network (ADR-0006).
+      "no-restricted-globals": [
+        "error",
+        { name: "fetch", message: NETWORK_MESSAGE },
+        { name: "XMLHttpRequest", message: NETWORK_MESSAGE },
+        // Not used yet; real-time run progress (stage 2) decides by an ADR.
+        { name: "WebSocket", message: NETWORK_MESSAGE },
+        { name: "EventSource", message: NETWORK_MESSAGE },
       ],
     },
   },

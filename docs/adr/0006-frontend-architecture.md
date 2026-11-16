@@ -37,6 +37,73 @@ of the product is the model comparison table, so data density and readability dr
   are not hard-coded in UI text. They come from the API or generated constants. If the API does not
   expose a value yet, record it as a TODO instead of copying a number from the design.
 
+### The fetch wrapper
+`packages/api-client/src/fetcher.ts` (`apiFetch`, the orval mutator). Its tests are
+`apps/web/src/shared/api/fetcher.test.ts`.
+
+State, all in module memory (nothing in storage):
+- `csrfToken`: the CSRF token, or none (guest, signed out, expired).
+- `generation`: a counter that changes whenever the identity behind the cookie changes:
+  sign-in or accept-new, sign-out, revoking this tab's own session, expiry, another user.
+- `currentUserId`: the user the token belongs to, from `SessionOut.user.id`.
+- `currentSessionId`: this tab's session id, seen in `GET /api/auth/sessions`
+  (`current: true`); `SessionOut` has no session id yet (backlog).
+- At most one pending re-authentication promise, and the dialog's handler.
+
+Where the token comes from and goes:
+- Set from `SessionOut` of `POST /api/auth/login` and `POST /api/invitations/accept-new`
+  (always, a new generation: that response carries the cookie the browser holds now) and of
+  `GET /api/auth/session` (only for a request sent in the current generation).
+- Erased (new generation) on a successful `POST /api/auth/logout`, on
+  `DELETE /api/auth/sessions/{currentSessionId}`, and by the two events below.
+
+Invariants:
+1. Only plain same-origin API paths are sent: the URL starts with `/api/`, its path has no
+   encoded slash or backslash (`%2F`, `%5C`), no empty segment and no trailing slash, and `URL`
+   normalization does not change it (which also refuses dot segments, `%2e`, a raw backslash,
+   whitespace, control characters and `#`). Path parameters are percent-encoded by the generated client
+   (`urlEncodeParameters`). Redirects are refused (`redirect: "error"`).
+2. `X-CSRF-Token` goes only on unsafe methods and only when a token is held; a caller cannot
+   set it. `credentials` is always `same-origin`.
+3. A response to a request sent in an older generation neither sets nor erases the token and
+   emits nothing.
+4. A request is sent at most three times: once more after `403 csrf_invalid` (after one
+   `GET /session`) and once more after `403 reauthentication_required` (after the dialog). A
+   repeat happens only in the generation the request started in, and only with a string body,
+   which is sent again unchanged. After a CSRF refresh it also needs the same user: known when
+   the request was sent and found again by the refresh; a request sent without a known user (no
+   token yet, or right after an identity change) is not repeated. Nothing else is repeated (see
+   Testing for why this is safe).
+5. One re-authentication dialog serves every request that needs it at the same time. Its promise
+   always settles: success; `ReauthenticationCancelled` on cancel, with no handler registered,
+   when the handler unregisters or is replaced, on sign-in and when the token is erased; a
+   `401 ApiError` when the session expired. An aborted request stops waiting without closing the
+   dialog for others.
+6. The server's text is never kept: `ApiError` has `status`, `code`, `reason` (a machine code
+   only) and `retryAfterSeconds` (integer `Retry-After`). A 2xx that is not JSON is an
+   `ApiError` with `code: "invalid_response"`.
+
+Events (`onUnauthenticated(listener)`, the listener gets a reason):
+- `session_expired`: a `401` other than `invalid_credentials` while a token is held, for a
+  request of the current generation. A `401` without a token (a guest) emits nothing;
+  `invalid_credentials` (a wrong password at sign-in or in the dialog) is an ordinary error.
+- `identity_changed`: `GET /session` answered for a user other than `currentUserId` (another
+  tab signed in as someone else). The request rejects with `IdentityChanged`; after a
+  `csrf_invalid` refresh the original request is not repeated and rejects with its
+  `csrf_invalid` error.
+- Both erase the token and reject a pending dialog first. Listeners run each in its own
+  try/catch. Sign-out and revoking the own session emit nothing: the screen that did it clears
+  the query cache itself.
+
+Re-authentication: the dialog registers with `setReauthenticationHandler(handler)`, which returns
+the function that unregisters it; the handler resolves after a successful
+`POST /api/auth/reauthenticate` and rejects with `ReauthenticationCancelled` on cancel. The
+handler is registered from an effect with a stable reference (register once, state through
+refs): registering a different function, or the cleanup of the previous one, cancels the
+pending dialog, so a handler recreated on every render would cancel its own wait when the dialog
+opens. `resetFetcherForTests` is exported only from
+`api-client/testing`.
+
 ### Code structure
 - Feature folders: `src/features/<feature>/{components,hooks,...}` plus `src/shared/` (ui kit,
   lib, layout). A feature never imports another feature directly; shared code goes to `shared`.
@@ -86,9 +153,31 @@ of the product is the model comparison table, so data density and readability dr
 - One Playwright smoke scenario at the end of stage 1: create-owner, sign in, invite, accept,
   create a project, upload a dataset.
 - Network mocking with MSW, installed with the first screen tests (step e). Handlers are typed
-  with the generated client's types so a contract change breaks typecheck. Compatible versions
-  and the Vitest setup are recorded here after a probe test. orval's generated MSW mocks are not
-  used by default.
+  with the generated client's types so a contract change breaks typecheck. orval's generated MSW
+  mocks are not used: orval 8.46.0 imports `http` and `HttpResponse` from the `msw` root, which
+  MSW 3 no longer exports.
+- MSW setup, recorded after a probe on 2026-11-16 (msw 3.0.4, Vitest 5.1.0, jsdom 31.0.0,
+  Node 24): `setupServer` from `msw/node`, `http` and `HttpResponse` from `msw/http`. The probe
+  confirmed that a relative `/api/...` request from the fetch wrapper is intercepted (jsdom
+  origin `http://localhost:3000`), and that `HttpResponse.error()` makes `fetch` reject with a
+  `TypeError`.
+- Unhandled requests: `onUnhandledFrame` gets a callback that records every unhandled frame
+  (`HttpNetworkFrame` from `msw/experimental` narrows it to `frame.data.request`), and
+  `afterEach` fails the test when the list is not empty. With a callback, an unhandled request
+  also rejects with a `TypeError`, the same as a simulated network failure, so without the
+  recorded list a wrong handler URL would pass a "network error" test.
+- Tests of the fetch wrapper (`packages/api-client/src/fetcher.ts`) live in
+  `apps/web/src/shared/api/`, where Vitest and MSW already are. `api-client` gets ESLint only.
+  Turborepo re-runs `web#test` when a file in `api-client` changes (checked: the dependency
+  hash feeds it through `dependsOn: ["^build"]`).
+- Why the wrapper may repeat a write after `403 csrf_invalid` or after re-authentication: the
+  server rejects such a request in a FastAPI dependency before the route handler runs, so the
+  first attempt changed nothing. Three things hold this: FastAPI resolves dependencies before
+  calling the handler; `apps/api/tests/test_routes.py` checks that every unsafe route depends
+  on `require_csrf_token` (except the three session-less routes in `CSRF_EXEMPT`, which never
+  answer `csrf_invalid`); `apps/api/tests/test_reauth_window.py` checks that a refused
+  sensitive request, and a dataset upload without a CSRF token, write nothing. Any other failure (`5xx`, `408`, `409`, `429`, network) is
+  not repeated by the wrapper.
 
 ## Open questions
 - Form library. Default until a form has non-trivial rules across fields: plain controlled forms
