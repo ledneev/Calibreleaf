@@ -406,3 +406,26 @@ describe("sign-out", () => {
     expect(address()).toBe("/sign-in?next=%2F");
   });
 });
+
+describe("a next that names the sign-in page itself (security review F2)", () => {
+  // The browser link /sign-in?next=/%73ign-in reaches the page as next "/sign-in"; the
+  // double-encoded forms reach it as "/%73ign-in" and "/%53IGN-IN", which the router also
+  // opens as the sign-in page.
+  test.each(["?next=/%73ign-in", "?next=%2F%2573ign-in", "?next=%2F%2553IGN-IN"])(
+    "/sign-in%s: after sign-in the user is on /, the password is gone",
+    async (search) => {
+      sessionEndpoint([unauthenticated]);
+      loginEndpoint([ok(USER_B, "tok-b")]);
+      const { address, queryClient } = renderRoutes(`/sign-in${search}`);
+      await fillAndSubmit();
+
+      expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+      expect(address()).toBe("/");
+      // No form left on screen, nothing typed in either cache.
+      expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+      await settle();
+      expect(cacheEntries(queryClient).filter((entry) => entry.includes(PASSWORD))).toEqual([]);
+      expect(queryClient.getMutationCache().getAll()).toEqual([]);
+    },
+  );
+});

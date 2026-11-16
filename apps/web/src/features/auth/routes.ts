@@ -1,25 +1,32 @@
 import type { UnauthenticatedReason } from "api-client";
+import { matchRoutes, type RouteObject } from "react-router";
 
 export const SIGN_IN_PATH = "/sign-in";
 
 /** Routes reachable without a session (decision Д3: one list). */
 export const PUBLIC_ROUTES: readonly string[] = [SIGN_IN_PATH];
 
-// react-router matches paths case-insensitively and ignores a trailing slash, so `/Sign-In/`
-// renders the sign-in page; the checks below compare the same way.
-function normalizePath(pathname: string): string {
-  return pathname.replace(/\/+$/, "").toLowerCase() || "/";
-}
+// Which page a path opens is decided by react-router's own matching, not by comparing strings:
+// matchRoutes decodes each segment (so /%73ign-in is /sign-in), ignores case and a trailing
+// slash, and leaves a malformed encoding as it is with a warning instead of throwing. The router
+// renders the page with the same function, so the two cannot disagree (security review F2).
+const PUBLIC_ROUTE_TABLE: RouteObject[] = PUBLIC_ROUTES.map((path) => ({ path }));
+const SIGN_IN_ROUTE_TABLE: RouteObject[] = [{ path: SIGN_IN_PATH }];
 
 export function isPublicPath(pathname: string): boolean {
-  return PUBLIC_ROUTES.includes(normalizePath(pathname));
+  return matchRoutes(PUBLIC_ROUTE_TABLE, pathname) !== null;
+}
+
+function isSignInPath(pathname: string): boolean {
+  return matchRoutes(SIGN_IN_ROUTE_TABLE, pathname) !== null;
 }
 
 /**
  * Where to go after sign-in. `next` came from the address bar, so it is resolved the way the
  * browser would (`URL` strips tabs, turns `\` into `/`) and only a same-origin path is kept:
- * `//evil.example`, `/\evil.example`, `/.//evil.example` and `javascript:` all end at `/`. The result is the
- * normalized `pathname + search`, never the raw string; the hash is dropped.
+ * `//evil.example`, `/\evil.example`, `/.//evil.example` and `javascript:` all end at `/`.
+ * The result is the normalized `pathname + search`, never the raw string; the hash is dropped.
+ * Any form of `/sign-in` the router would open also ends at `/`.
  */
 export function safeNext(next: string | null, origin: string): string {
   if (!next) return "/";
@@ -34,7 +41,7 @@ export function safeNext(next: string | null, origin: string): string {
   // but ends as "//evil.example": a protocol-relative URL anywhere outside the router
   // (security review F1). No real page starts with an empty segment.
   if (url.pathname.startsWith("//")) return "/";
-  if (normalizePath(url.pathname) === SIGN_IN_PATH) return "/";
+  if (isSignInPath(url.pathname)) return "/";
   return url.pathname + url.search;
 }
 

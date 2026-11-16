@@ -27,6 +27,11 @@ describe("safeNext", () => {
     ["/sign-in?x=1", "/"],
     ["/sign-in/", "/"],
     ["/Sign-In", "/"],
+    // Any form the router opens as /sign-in (security review F2).
+    ["/%73ign-in", "/"],
+    ["/%53IGN-IN", "/"],
+    // Decoded once by the router: "/%73ign-in" is not the sign-in page.
+    ["/%2573ign-in", "/%2573ign-in"],
     ["", "/"],
   ])("next %j goes to %j", (next, expected) => {
     expect(safeNext(next, ORIGIN)).toBe(expected);
@@ -42,7 +47,14 @@ describe("safeNext", () => {
 });
 
 describe("isPublicPath", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it.each([
+    ["/%73ign-in", true],
+    ["/%53IGN-IN", true],
+    ["/%2573ign-in", false],
     ["/sign-in", true],
     ["/sign-in/", true],
     ["/SIGN-IN", true],
@@ -51,6 +63,14 @@ describe("isPublicPath", () => {
     ["/sign-in/extra", false],
   ])("%j is public: %j", (pathname, expected) => {
     expect(isPublicPath(pathname)).toBe(expected);
+  });
+
+  it("a malformed encoding is not public and throws nothing", () => {
+    // react-router warns and matches the raw path.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(isPublicPath("/%E0%A4%A")).toBe(false);
+    expect(safeNext("/%E0%A4%A", ORIGIN)).toBe("/%E0%A4%A");
+    expect(warn).toHaveBeenCalled();
   });
 });
 
