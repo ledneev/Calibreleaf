@@ -1,0 +1,26 @@
+{
+  "$comment": "Every error.code the API can answer. Written by hand; apps/api/tests/test_error_codes.py checks it against benchpress_api.errors, apps/web checks that each code has a message.",
+  "codes": [
+    "already_member",
+    "body_timeout",
+    "conflict",
+    "cross_site_request",
+    "csrf_invalid",
+    "email_taken",
+    "forbidden",
+    "hashing_busy",
+    "invalid_credentials",
+    "invalid_dataset",
+    "invitation_email_mismatch",
+    "last_owner",
+    "name_taken",
+    "not_authenticated",
+    "not_found",
+    "payload_too_large",
+    "project_has_foreign_datasets",
+    "rate_limited",
+    "reauthentication_required",
+    "uploads_busy",
+    "weak_password"
+  ]
+}

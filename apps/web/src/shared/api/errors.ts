@@ -1,0 +1,68 @@
+import { ApiError, ReauthenticationCancelled } from "api-client";
+
+// The single place where API errors become user-facing text (ADR-0006, API layer). The server's
+// own text is never shown. Texts carry no server limits or windows: those are read from the API.
+
+/** Message for each code in packages/api-client/error-codes.json, plus the client-side ones. */
+export const MESSAGES = {
+  already_member: "This person is already a member of the organization.",
+  body_timeout: "The upload took too long and was stopped. Check your connection and try again.",
+  conflict: "This conflicts with a recent change. Reload the page and try again.",
+  cross_site_request:
+    "The request was blocked because it did not come from this site. Reload the page and try again.",
+  csrf_invalid: "Your session needs to be refreshed. Reload the page and try again.",
+  email_taken: "An account with this e-mail already exists. Sign in instead.",
+  forbidden: "Your role does not allow this. Ask an admin of the organization.",
+  hashing_busy: "The server is busy.",
+  invalid_credentials: "The e-mail or password is incorrect.",
+  invalid_dataset: "The dataset could not be read. Check the file format and try again.",
+  invitation_email_mismatch: "This invitation was sent to a different e-mail address.",
+  last_owner: "The organization needs at least one owner. Make someone else an owner first.",
+  name_taken: "This name is already used here. Choose another one.",
+  not_authenticated: "Your session has ended. Sign in again.",
+  not_found: "This item does not exist or you do not have access to it.",
+  payload_too_large: "The file is too large to upload.",
+  project_has_foreign_datasets:
+    "This project holds datasets of other members, so you cannot delete it. Ask an admin.",
+  rate_limited: "Too many attempts.",
+  reauthentication_required: "Confirm your password to continue.",
+  uploads_busy: "The server is busy with other uploads.",
+  weak_password: "Choose a stronger password.",
+  // Client-side codes: a pydantic 422, an unparsable error, no response at all.
+  validation_error: "Some fields are not valid. Check them and try again.",
+  unknown: "Something went wrong. Try again.",
+  network: "Could not reach the server. Check your connection and try again.",
+  reauthentication_cancelled: "The action was cancelled because the password was not confirmed.",
+} as const satisfies Record<string, string>;
+
+/** Own keys only: a code such as "constructor" must not reach Object.prototype. */
+export function messageForCode(code: string): string {
+  return Object.hasOwn(MESSAGES, code) ? MESSAGES[code as keyof typeof MESSAGES] : MESSAGES.unknown;
+}
+
+/** "Try again" with a rough time, never an exact number of seconds. */
+export function retryAfterText(seconds: number | undefined): string {
+  if (seconds === undefined) return "Try again later.";
+  if (seconds <= 10) return "Try again in a few seconds.";
+  if (seconds <= 90) return "Try again in about a minute.";
+  if (seconds <= 600) return "Try again in a few minutes.";
+  return "Try again later.";
+}
+
+const RETRY_LATER_CODES = new Set(["hashing_busy", "rate_limited", "uploads_busy"]);
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof ReauthenticationCancelled) return MESSAGES.reauthentication_cancelled;
+  if (error instanceof ApiError) {
+    if (RETRY_LATER_CODES.has(error.code)) {
+      return `${messageForCode(error.code)} ${retryAfterText(error.retryAfterSeconds)}`;
+    }
+    if (error.status === 429 || error.status === 503) {
+      return `${MESSAGES.hashing_busy} ${retryAfterText(error.retryAfterSeconds)}`;
+    }
+    return messageForCode(error.code);
+  }
+  // fetch rejects with a TypeError when there is no response at all.
+  if (error instanceof TypeError) return MESSAGES.network;
+  return MESSAGES.unknown;
+}
