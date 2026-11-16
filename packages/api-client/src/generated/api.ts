@@ -4,6 +4,23 @@
  * BenchPress API
  * OpenAPI spec version: 0.1.0
  */
+import { useMutation, useQuery } from "@tanstack/react-query";
+import type {
+  DataTag,
+  DefinedInitialDataOptions,
+  DefinedUseQueryResult,
+  MutationFunction,
+  QueryClient,
+  QueryFunction,
+  QueryKey,
+  UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
+  UseQueryOptions,
+  UseQueryResult,
+} from "@tanstack/react-query";
+
+import { apiFetch } from "../fetcher";
 export interface AcceptNewAccountIn {
   /**
    * @minLength 1
@@ -287,15 +304,22 @@ export type ListDatasetItemsParams = {
   limit?: number;
 };
 
-export type healthResponse200 = {
-  data: HealthResponse;
-  status: 200;
-};
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
-export type healthResponseSuccess = healthResponse200 & {
-  headers: Headers;
+const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
+  const result = { queryKey } as T & { queryKey: K };
+  for (const key of Object.keys(query)) {
+    // The explicit queryKey always wins, matching the previous
+    // `{ ...query, queryKey }` spread where it was set last.
+    if (key === "queryKey") continue;
+    Object.defineProperty(result, key, {
+      enumerable: true,
+      configurable: true,
+      get: () => (query as Record<string, unknown>)[key],
+    });
+  }
+  return result;
 };
-export type healthResponse = healthResponseSuccess;
 
 export const getHealthUrl = () => {
   return `/health`;
@@ -304,36 +328,97 @@ export const getHealthUrl = () => {
 /**
  * @summary Health
  */
-export const health = async (options?: RequestInit): Promise<healthResponse> => {
-  const res = await fetch(getHealthUrl(), {
+export const health = async (options?: Parameters<typeof apiFetch>[1]): Promise<HealthResponse> => {
+  return apiFetch<HealthResponse>(getHealthUrl(), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: healthResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as healthResponse;
 };
 
-export type loginResponse200 = {
-  data: SessionOut;
-  status: 200;
+export const getHealthQueryKey = () => {
+  return [`/health`] as const;
 };
 
-export type loginResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export const getHealthQueryOptions = <
+  TData = Awaited<ReturnType<typeof health>>,
+  TError = unknown,
+>(options?: {
+  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData>>;
+  request?: SecondParameter<typeof apiFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getHealthQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof health>>> = ({ signal }) =>
+    health({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof health>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
 };
 
-export type loginResponseSuccess = loginResponse200 & {
-  headers: Headers;
-};
-export type loginResponseError = loginResponse422 & {
-  headers: Headers;
-};
+export type HealthQueryResult = NonNullable<Awaited<ReturnType<typeof health>>>;
+export type HealthQueryError = unknown;
 
-export type loginResponse = loginResponseSuccess | loginResponseError;
+export function useHealth<TData = Awaited<ReturnType<typeof health>>, TError = unknown>(
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof health>>,
+          TError,
+          Awaited<ReturnType<typeof health>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useHealth<TData = Awaited<ReturnType<typeof health>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof health>>,
+          TError,
+          Awaited<ReturnType<typeof health>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useHealth<TData = Awaited<ReturnType<typeof health>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary Health
+ */
+
+export function useHealth<TData = Awaited<ReturnType<typeof health>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getHealthQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getLoginUrl = () => {
   return `/api/auth/login`;
@@ -349,8 +434,8 @@ export const getLoginUrl = () => {
  */
 export const login = async (
   loginRequest: LoginRequest,
-  options?: RequestInit,
-): Promise<loginResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<SessionOut> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -370,28 +455,78 @@ export const login = async (
     }
     return headers;
   };
-  const res = await fetch(getLoginUrl(), {
+  return apiFetch<SessionOut>(getLoginUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(loginRequest),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: loginResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as loginResponse;
 };
 
-export type logoutResponse204 = {
-  data: void;
-  status: 204;
+export const getLoginMutationKey = () => ["login"] as const;
+
+export const getLoginMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof login>>,
+    TError,
+    LoginMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof login>>,
+  TError,
+  LoginMutationVariables,
+  TContext
+> => {
+  const mutationKey = getLoginMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof login>>, LoginMutationVariables> = (
+    props,
+  ) => {
+    const { data } = props ?? {};
+
+    return login(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type logoutResponseSuccess = logoutResponse204 & {
-  headers: Headers;
+export type LoginMutationResult = NonNullable<Awaited<ReturnType<typeof login>>>;
+export type LoginMutationBody = LoginRequest;
+export type LoginMutationError = HTTPValidationError;
+export type LoginMutationVariables = { data: LoginRequest };
+
+/**
+ * @summary Login
+ */
+export const useLogin = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof login>>,
+      TError,
+      LoginMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof login>>,
+  TError,
+  LoginMutationVariables,
+  TContext
+> => {
+  return useMutation(getLoginMutationOptions(options), queryClient);
 };
-export type logoutResponse = logoutResponseSuccess;
 
 export const getLogoutUrl = () => {
   return `/api/auth/logout`;
@@ -400,27 +535,49 @@ export const getLogoutUrl = () => {
 /**
  * @summary Logout
  */
-export const logout = async (options?: RequestInit): Promise<logoutResponse> => {
-  const res = await fetch(getLogoutUrl(), {
+export const logout = async (options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+  return apiFetch<void>(getLogoutUrl(), {
     ...options,
     method: "POST",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: logoutResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as logoutResponse;
 };
 
-export type getSessionResponse200 = {
-  data: SessionOut;
-  status: 200;
+export const getLogoutMutationKey = () => ["logout"] as const;
+
+export const getLogoutMutationOptions = <TError = unknown, TContext = unknown>(options?: {
+  mutation?: UseMutationOptions<Awaited<ReturnType<typeof logout>>, TError, void, TContext>;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<Awaited<ReturnType<typeof logout>>, TError, void, TContext> => {
+  const mutationKey = getLogoutMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof logout>>, void> = () => {
+    return logout(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type getSessionResponseSuccess = getSessionResponse200 & {
-  headers: Headers;
+export type LogoutMutationResult = NonNullable<Awaited<ReturnType<typeof logout>>>;
+
+export type LogoutMutationError = unknown;
+
+/**
+ * @summary Logout
+ */
+export const useLogout = <TError = unknown, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<Awaited<ReturnType<typeof logout>>, TError, void, TContext>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<Awaited<ReturnType<typeof logout>>, TError, void, TContext> => {
+  return useMutation(getLogoutMutationOptions(options), queryClient);
 };
-export type getSessionResponse = getSessionResponseSuccess;
 
 export const getGetSessionUrl = () => {
   return `/api/auth/session`;
@@ -429,36 +586,97 @@ export const getGetSessionUrl = () => {
 /**
  * @summary Get Session
  */
-export const getSession = async (options?: RequestInit): Promise<getSessionResponse> => {
-  const res = await fetch(getGetSessionUrl(), {
+export const getSession = async (options?: Parameters<typeof apiFetch>[1]): Promise<SessionOut> => {
+  return apiFetch<SessionOut>(getGetSessionUrl(), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getSessionResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as getSessionResponse;
 };
 
-export type reauthenticateResponse204 = {
-  data: void;
-  status: 204;
+export const getGetSessionQueryKey = () => {
+  return [`/api/auth/session`] as const;
 };
 
-export type reauthenticateResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export const getGetSessionQueryOptions = <
+  TData = Awaited<ReturnType<typeof getSession>>,
+  TError = unknown,
+>(options?: {
+  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getSession>>, TError, TData>>;
+  request?: SecondParameter<typeof apiFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetSessionQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getSession>>> = ({ signal }) =>
+    getSession({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getSession>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
 };
 
-export type reauthenticateResponseSuccess = reauthenticateResponse204 & {
-  headers: Headers;
-};
-export type reauthenticateResponseError = reauthenticateResponse422 & {
-  headers: Headers;
-};
+export type GetSessionQueryResult = NonNullable<Awaited<ReturnType<typeof getSession>>>;
+export type GetSessionQueryError = unknown;
 
-export type reauthenticateResponse = reauthenticateResponseSuccess | reauthenticateResponseError;
+export function useGetSession<TData = Awaited<ReturnType<typeof getSession>>, TError = unknown>(
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getSession>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSession>>,
+          TError,
+          Awaited<ReturnType<typeof getSession>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetSession<TData = Awaited<ReturnType<typeof getSession>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getSession>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSession>>,
+          TError,
+          Awaited<ReturnType<typeof getSession>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetSession<TData = Awaited<ReturnType<typeof getSession>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getSession>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary Get Session
+ */
+
+export function useGetSession<TData = Awaited<ReturnType<typeof getSession>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getSession>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetSessionQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getReauthenticateUrl = () => {
   return `/api/auth/reauthenticate`;
@@ -471,8 +689,8 @@ export const getReauthenticateUrl = () => {
  */
 export const reauthenticate = async (
   passwordRequest: PasswordRequest,
-  options?: RequestInit,
-): Promise<reauthenticateResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -492,37 +710,79 @@ export const reauthenticate = async (
     }
     return headers;
   };
-  const res = await fetch(getReauthenticateUrl(), {
+  return apiFetch<void>(getReauthenticateUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(passwordRequest),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: reauthenticateResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as reauthenticateResponse;
 };
 
-export type changePasswordResponse204 = {
-  data: void;
-  status: 204;
+export const getReauthenticateMutationKey = () => ["reauthenticate"] as const;
+
+export const getReauthenticateMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof reauthenticate>>,
+    TError,
+    ReauthenticateMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof reauthenticate>>,
+  TError,
+  ReauthenticateMutationVariables,
+  TContext
+> => {
+  const mutationKey = getReauthenticateMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof reauthenticate>>,
+    ReauthenticateMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return reauthenticate(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type changePasswordResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type ReauthenticateMutationResult = NonNullable<Awaited<ReturnType<typeof reauthenticate>>>;
+export type ReauthenticateMutationBody = PasswordRequest;
+export type ReauthenticateMutationError = HTTPValidationError;
+export type ReauthenticateMutationVariables = { data: PasswordRequest };
 
-export type changePasswordResponseSuccess = changePasswordResponse204 & {
-  headers: Headers;
+/**
+ * @summary Reauthenticate
+ */
+export const useReauthenticate = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof reauthenticate>>,
+      TError,
+      ReauthenticateMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof reauthenticate>>,
+  TError,
+  ReauthenticateMutationVariables,
+  TContext
+> => {
+  return useMutation(getReauthenticateMutationOptions(options), queryClient);
 };
-export type changePasswordResponseError = changePasswordResponse422 & {
-  headers: Headers;
-};
-
-export type changePasswordResponse = changePasswordResponseSuccess | changePasswordResponseError;
 
 export const getChangePasswordUrl = () => {
   return `/api/auth/password`;
@@ -534,8 +794,8 @@ export const getChangePasswordUrl = () => {
  */
 export const changePassword = async (
   changePasswordRequest: ChangePasswordRequest,
-  options?: RequestInit,
-): Promise<changePasswordResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -555,28 +815,79 @@ export const changePassword = async (
     }
     return headers;
   };
-  const res = await fetch(getChangePasswordUrl(), {
+  return apiFetch<void>(getChangePasswordUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(changePasswordRequest),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: changePasswordResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as changePasswordResponse;
 };
 
-export type listSessionsResponse200 = {
-  data: SessionInfo[];
-  status: 200;
+export const getChangePasswordMutationKey = () => ["changePassword"] as const;
+
+export const getChangePasswordMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof changePassword>>,
+    TError,
+    ChangePasswordMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof changePassword>>,
+  TError,
+  ChangePasswordMutationVariables,
+  TContext
+> => {
+  const mutationKey = getChangePasswordMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof changePassword>>,
+    ChangePasswordMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return changePassword(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type listSessionsResponseSuccess = listSessionsResponse200 & {
-  headers: Headers;
+export type ChangePasswordMutationResult = NonNullable<Awaited<ReturnType<typeof changePassword>>>;
+export type ChangePasswordMutationBody = ChangePasswordRequest;
+export type ChangePasswordMutationError = HTTPValidationError;
+export type ChangePasswordMutationVariables = { data: ChangePasswordRequest };
+
+/**
+ * @summary Change Password
+ */
+export const useChangePassword = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof changePassword>>,
+      TError,
+      ChangePasswordMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof changePassword>>,
+  TError,
+  ChangePasswordMutationVariables,
+  TContext
+> => {
+  return useMutation(getChangePasswordMutationOptions(options), queryClient);
 };
-export type listSessionsResponse = listSessionsResponseSuccess;
 
 export const getListSessionsUrl = () => {
   return `/api/auth/sessions`;
@@ -585,27 +896,99 @@ export const getListSessionsUrl = () => {
 /**
  * @summary List Sessions
  */
-export const listSessions = async (options?: RequestInit): Promise<listSessionsResponse> => {
-  const res = await fetch(getListSessionsUrl(), {
+export const listSessions = async (
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<SessionInfo[]> => {
+  return apiFetch<SessionInfo[]>(getListSessionsUrl(), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: listSessionsResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as listSessionsResponse;
 };
 
-export type revokeOtherSessionsResponse204 = {
-  data: void;
-  status: 204;
+export const getListSessionsQueryKey = () => {
+  return [`/api/auth/sessions`] as const;
 };
 
-export type revokeOtherSessionsResponseSuccess = revokeOtherSessionsResponse204 & {
-  headers: Headers;
+export const getListSessionsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listSessions>>,
+  TError = unknown,
+>(options?: {
+  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listSessions>>, TError, TData>>;
+  request?: SecondParameter<typeof apiFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListSessionsQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listSessions>>> = ({ signal }) =>
+    listSessions({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listSessions>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
 };
-export type revokeOtherSessionsResponse = revokeOtherSessionsResponseSuccess;
+
+export type ListSessionsQueryResult = NonNullable<Awaited<ReturnType<typeof listSessions>>>;
+export type ListSessionsQueryError = unknown;
+
+export function useListSessions<TData = Awaited<ReturnType<typeof listSessions>>, TError = unknown>(
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listSessions>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSessions>>,
+          TError,
+          Awaited<ReturnType<typeof listSessions>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListSessions<TData = Awaited<ReturnType<typeof listSessions>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listSessions>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSessions>>,
+          TError,
+          Awaited<ReturnType<typeof listSessions>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListSessions<TData = Awaited<ReturnType<typeof listSessions>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listSessions>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Sessions
+ */
+
+export function useListSessions<TData = Awaited<ReturnType<typeof listSessions>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listSessions>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListSessionsQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getRevokeOtherSessionsUrl = () => {
   return `/api/auth/sessions`;
@@ -616,37 +999,68 @@ export const getRevokeOtherSessionsUrl = () => {
  * @summary Revoke Other Sessions
  */
 export const revokeOtherSessions = async (
-  options?: RequestInit,
-): Promise<revokeOtherSessionsResponse> => {
-  const res = await fetch(getRevokeOtherSessionsUrl(), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getRevokeOtherSessionsUrl(), {
     ...options,
     method: "DELETE",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: revokeOtherSessionsResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as revokeOtherSessionsResponse;
 };
 
-export type revokeSessionResponse204 = {
-  data: void;
-  status: 204;
+export const getRevokeOtherSessionsMutationKey = () => ["revokeOtherSessions"] as const;
+
+export const getRevokeOtherSessionsMutationOptions = <
+  TError = unknown,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof revokeOtherSessions>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<Awaited<ReturnType<typeof revokeOtherSessions>>, TError, void, TContext> => {
+  const mutationKey = getRevokeOtherSessionsMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof revokeOtherSessions>>,
+    void
+  > = () => {
+    return revokeOtherSessions(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type revokeSessionResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type RevokeOtherSessionsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof revokeOtherSessions>>
+>;
 
-export type revokeSessionResponseSuccess = revokeSessionResponse204 & {
-  headers: Headers;
-};
-export type revokeSessionResponseError = revokeSessionResponse422 & {
-  headers: Headers;
-};
+export type RevokeOtherSessionsMutationError = unknown;
 
-export type revokeSessionResponse = revokeSessionResponseSuccess | revokeSessionResponseError;
+/**
+ * @summary Revoke Other Sessions
+ */
+export const useRevokeOtherSessions = <TError = unknown, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof revokeOtherSessions>>,
+      TError,
+      void,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<Awaited<ReturnType<typeof revokeOtherSessions>>, TError, void, TContext> => {
+  return useMutation(getRevokeOtherSessionsMutationOptions(options), queryClient);
+};
 
 export const getRevokeSessionUrl = (sessionId: string) => {
   return `/api/auth/sessions/${sessionId}`;
@@ -658,28 +1072,79 @@ export const getRevokeSessionUrl = (sessionId: string) => {
  */
 export const revokeSession = async (
   sessionId: string,
-  options?: RequestInit,
-): Promise<revokeSessionResponse> => {
-  const res = await fetch(getRevokeSessionUrl(sessionId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getRevokeSessionUrl(sessionId), {
     ...options,
     method: "DELETE",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: revokeSessionResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as revokeSessionResponse;
 };
 
-export type getLimitsResponse200 = {
-  data: LimitsOut;
-  status: 200;
+export const getRevokeSessionMutationKey = () => ["revokeSession"] as const;
+
+export const getRevokeSessionMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof revokeSession>>,
+    TError,
+    RevokeSessionMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof revokeSession>>,
+  TError,
+  RevokeSessionMutationVariables,
+  TContext
+> => {
+  const mutationKey = getRevokeSessionMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof revokeSession>>,
+    RevokeSessionMutationVariables
+  > = (props) => {
+    const { sessionId } = props ?? {};
+
+    return revokeSession(sessionId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type getLimitsResponseSuccess = getLimitsResponse200 & {
-  headers: Headers;
+export type RevokeSessionMutationResult = NonNullable<Awaited<ReturnType<typeof revokeSession>>>;
+
+export type RevokeSessionMutationError = HTTPValidationError;
+export type RevokeSessionMutationVariables = { sessionId: string };
+
+/**
+ * @summary Revoke Session
+ */
+export const useRevokeSession = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof revokeSession>>,
+      TError,
+      RevokeSessionMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof revokeSession>>,
+  TError,
+  RevokeSessionMutationVariables,
+  TContext
+> => {
+  return useMutation(getRevokeSessionMutationOptions(options), queryClient);
 };
-export type getLimitsResponse = getLimitsResponseSuccess;
 
 export const getGetLimitsUrl = () => {
   return `/api/limits`;
@@ -689,27 +1154,97 @@ export const getGetLimitsUrl = () => {
  * For signed-in users only (decision e-R4, docs/journal/2026-11-16-step-e-decisions.md).
  * @summary Get Limits
  */
-export const getLimits = async (options?: RequestInit): Promise<getLimitsResponse> => {
-  const res = await fetch(getGetLimitsUrl(), {
+export const getLimits = async (options?: Parameters<typeof apiFetch>[1]): Promise<LimitsOut> => {
+  return apiFetch<LimitsOut>(getGetLimitsUrl(), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getLimitsResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as getLimitsResponse;
 };
 
-export type listMyOrganizationsResponse200 = {
-  data: MyOrganization[];
-  status: 200;
+export const getGetLimitsQueryKey = () => {
+  return [`/api/limits`] as const;
 };
 
-export type listMyOrganizationsResponseSuccess = listMyOrganizationsResponse200 & {
-  headers: Headers;
+export const getGetLimitsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getLimits>>,
+  TError = unknown,
+>(options?: {
+  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getLimits>>, TError, TData>>;
+  request?: SecondParameter<typeof apiFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetLimitsQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getLimits>>> = ({ signal }) =>
+    getLimits({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getLimits>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
 };
-export type listMyOrganizationsResponse = listMyOrganizationsResponseSuccess;
+
+export type GetLimitsQueryResult = NonNullable<Awaited<ReturnType<typeof getLimits>>>;
+export type GetLimitsQueryError = unknown;
+
+export function useGetLimits<TData = Awaited<ReturnType<typeof getLimits>>, TError = unknown>(
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getLimits>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLimits>>,
+          TError,
+          Awaited<ReturnType<typeof getLimits>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetLimits<TData = Awaited<ReturnType<typeof getLimits>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getLimits>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLimits>>,
+          TError,
+          Awaited<ReturnType<typeof getLimits>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetLimits<TData = Awaited<ReturnType<typeof getLimits>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getLimits>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary Get Limits
+ */
+
+export function useGetLimits<TData = Awaited<ReturnType<typeof getLimits>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getLimits>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetLimitsQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getListMyOrganizationsUrl = () => {
   return `/api/orgs`;
@@ -720,37 +1255,120 @@ export const getListMyOrganizationsUrl = () => {
  * @summary List My Organizations
  */
 export const listMyOrganizations = async (
-  options?: RequestInit,
-): Promise<listMyOrganizationsResponse> => {
-  const res = await fetch(getListMyOrganizationsUrl(), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<MyOrganization[]> => {
+  return apiFetch<MyOrganization[]>(getListMyOrganizationsUrl(), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: listMyOrganizationsResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as listMyOrganizationsResponse;
 };
 
-export type getOrganizationResponse200 = {
-  data: MyOrganization;
-  status: 200;
+export const getListMyOrganizationsQueryKey = () => {
+  return [`/api/orgs`] as const;
 };
 
-export type getOrganizationResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export const getListMyOrganizationsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listMyOrganizations>>,
+  TError = unknown,
+>(options?: {
+  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyOrganizations>>, TError, TData>>;
+  request?: SecondParameter<typeof apiFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListMyOrganizationsQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listMyOrganizations>>> = ({ signal }) =>
+    listMyOrganizations({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listMyOrganizations>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
 };
 
-export type getOrganizationResponseSuccess = getOrganizationResponse200 & {
-  headers: Headers;
-};
-export type getOrganizationResponseError = getOrganizationResponse422 & {
-  headers: Headers;
-};
+export type ListMyOrganizationsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listMyOrganizations>>
+>;
+export type ListMyOrganizationsQueryError = unknown;
 
-export type getOrganizationResponse = getOrganizationResponseSuccess | getOrganizationResponseError;
+export function useListMyOrganizations<
+  TData = Awaited<ReturnType<typeof listMyOrganizations>>,
+  TError = unknown,
+>(
+  options: {
+    query: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listMyOrganizations>>, TError, TData>
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listMyOrganizations>>,
+          TError,
+          Awaited<ReturnType<typeof listMyOrganizations>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListMyOrganizations<
+  TData = Awaited<ReturnType<typeof listMyOrganizations>>,
+  TError = unknown,
+>(
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listMyOrganizations>>, TError, TData>
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listMyOrganizations>>,
+          TError,
+          Awaited<ReturnType<typeof listMyOrganizations>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListMyOrganizations<
+  TData = Awaited<ReturnType<typeof listMyOrganizations>>,
+  TError = unknown,
+>(
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listMyOrganizations>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List My Organizations
+ */
+
+export function useListMyOrganizations<
+  TData = Awaited<ReturnType<typeof listMyOrganizations>>,
+  TError = unknown,
+>(
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listMyOrganizations>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListMyOrganizationsQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getGetOrganizationUrl = (orgId: string) => {
   return `/api/orgs/${orgId}`;
@@ -761,38 +1379,120 @@ export const getGetOrganizationUrl = (orgId: string) => {
  */
 export const getOrganization = async (
   orgId: string,
-  options?: RequestInit,
-): Promise<getOrganizationResponse> => {
-  const res = await fetch(getGetOrganizationUrl(orgId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<MyOrganization> => {
+  return apiFetch<MyOrganization>(getGetOrganizationUrl(orgId), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getOrganizationResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as getOrganizationResponse;
 };
 
-export type createInvitationResponse201 = {
-  data: CreatedInvitationOut;
-  status: 201;
+export const getGetOrganizationQueryKey = (orgId: string) => {
+  return [`/api/orgs/${orgId}`] as const;
 };
 
-export type createInvitationResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export const getGetOrganizationQueryOptions = <
+  TData = Awaited<ReturnType<typeof getOrganization>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getOrganization>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetOrganizationQueryKey(orgId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getOrganization>>> = ({ signal }) =>
+    getOrganization(orgId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getOrganization>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
 };
 
-export type createInvitationResponseSuccess = createInvitationResponse201 & {
-  headers: Headers;
-};
-export type createInvitationResponseError = createInvitationResponse422 & {
-  headers: Headers;
-};
+export type GetOrganizationQueryResult = NonNullable<Awaited<ReturnType<typeof getOrganization>>>;
+export type GetOrganizationQueryError = HTTPValidationError;
 
-export type createInvitationResponse =
-  createInvitationResponseSuccess | createInvitationResponseError;
+export function useGetOrganization<
+  TData = Awaited<ReturnType<typeof getOrganization>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getOrganization>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getOrganization>>,
+          TError,
+          Awaited<ReturnType<typeof getOrganization>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetOrganization<
+  TData = Awaited<ReturnType<typeof getOrganization>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getOrganization>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getOrganization>>,
+          TError,
+          Awaited<ReturnType<typeof getOrganization>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetOrganization<
+  TData = Awaited<ReturnType<typeof getOrganization>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getOrganization>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary Get Organization
+ */
+
+export function useGetOrganization<
+  TData = Awaited<ReturnType<typeof getOrganization>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getOrganization>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetOrganizationQueryOptions(orgId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getCreateInvitationUrl = (orgId: string) => {
   return `/api/orgs/${orgId}/invitations`;
@@ -806,8 +1506,8 @@ export const getCreateInvitationUrl = (orgId: string) => {
 export const createInvitation = async (
   orgId: string,
   invitationIn: InvitationIn,
-  options?: RequestInit,
-): Promise<createInvitationResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<CreatedInvitationOut> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -827,37 +1527,81 @@ export const createInvitation = async (
     }
     return headers;
   };
-  const res = await fetch(getCreateInvitationUrl(orgId), {
+  return apiFetch<CreatedInvitationOut>(getCreateInvitationUrl(orgId), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(invitationIn),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: createInvitationResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as createInvitationResponse;
 };
 
-export type listInvitationsResponse200 = {
-  data: InvitationOut[];
-  status: 200;
+export const getCreateInvitationMutationKey = () => ["createInvitation"] as const;
+
+export const getCreateInvitationMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createInvitation>>,
+    TError,
+    CreateInvitationMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createInvitation>>,
+  TError,
+  CreateInvitationMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCreateInvitationMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createInvitation>>,
+    CreateInvitationMutationVariables
+  > = (props) => {
+    const { orgId, data } = props ?? {};
+
+    return createInvitation(orgId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type listInvitationsResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type CreateInvitationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createInvitation>>
+>;
+export type CreateInvitationMutationBody = InvitationIn;
+export type CreateInvitationMutationError = HTTPValidationError;
+export type CreateInvitationMutationVariables = { orgId: string; data: InvitationIn };
 
-export type listInvitationsResponseSuccess = listInvitationsResponse200 & {
-  headers: Headers;
+/**
+ * @summary Create Invitation
+ */
+export const useCreateInvitation = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof createInvitation>>,
+      TError,
+      CreateInvitationMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof createInvitation>>,
+  TError,
+  CreateInvitationMutationVariables,
+  TContext
+> => {
+  return useMutation(getCreateInvitationMutationOptions(options), queryClient);
 };
-export type listInvitationsResponseError = listInvitationsResponse422 & {
-  headers: Headers;
-};
-
-export type listInvitationsResponse = listInvitationsResponseSuccess | listInvitationsResponseError;
 
 export const getListInvitationsUrl = (orgId: string) => {
   return `/api/orgs/${orgId}/invitations`;
@@ -868,38 +1612,120 @@ export const getListInvitationsUrl = (orgId: string) => {
  */
 export const listInvitations = async (
   orgId: string,
-  options?: RequestInit,
-): Promise<listInvitationsResponse> => {
-  const res = await fetch(getListInvitationsUrl(orgId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<InvitationOut[]> => {
+  return apiFetch<InvitationOut[]>(getListInvitationsUrl(orgId), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: listInvitationsResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as listInvitationsResponse;
 };
 
-export type revokeInvitationResponse204 = {
-  data: void;
-  status: 204;
+export const getListInvitationsQueryKey = (orgId: string) => {
+  return [`/api/orgs/${orgId}/invitations`] as const;
 };
 
-export type revokeInvitationResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export const getListInvitationsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listInvitations>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listInvitations>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListInvitationsQueryKey(orgId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listInvitations>>> = ({ signal }) =>
+    listInvitations(orgId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listInvitations>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
 };
 
-export type revokeInvitationResponseSuccess = revokeInvitationResponse204 & {
-  headers: Headers;
-};
-export type revokeInvitationResponseError = revokeInvitationResponse422 & {
-  headers: Headers;
-};
+export type ListInvitationsQueryResult = NonNullable<Awaited<ReturnType<typeof listInvitations>>>;
+export type ListInvitationsQueryError = HTTPValidationError;
 
-export type revokeInvitationResponse =
-  revokeInvitationResponseSuccess | revokeInvitationResponseError;
+export function useListInvitations<
+  TData = Awaited<ReturnType<typeof listInvitations>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listInvitations>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listInvitations>>,
+          TError,
+          Awaited<ReturnType<typeof listInvitations>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListInvitations<
+  TData = Awaited<ReturnType<typeof listInvitations>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listInvitations>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listInvitations>>,
+          TError,
+          Awaited<ReturnType<typeof listInvitations>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListInvitations<
+  TData = Awaited<ReturnType<typeof listInvitations>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listInvitations>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Invitations
+ */
+
+export function useListInvitations<
+  TData = Awaited<ReturnType<typeof listInvitations>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listInvitations>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListInvitationsQueryOptions(orgId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getRevokeInvitationUrl = (orgId: string, invitationId: string) => {
   return `/api/orgs/${orgId}/invitations/${invitationId}`;
@@ -911,38 +1737,81 @@ export const getRevokeInvitationUrl = (orgId: string, invitationId: string) => {
 export const revokeInvitation = async (
   orgId: string,
   invitationId: string,
-  options?: RequestInit,
-): Promise<revokeInvitationResponse> => {
-  const res = await fetch(getRevokeInvitationUrl(orgId, invitationId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getRevokeInvitationUrl(orgId, invitationId), {
     ...options,
     method: "DELETE",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: revokeInvitationResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as revokeInvitationResponse;
 };
 
-export type previewInvitationResponse200 = {
-  data: InvitationPreview;
-  status: 200;
+export const getRevokeInvitationMutationKey = () => ["revokeInvitation"] as const;
+
+export const getRevokeInvitationMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof revokeInvitation>>,
+    TError,
+    RevokeInvitationMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof revokeInvitation>>,
+  TError,
+  RevokeInvitationMutationVariables,
+  TContext
+> => {
+  const mutationKey = getRevokeInvitationMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof revokeInvitation>>,
+    RevokeInvitationMutationVariables
+  > = (props) => {
+    const { orgId, invitationId } = props ?? {};
+
+    return revokeInvitation(orgId, invitationId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type previewInvitationResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type RevokeInvitationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof revokeInvitation>>
+>;
 
-export type previewInvitationResponseSuccess = previewInvitationResponse200 & {
-  headers: Headers;
-};
-export type previewInvitationResponseError = previewInvitationResponse422 & {
-  headers: Headers;
-};
+export type RevokeInvitationMutationError = HTTPValidationError;
+export type RevokeInvitationMutationVariables = { orgId: string; invitationId: string };
 
-export type previewInvitationResponse =
-  previewInvitationResponseSuccess | previewInvitationResponseError;
+/**
+ * @summary Revoke Invitation
+ */
+export const useRevokeInvitation = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof revokeInvitation>>,
+      TError,
+      RevokeInvitationMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof revokeInvitation>>,
+  TError,
+  RevokeInvitationMutationVariables,
+  TContext
+> => {
+  return useMutation(getRevokeInvitationMutationOptions(options), queryClient);
+};
 
 export const getPreviewInvitationUrl = () => {
   return `/api/invitations/preview`;
@@ -954,8 +1823,8 @@ export const getPreviewInvitationUrl = () => {
  */
 export const previewInvitation = async (
   tokenIn: TokenIn,
-  options?: RequestInit,
-): Promise<previewInvitationResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<InvitationPreview> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -975,38 +1844,81 @@ export const previewInvitation = async (
     }
     return headers;
   };
-  const res = await fetch(getPreviewInvitationUrl(), {
+  return apiFetch<InvitationPreview>(getPreviewInvitationUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(tokenIn),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: previewInvitationResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as previewInvitationResponse;
 };
 
-export type acceptInvitationNewAccountResponse200 = {
-  data: SessionOut;
-  status: 200;
+export const getPreviewInvitationMutationKey = () => ["previewInvitation"] as const;
+
+export const getPreviewInvitationMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof previewInvitation>>,
+    TError,
+    PreviewInvitationMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof previewInvitation>>,
+  TError,
+  PreviewInvitationMutationVariables,
+  TContext
+> => {
+  const mutationKey = getPreviewInvitationMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof previewInvitation>>,
+    PreviewInvitationMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return previewInvitation(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type acceptInvitationNewAccountResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type PreviewInvitationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof previewInvitation>>
+>;
+export type PreviewInvitationMutationBody = TokenIn;
+export type PreviewInvitationMutationError = HTTPValidationError;
+export type PreviewInvitationMutationVariables = { data: TokenIn };
 
-export type acceptInvitationNewAccountResponseSuccess = acceptInvitationNewAccountResponse200 & {
-  headers: Headers;
+/**
+ * @summary Preview Invitation
+ */
+export const usePreviewInvitation = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof previewInvitation>>,
+      TError,
+      PreviewInvitationMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof previewInvitation>>,
+  TError,
+  PreviewInvitationMutationVariables,
+  TContext
+> => {
+  return useMutation(getPreviewInvitationMutationOptions(options), queryClient);
 };
-export type acceptInvitationNewAccountResponseError = acceptInvitationNewAccountResponse422 & {
-  headers: Headers;
-};
-
-export type acceptInvitationNewAccountResponse =
-  acceptInvitationNewAccountResponseSuccess | acceptInvitationNewAccountResponseError;
 
 export const getAcceptInvitationNewAccountUrl = () => {
   return `/api/invitations/accept-new`;
@@ -1025,8 +1937,8 @@ export const getAcceptInvitationNewAccountUrl = () => {
  */
 export const acceptInvitationNewAccount = async (
   acceptNewAccountIn: AcceptNewAccountIn,
-  options?: RequestInit,
-): Promise<acceptInvitationNewAccountResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<SessionOut> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -1046,38 +1958,82 @@ export const acceptInvitationNewAccount = async (
     }
     return headers;
   };
-  const res = await fetch(getAcceptInvitationNewAccountUrl(), {
+  return apiFetch<SessionOut>(getAcceptInvitationNewAccountUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(acceptNewAccountIn),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: acceptInvitationNewAccountResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as acceptInvitationNewAccountResponse;
 };
 
-export type acceptInvitationResponse200 = {
-  data: AcceptedOrganization;
-  status: 200;
+export const getAcceptInvitationNewAccountMutationKey = () =>
+  ["acceptInvitationNewAccount"] as const;
+
+export const getAcceptInvitationNewAccountMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof acceptInvitationNewAccount>>,
+    TError,
+    AcceptInvitationNewAccountMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof acceptInvitationNewAccount>>,
+  TError,
+  AcceptInvitationNewAccountMutationVariables,
+  TContext
+> => {
+  const mutationKey = getAcceptInvitationNewAccountMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof acceptInvitationNewAccount>>,
+    AcceptInvitationNewAccountMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return acceptInvitationNewAccount(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type acceptInvitationResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type AcceptInvitationNewAccountMutationResult = NonNullable<
+  Awaited<ReturnType<typeof acceptInvitationNewAccount>>
+>;
+export type AcceptInvitationNewAccountMutationBody = AcceptNewAccountIn;
+export type AcceptInvitationNewAccountMutationError = HTTPValidationError;
+export type AcceptInvitationNewAccountMutationVariables = { data: AcceptNewAccountIn };
 
-export type acceptInvitationResponseSuccess = acceptInvitationResponse200 & {
-  headers: Headers;
+/**
+ * @summary Accept Invitation New Account
+ */
+export const useAcceptInvitationNewAccount = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof acceptInvitationNewAccount>>,
+      TError,
+      AcceptInvitationNewAccountMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof acceptInvitationNewAccount>>,
+  TError,
+  AcceptInvitationNewAccountMutationVariables,
+  TContext
+> => {
+  return useMutation(getAcceptInvitationNewAccountMutationOptions(options), queryClient);
 };
-export type acceptInvitationResponseError = acceptInvitationResponse422 & {
-  headers: Headers;
-};
-
-export type acceptInvitationResponse =
-  acceptInvitationResponseSuccess | acceptInvitationResponseError;
 
 export const getAcceptInvitationUrl = () => {
   return `/api/invitations/accept`;
@@ -1089,8 +2045,8 @@ export const getAcceptInvitationUrl = () => {
  */
 export const acceptInvitation = async (
   tokenIn: TokenIn,
-  options?: RequestInit,
-): Promise<acceptInvitationResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<AcceptedOrganization> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -1110,37 +2066,81 @@ export const acceptInvitation = async (
     }
     return headers;
   };
-  const res = await fetch(getAcceptInvitationUrl(), {
+  return apiFetch<AcceptedOrganization>(getAcceptInvitationUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(tokenIn),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: acceptInvitationResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as acceptInvitationResponse;
 };
 
-export type listMembersResponse200 = {
-  data: MemberOut[];
-  status: 200;
+export const getAcceptInvitationMutationKey = () => ["acceptInvitation"] as const;
+
+export const getAcceptInvitationMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof acceptInvitation>>,
+    TError,
+    AcceptInvitationMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof acceptInvitation>>,
+  TError,
+  AcceptInvitationMutationVariables,
+  TContext
+> => {
+  const mutationKey = getAcceptInvitationMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof acceptInvitation>>,
+    AcceptInvitationMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return acceptInvitation(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type listMembersResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type AcceptInvitationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof acceptInvitation>>
+>;
+export type AcceptInvitationMutationBody = TokenIn;
+export type AcceptInvitationMutationError = HTTPValidationError;
+export type AcceptInvitationMutationVariables = { data: TokenIn };
 
-export type listMembersResponseSuccess = listMembersResponse200 & {
-  headers: Headers;
+/**
+ * @summary Accept Invitation
+ */
+export const useAcceptInvitation = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof acceptInvitation>>,
+      TError,
+      AcceptInvitationMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof acceptInvitation>>,
+  TError,
+  AcceptInvitationMutationVariables,
+  TContext
+> => {
+  return useMutation(getAcceptInvitationMutationOptions(options), queryClient);
 };
-export type listMembersResponseError = listMembersResponse422 & {
-  headers: Headers;
-};
-
-export type listMembersResponse = listMembersResponseSuccess | listMembersResponseError;
 
 export const getListMembersUrl = (orgId: string) => {
   return `/api/orgs/${orgId}/members`;
@@ -1151,38 +2151,120 @@ export const getListMembersUrl = (orgId: string) => {
  */
 export const listMembers = async (
   orgId: string,
-  options?: RequestInit,
-): Promise<listMembersResponse> => {
-  const res = await fetch(getListMembersUrl(orgId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<MemberOut[]> => {
+  return apiFetch<MemberOut[]>(getListMembersUrl(orgId), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: listMembersResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as listMembersResponse;
 };
 
-export type changeMemberRoleResponse204 = {
-  data: void;
-  status: 204;
+export const getListMembersQueryKey = (orgId: string) => {
+  return [`/api/orgs/${orgId}/members`] as const;
 };
 
-export type changeMemberRoleResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export const getListMembersQueryOptions = <
+  TData = Awaited<ReturnType<typeof listMembers>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listMembers>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListMembersQueryKey(orgId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listMembers>>> = ({ signal }) =>
+    listMembers(orgId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listMembers>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
 };
 
-export type changeMemberRoleResponseSuccess = changeMemberRoleResponse204 & {
-  headers: Headers;
-};
-export type changeMemberRoleResponseError = changeMemberRoleResponse422 & {
-  headers: Headers;
-};
+export type ListMembersQueryResult = NonNullable<Awaited<ReturnType<typeof listMembers>>>;
+export type ListMembersQueryError = HTTPValidationError;
 
-export type changeMemberRoleResponse =
-  changeMemberRoleResponseSuccess | changeMemberRoleResponseError;
+export function useListMembers<
+  TData = Awaited<ReturnType<typeof listMembers>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listMembers>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listMembers>>,
+          TError,
+          Awaited<ReturnType<typeof listMembers>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListMembers<
+  TData = Awaited<ReturnType<typeof listMembers>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listMembers>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listMembers>>,
+          TError,
+          Awaited<ReturnType<typeof listMembers>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListMembers<
+  TData = Awaited<ReturnType<typeof listMembers>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listMembers>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Members
+ */
+
+export function useListMembers<
+  TData = Awaited<ReturnType<typeof listMembers>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listMembers>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListMembersQueryOptions(orgId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getChangeMemberRoleUrl = (orgId: string, userId: string) => {
   return `/api/orgs/${orgId}/members/${userId}`;
@@ -1196,8 +2278,8 @@ export const changeMemberRole = async (
   orgId: string,
   userId: string,
   roleIn: RoleIn,
-  options?: RequestInit,
-): Promise<changeMemberRoleResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -1217,37 +2299,81 @@ export const changeMemberRole = async (
     }
     return headers;
   };
-  const res = await fetch(getChangeMemberRoleUrl(orgId, userId), {
+  return apiFetch<void>(getChangeMemberRoleUrl(orgId, userId), {
     ...options,
     method: "PATCH",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(roleIn),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: changeMemberRoleResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as changeMemberRoleResponse;
 };
 
-export type removeMemberResponse204 = {
-  data: void;
-  status: 204;
+export const getChangeMemberRoleMutationKey = () => ["changeMemberRole"] as const;
+
+export const getChangeMemberRoleMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof changeMemberRole>>,
+    TError,
+    ChangeMemberRoleMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof changeMemberRole>>,
+  TError,
+  ChangeMemberRoleMutationVariables,
+  TContext
+> => {
+  const mutationKey = getChangeMemberRoleMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof changeMemberRole>>,
+    ChangeMemberRoleMutationVariables
+  > = (props) => {
+    const { orgId, userId, data } = props ?? {};
+
+    return changeMemberRole(orgId, userId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type removeMemberResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type ChangeMemberRoleMutationResult = NonNullable<
+  Awaited<ReturnType<typeof changeMemberRole>>
+>;
+export type ChangeMemberRoleMutationBody = RoleIn;
+export type ChangeMemberRoleMutationError = HTTPValidationError;
+export type ChangeMemberRoleMutationVariables = { orgId: string; userId: string; data: RoleIn };
 
-export type removeMemberResponseSuccess = removeMemberResponse204 & {
-  headers: Headers;
+/**
+ * @summary Change Member Role
+ */
+export const useChangeMemberRole = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof changeMemberRole>>,
+      TError,
+      ChangeMemberRoleMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof changeMemberRole>>,
+  TError,
+  ChangeMemberRoleMutationVariables,
+  TContext
+> => {
+  return useMutation(getChangeMemberRoleMutationOptions(options), queryClient);
 };
-export type removeMemberResponseError = removeMemberResponse422 & {
-  headers: Headers;
-};
-
-export type removeMemberResponse = removeMemberResponseSuccess | removeMemberResponseError;
 
 export const getRemoveMemberUrl = (orgId: string, userId: string) => {
   return `/api/orgs/${orgId}/members/${userId}`;
@@ -1260,38 +2386,79 @@ export const getRemoveMemberUrl = (orgId: string, userId: string) => {
 export const removeMember = async (
   orgId: string,
   userId: string,
-  options?: RequestInit,
-): Promise<removeMemberResponse> => {
-  const res = await fetch(getRemoveMemberUrl(orgId, userId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getRemoveMemberUrl(orgId, userId), {
     ...options,
     method: "DELETE",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: removeMemberResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as removeMemberResponse;
 };
 
-export type leaveOrganizationResponse204 = {
-  data: void;
-  status: 204;
+export const getRemoveMemberMutationKey = () => ["removeMember"] as const;
+
+export const getRemoveMemberMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof removeMember>>,
+    TError,
+    RemoveMemberMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof removeMember>>,
+  TError,
+  RemoveMemberMutationVariables,
+  TContext
+> => {
+  const mutationKey = getRemoveMemberMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof removeMember>>,
+    RemoveMemberMutationVariables
+  > = (props) => {
+    const { orgId, userId } = props ?? {};
+
+    return removeMember(orgId, userId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type leaveOrganizationResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type RemoveMemberMutationResult = NonNullable<Awaited<ReturnType<typeof removeMember>>>;
 
-export type leaveOrganizationResponseSuccess = leaveOrganizationResponse204 & {
-  headers: Headers;
-};
-export type leaveOrganizationResponseError = leaveOrganizationResponse422 & {
-  headers: Headers;
-};
+export type RemoveMemberMutationError = HTTPValidationError;
+export type RemoveMemberMutationVariables = { orgId: string; userId: string };
 
-export type leaveOrganizationResponse =
-  leaveOrganizationResponseSuccess | leaveOrganizationResponseError;
+/**
+ * @summary Remove Member
+ */
+export const useRemoveMember = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof removeMember>>,
+      TError,
+      RemoveMemberMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof removeMember>>,
+  TError,
+  RemoveMemberMutationVariables,
+  TContext
+> => {
+  return useMutation(getRemoveMemberMutationOptions(options), queryClient);
+};
 
 export const getLeaveOrganizationUrl = (orgId: string) => {
   return `/api/orgs/${orgId}/leave`;
@@ -1303,37 +2470,81 @@ export const getLeaveOrganizationUrl = (orgId: string) => {
  */
 export const leaveOrganization = async (
   orgId: string,
-  options?: RequestInit,
-): Promise<leaveOrganizationResponse> => {
-  const res = await fetch(getLeaveOrganizationUrl(orgId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getLeaveOrganizationUrl(orgId), {
     ...options,
     method: "POST",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: leaveOrganizationResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as leaveOrganizationResponse;
 };
 
-export type listProjectsResponse200 = {
-  data: ProjectOut[];
-  status: 200;
+export const getLeaveOrganizationMutationKey = () => ["leaveOrganization"] as const;
+
+export const getLeaveOrganizationMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof leaveOrganization>>,
+    TError,
+    LeaveOrganizationMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof leaveOrganization>>,
+  TError,
+  LeaveOrganizationMutationVariables,
+  TContext
+> => {
+  const mutationKey = getLeaveOrganizationMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof leaveOrganization>>,
+    LeaveOrganizationMutationVariables
+  > = (props) => {
+    const { orgId } = props ?? {};
+
+    return leaveOrganization(orgId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type listProjectsResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type LeaveOrganizationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof leaveOrganization>>
+>;
 
-export type listProjectsResponseSuccess = listProjectsResponse200 & {
-  headers: Headers;
-};
-export type listProjectsResponseError = listProjectsResponse422 & {
-  headers: Headers;
-};
+export type LeaveOrganizationMutationError = HTTPValidationError;
+export type LeaveOrganizationMutationVariables = { orgId: string };
 
-export type listProjectsResponse = listProjectsResponseSuccess | listProjectsResponseError;
+/**
+ * @summary Leave Organization
+ */
+export const useLeaveOrganization = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof leaveOrganization>>,
+      TError,
+      LeaveOrganizationMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof leaveOrganization>>,
+  TError,
+  LeaveOrganizationMutationVariables,
+  TContext
+> => {
+  return useMutation(getLeaveOrganizationMutationOptions(options), queryClient);
+};
 
 export const getListProjectsUrl = (orgId: string) => {
   return `/api/orgs/${orgId}/projects`;
@@ -1344,37 +2555,120 @@ export const getListProjectsUrl = (orgId: string) => {
  */
 export const listProjects = async (
   orgId: string,
-  options?: RequestInit,
-): Promise<listProjectsResponse> => {
-  const res = await fetch(getListProjectsUrl(orgId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ProjectOut[]> => {
+  return apiFetch<ProjectOut[]>(getListProjectsUrl(orgId), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: listProjectsResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as listProjectsResponse;
 };
 
-export type createProjectResponse201 = {
-  data: ProjectOut;
-  status: 201;
+export const getListProjectsQueryKey = (orgId: string) => {
+  return [`/api/orgs/${orgId}/projects`] as const;
 };
 
-export type createProjectResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export const getListProjectsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listProjects>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProjects>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListProjectsQueryKey(orgId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listProjects>>> = ({ signal }) =>
+    listProjects(orgId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listProjects>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
 };
 
-export type createProjectResponseSuccess = createProjectResponse201 & {
-  headers: Headers;
-};
-export type createProjectResponseError = createProjectResponse422 & {
-  headers: Headers;
-};
+export type ListProjectsQueryResult = NonNullable<Awaited<ReturnType<typeof listProjects>>>;
+export type ListProjectsQueryError = HTTPValidationError;
 
-export type createProjectResponse = createProjectResponseSuccess | createProjectResponseError;
+export function useListProjects<
+  TData = Awaited<ReturnType<typeof listProjects>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProjects>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProjects>>,
+          TError,
+          Awaited<ReturnType<typeof listProjects>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListProjects<
+  TData = Awaited<ReturnType<typeof listProjects>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProjects>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProjects>>,
+          TError,
+          Awaited<ReturnType<typeof listProjects>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListProjects<
+  TData = Awaited<ReturnType<typeof listProjects>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProjects>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Projects
+ */
+
+export function useListProjects<
+  TData = Awaited<ReturnType<typeof listProjects>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProjects>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListProjectsQueryOptions(orgId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getCreateProjectUrl = (orgId: string) => {
   return `/api/orgs/${orgId}/projects`;
@@ -1386,8 +2680,8 @@ export const getCreateProjectUrl = (orgId: string) => {
 export const createProject = async (
   orgId: string,
   projectIn: ProjectIn,
-  options?: RequestInit,
-): Promise<createProjectResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ProjectOut> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -1407,37 +2701,79 @@ export const createProject = async (
     }
     return headers;
   };
-  const res = await fetch(getCreateProjectUrl(orgId), {
+  return apiFetch<ProjectOut>(getCreateProjectUrl(orgId), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(projectIn),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: createProjectResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as createProjectResponse;
 };
 
-export type getProjectResponse200 = {
-  data: ProjectOut;
-  status: 200;
+export const getCreateProjectMutationKey = () => ["createProject"] as const;
+
+export const getCreateProjectMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createProject>>,
+    TError,
+    CreateProjectMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createProject>>,
+  TError,
+  CreateProjectMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCreateProjectMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createProject>>,
+    CreateProjectMutationVariables
+  > = (props) => {
+    const { orgId, data } = props ?? {};
+
+    return createProject(orgId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type getProjectResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type CreateProjectMutationResult = NonNullable<Awaited<ReturnType<typeof createProject>>>;
+export type CreateProjectMutationBody = ProjectIn;
+export type CreateProjectMutationError = HTTPValidationError;
+export type CreateProjectMutationVariables = { orgId: string; data: ProjectIn };
 
-export type getProjectResponseSuccess = getProjectResponse200 & {
-  headers: Headers;
+/**
+ * @summary Create Project
+ */
+export const useCreateProject = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof createProject>>,
+      TError,
+      CreateProjectMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof createProject>>,
+  TError,
+  CreateProjectMutationVariables,
+  TContext
+> => {
+  return useMutation(getCreateProjectMutationOptions(options), queryClient);
 };
-export type getProjectResponseError = getProjectResponse422 & {
-  headers: Headers;
-};
-
-export type getProjectResponse = getProjectResponseSuccess | getProjectResponseError;
 
 export const getGetProjectUrl = (orgId: string, projectId: string) => {
   return `/api/orgs/${orgId}/projects/${projectId}`;
@@ -1449,37 +2785,125 @@ export const getGetProjectUrl = (orgId: string, projectId: string) => {
 export const getProject = async (
   orgId: string,
   projectId: string,
-  options?: RequestInit,
-): Promise<getProjectResponse> => {
-  const res = await fetch(getGetProjectUrl(orgId, projectId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ProjectOut> => {
+  return apiFetch<ProjectOut>(getGetProjectUrl(orgId, projectId), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getProjectResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as getProjectResponse;
 };
 
-export type updateProjectResponse200 = {
-  data: ProjectOut;
-  status: 200;
+export const getGetProjectQueryKey = (orgId: string, projectId: string) => {
+  return [`/api/orgs/${orgId}/projects/${projectId}`] as const;
 };
 
-export type updateProjectResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export const getGetProjectQueryOptions = <
+  TData = Awaited<ReturnType<typeof getProject>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getProject>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetProjectQueryKey(orgId, projectId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getProject>>> = ({ signal }) =>
+    getProject(orgId, projectId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined && projectId !== null && projectId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getProject>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
 };
 
-export type updateProjectResponseSuccess = updateProjectResponse200 & {
-  headers: Headers;
-};
-export type updateProjectResponseError = updateProjectResponse422 & {
-  headers: Headers;
-};
+export type GetProjectQueryResult = NonNullable<Awaited<ReturnType<typeof getProject>>>;
+export type GetProjectQueryError = HTTPValidationError;
 
-export type updateProjectResponse = updateProjectResponseSuccess | updateProjectResponseError;
+export function useGetProject<
+  TData = Awaited<ReturnType<typeof getProject>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getProject>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getProject>>,
+          TError,
+          Awaited<ReturnType<typeof getProject>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetProject<
+  TData = Awaited<ReturnType<typeof getProject>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getProject>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getProject>>,
+          TError,
+          Awaited<ReturnType<typeof getProject>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetProject<
+  TData = Awaited<ReturnType<typeof getProject>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getProject>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary Get Project
+ */
+
+export function useGetProject<
+  TData = Awaited<ReturnType<typeof getProject>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getProject>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetProjectQueryOptions(orgId, projectId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getUpdateProjectUrl = (orgId: string, projectId: string) => {
   return `/api/orgs/${orgId}/projects/${projectId}`;
@@ -1493,8 +2917,8 @@ export const updateProject = async (
   orgId: string,
   projectId: string,
   projectPatch: ProjectPatch,
-  options?: RequestInit,
-): Promise<updateProjectResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ProjectOut> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -1514,37 +2938,83 @@ export const updateProject = async (
     }
     return headers;
   };
-  const res = await fetch(getUpdateProjectUrl(orgId, projectId), {
+  return apiFetch<ProjectOut>(getUpdateProjectUrl(orgId, projectId), {
     ...options,
     method: "PATCH",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(projectPatch),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: updateProjectResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as updateProjectResponse;
 };
 
-export type deleteProjectResponse204 = {
-  data: void;
-  status: 204;
+export const getUpdateProjectMutationKey = () => ["updateProject"] as const;
+
+export const getUpdateProjectMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateProject>>,
+    TError,
+    UpdateProjectMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateProject>>,
+  TError,
+  UpdateProjectMutationVariables,
+  TContext
+> => {
+  const mutationKey = getUpdateProjectMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateProject>>,
+    UpdateProjectMutationVariables
+  > = (props) => {
+    const { orgId, projectId, data } = props ?? {};
+
+    return updateProject(orgId, projectId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type deleteProjectResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export type UpdateProjectMutationResult = NonNullable<Awaited<ReturnType<typeof updateProject>>>;
+export type UpdateProjectMutationBody = ProjectPatch;
+export type UpdateProjectMutationError = HTTPValidationError;
+export type UpdateProjectMutationVariables = {
+  orgId: string;
+  projectId: string;
+  data: ProjectPatch;
 };
 
-export type deleteProjectResponseSuccess = deleteProjectResponse204 & {
-  headers: Headers;
+/**
+ * @summary Update Project
+ */
+export const useUpdateProject = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof updateProject>>,
+      TError,
+      UpdateProjectMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof updateProject>>,
+  TError,
+  UpdateProjectMutationVariables,
+  TContext
+> => {
+  return useMutation(getUpdateProjectMutationOptions(options), queryClient);
 };
-export type deleteProjectResponseError = deleteProjectResponse422 & {
-  headers: Headers;
-};
-
-export type deleteProjectResponse = deleteProjectResponseSuccess | deleteProjectResponseError;
 
 export const getDeleteProjectUrl = (orgId: string, projectId: string) => {
   return `/api/orgs/${orgId}/projects/${projectId}`;
@@ -1557,37 +3027,79 @@ export const getDeleteProjectUrl = (orgId: string, projectId: string) => {
 export const deleteProject = async (
   orgId: string,
   projectId: string,
-  options?: RequestInit,
-): Promise<deleteProjectResponse> => {
-  const res = await fetch(getDeleteProjectUrl(orgId, projectId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getDeleteProjectUrl(orgId, projectId), {
     ...options,
     method: "DELETE",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: deleteProjectResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as deleteProjectResponse;
 };
 
-export type uploadDatasetResponse201 = {
-  data: DatasetOut;
-  status: 201;
+export const getDeleteProjectMutationKey = () => ["deleteProject"] as const;
+
+export const getDeleteProjectMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteProject>>,
+    TError,
+    DeleteProjectMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteProject>>,
+  TError,
+  DeleteProjectMutationVariables,
+  TContext
+> => {
+  const mutationKey = getDeleteProjectMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteProject>>,
+    DeleteProjectMutationVariables
+  > = (props) => {
+    const { orgId, projectId } = props ?? {};
+
+    return deleteProject(orgId, projectId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type uploadDatasetResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type DeleteProjectMutationResult = NonNullable<Awaited<ReturnType<typeof deleteProject>>>;
 
-export type uploadDatasetResponseSuccess = uploadDatasetResponse201 & {
-  headers: Headers;
-};
-export type uploadDatasetResponseError = uploadDatasetResponse422 & {
-  headers: Headers;
-};
+export type DeleteProjectMutationError = HTTPValidationError;
+export type DeleteProjectMutationVariables = { orgId: string; projectId: string };
 
-export type uploadDatasetResponse = uploadDatasetResponseSuccess | uploadDatasetResponseError;
+/**
+ * @summary Delete Project
+ */
+export const useDeleteProject = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof deleteProject>>,
+      TError,
+      DeleteProjectMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof deleteProject>>,
+  TError,
+  DeleteProjectMutationVariables,
+  TContext
+> => {
+  return useMutation(getDeleteProjectMutationOptions(options), queryClient);
+};
 
 export const getUploadDatasetUrl = (orgId: string, projectId: string) => {
   return `/api/orgs/${orgId}/projects/${projectId}/datasets`;
@@ -1606,8 +3118,8 @@ export const uploadDataset = async (
   orgId: string,
   projectId: string,
   uploadDatasetBody: UploadDatasetBody,
-  options?: RequestInit,
-): Promise<uploadDatasetResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatasetOut> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -1627,37 +3139,83 @@ export const uploadDataset = async (
     }
     return headers;
   };
-  const res = await fetch(getUploadDatasetUrl(orgId, projectId), {
+  return apiFetch<DatasetOut>(getUploadDatasetUrl(orgId, projectId), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(uploadDatasetBody),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: uploadDatasetResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as uploadDatasetResponse;
 };
 
-export type listDatasetsResponse200 = {
-  data: DatasetOut[];
-  status: 200;
+export const getUploadDatasetMutationKey = () => ["uploadDataset"] as const;
+
+export const getUploadDatasetMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof uploadDataset>>,
+    TError,
+    UploadDatasetMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof uploadDataset>>,
+  TError,
+  UploadDatasetMutationVariables,
+  TContext
+> => {
+  const mutationKey = getUploadDatasetMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof uploadDataset>>,
+    UploadDatasetMutationVariables
+  > = (props) => {
+    const { orgId, projectId, data } = props ?? {};
+
+    return uploadDataset(orgId, projectId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type listDatasetsResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export type UploadDatasetMutationResult = NonNullable<Awaited<ReturnType<typeof uploadDataset>>>;
+export type UploadDatasetMutationBody = UploadDatasetBody;
+export type UploadDatasetMutationError = HTTPValidationError;
+export type UploadDatasetMutationVariables = {
+  orgId: string;
+  projectId: string;
+  data: UploadDatasetBody;
 };
 
-export type listDatasetsResponseSuccess = listDatasetsResponse200 & {
-  headers: Headers;
+/**
+ * @summary Upload Dataset
+ */
+export const useUploadDataset = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof uploadDataset>>,
+      TError,
+      UploadDatasetMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof uploadDataset>>,
+  TError,
+  UploadDatasetMutationVariables,
+  TContext
+> => {
+  return useMutation(getUploadDatasetMutationOptions(options), queryClient);
 };
-export type listDatasetsResponseError = listDatasetsResponse422 & {
-  headers: Headers;
-};
-
-export type listDatasetsResponse = listDatasetsResponseSuccess | listDatasetsResponseError;
 
 export const getListDatasetsUrl = (orgId: string, projectId: string) => {
   return `/api/orgs/${orgId}/projects/${projectId}/datasets`;
@@ -1669,37 +3227,125 @@ export const getListDatasetsUrl = (orgId: string, projectId: string) => {
 export const listDatasets = async (
   orgId: string,
   projectId: string,
-  options?: RequestInit,
-): Promise<listDatasetsResponse> => {
-  const res = await fetch(getListDatasetsUrl(orgId, projectId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatasetOut[]> => {
+  return apiFetch<DatasetOut[]>(getListDatasetsUrl(orgId, projectId), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: listDatasetsResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as listDatasetsResponse;
 };
 
-export type getDatasetResponse200 = {
-  data: DatasetOut;
-  status: 200;
+export const getListDatasetsQueryKey = (orgId: string, projectId: string) => {
+  return [`/api/orgs/${orgId}/projects/${projectId}/datasets`] as const;
 };
 
-export type getDatasetResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export const getListDatasetsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listDatasets>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatasets>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListDatasetsQueryKey(orgId, projectId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listDatasets>>> = ({ signal }) =>
+    listDatasets(orgId, projectId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined && projectId !== null && projectId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listDatasets>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
 };
 
-export type getDatasetResponseSuccess = getDatasetResponse200 & {
-  headers: Headers;
-};
-export type getDatasetResponseError = getDatasetResponse422 & {
-  headers: Headers;
-};
+export type ListDatasetsQueryResult = NonNullable<Awaited<ReturnType<typeof listDatasets>>>;
+export type ListDatasetsQueryError = HTTPValidationError;
 
-export type getDatasetResponse = getDatasetResponseSuccess | getDatasetResponseError;
+export function useListDatasets<
+  TData = Awaited<ReturnType<typeof listDatasets>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatasets>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDatasets>>,
+          TError,
+          Awaited<ReturnType<typeof listDatasets>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListDatasets<
+  TData = Awaited<ReturnType<typeof listDatasets>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatasets>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDatasets>>,
+          TError,
+          Awaited<ReturnType<typeof listDatasets>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListDatasets<
+  TData = Awaited<ReturnType<typeof listDatasets>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatasets>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Datasets
+ */
+
+export function useListDatasets<
+  TData = Awaited<ReturnType<typeof listDatasets>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatasets>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListDatasetsQueryOptions(orgId, projectId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getGetDatasetUrl = (orgId: string, datasetId: string) => {
   return `/api/orgs/${orgId}/datasets/${datasetId}`;
@@ -1711,37 +3357,125 @@ export const getGetDatasetUrl = (orgId: string, datasetId: string) => {
 export const getDataset = async (
   orgId: string,
   datasetId: string,
-  options?: RequestInit,
-): Promise<getDatasetResponse> => {
-  const res = await fetch(getGetDatasetUrl(orgId, datasetId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatasetOut> => {
+  return apiFetch<DatasetOut>(getGetDatasetUrl(orgId, datasetId), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getDatasetResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as getDatasetResponse;
 };
 
-export type deleteDatasetResponse204 = {
-  data: void;
-  status: 204;
+export const getGetDatasetQueryKey = (orgId: string, datasetId: string) => {
+  return [`/api/orgs/${orgId}/datasets/${datasetId}`] as const;
 };
 
-export type deleteDatasetResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
+export const getGetDatasetQueryOptions = <
+  TData = Awaited<ReturnType<typeof getDataset>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  datasetId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getDataset>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetDatasetQueryKey(orgId, datasetId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getDataset>>> = ({ signal }) =>
+    getDataset(orgId, datasetId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined && datasetId !== null && datasetId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getDataset>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
 };
 
-export type deleteDatasetResponseSuccess = deleteDatasetResponse204 & {
-  headers: Headers;
-};
-export type deleteDatasetResponseError = deleteDatasetResponse422 & {
-  headers: Headers;
-};
+export type GetDatasetQueryResult = NonNullable<Awaited<ReturnType<typeof getDataset>>>;
+export type GetDatasetQueryError = HTTPValidationError;
 
-export type deleteDatasetResponse = deleteDatasetResponseSuccess | deleteDatasetResponseError;
+export function useGetDataset<
+  TData = Awaited<ReturnType<typeof getDataset>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  datasetId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getDataset>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDataset>>,
+          TError,
+          Awaited<ReturnType<typeof getDataset>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetDataset<
+  TData = Awaited<ReturnType<typeof getDataset>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  datasetId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getDataset>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDataset>>,
+          TError,
+          Awaited<ReturnType<typeof getDataset>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetDataset<
+  TData = Awaited<ReturnType<typeof getDataset>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  datasetId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getDataset>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary Get Dataset
+ */
+
+export function useGetDataset<
+  TData = Awaited<ReturnType<typeof getDataset>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  datasetId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getDataset>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetDatasetQueryOptions(orgId, datasetId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getDeleteDatasetUrl = (orgId: string, datasetId: string) => {
   return `/api/orgs/${orgId}/datasets/${datasetId}`;
@@ -1754,38 +3488,79 @@ export const getDeleteDatasetUrl = (orgId: string, datasetId: string) => {
 export const deleteDataset = async (
   orgId: string,
   datasetId: string,
-  options?: RequestInit,
-): Promise<deleteDatasetResponse> => {
-  const res = await fetch(getDeleteDatasetUrl(orgId, datasetId), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getDeleteDatasetUrl(orgId, datasetId), {
     ...options,
     method: "DELETE",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: deleteDatasetResponse["data"] = body ? JSON.parse(body) : undefined;
-  return { data, status: res.status, headers: res.headers } as deleteDatasetResponse;
 };
 
-export type listDatasetItemsResponse200 = {
-  data: ItemsPage;
-  status: 200;
+export const getDeleteDatasetMutationKey = () => ["deleteDataset"] as const;
+
+export const getDeleteDatasetMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteDataset>>,
+    TError,
+    DeleteDatasetMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteDataset>>,
+  TError,
+  DeleteDatasetMutationVariables,
+  TContext
+> => {
+  const mutationKey = getDeleteDatasetMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteDataset>>,
+    DeleteDatasetMutationVariables
+  > = (props) => {
+    const { orgId, datasetId } = props ?? {};
+
+    return deleteDataset(orgId, datasetId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
 };
 
-export type listDatasetItemsResponse422 = {
-  data: HTTPValidationError;
-  status: 422;
-};
+export type DeleteDatasetMutationResult = NonNullable<Awaited<ReturnType<typeof deleteDataset>>>;
 
-export type listDatasetItemsResponseSuccess = listDatasetItemsResponse200 & {
-  headers: Headers;
-};
-export type listDatasetItemsResponseError = listDatasetItemsResponse422 & {
-  headers: Headers;
-};
+export type DeleteDatasetMutationError = HTTPValidationError;
+export type DeleteDatasetMutationVariables = { orgId: string; datasetId: string };
 
-export type listDatasetItemsResponse =
-  listDatasetItemsResponseSuccess | listDatasetItemsResponseError;
+/**
+ * @summary Delete Dataset
+ */
+export const useDeleteDataset = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof deleteDataset>>,
+      TError,
+      DeleteDatasetMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof deleteDataset>>,
+  TError,
+  DeleteDatasetMutationVariables,
+  TContext
+> => {
+  return useMutation(getDeleteDatasetMutationOptions(options), queryClient);
+};
 
 export const getListDatasetItemsUrl = (
   orgId: string,
@@ -1814,15 +3589,131 @@ export const listDatasetItems = async (
   orgId: string,
   datasetId: string,
   params?: ListDatasetItemsParams,
-  options?: RequestInit,
-): Promise<listDatasetItemsResponse> => {
-  const res = await fetch(getListDatasetItemsUrl(orgId, datasetId, params), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ItemsPage> => {
+  return apiFetch<ItemsPage>(getListDatasetItemsUrl(orgId, datasetId, params), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: listDatasetItemsResponse["data"] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as listDatasetItemsResponse;
 };
+
+export const getListDatasetItemsQueryKey = (
+  orgId: string,
+  datasetId: string,
+  params?: ListDatasetItemsParams,
+) => {
+  return [`/api/orgs/${orgId}/datasets/${datasetId}/items`, ...(params ? [params] : [])] as const;
+};
+
+export const getListDatasetItemsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listDatasetItems>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  datasetId: string,
+  params?: ListDatasetItemsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatasetItems>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListDatasetItemsQueryKey(orgId, datasetId, params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listDatasetItems>>> = ({ signal }) =>
+    listDatasetItems(orgId, datasetId, params, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined && datasetId !== null && datasetId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listDatasetItems>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type ListDatasetItemsQueryResult = NonNullable<Awaited<ReturnType<typeof listDatasetItems>>>;
+export type ListDatasetItemsQueryError = HTTPValidationError;
+
+export function useListDatasetItems<
+  TData = Awaited<ReturnType<typeof listDatasetItems>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  datasetId: string,
+  params: undefined | ListDatasetItemsParams,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatasetItems>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDatasetItems>>,
+          TError,
+          Awaited<ReturnType<typeof listDatasetItems>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListDatasetItems<
+  TData = Awaited<ReturnType<typeof listDatasetItems>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  datasetId: string,
+  params?: ListDatasetItemsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatasetItems>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDatasetItems>>,
+          TError,
+          Awaited<ReturnType<typeof listDatasetItems>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListDatasetItems<
+  TData = Awaited<ReturnType<typeof listDatasetItems>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  datasetId: string,
+  params?: ListDatasetItemsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatasetItems>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Dataset Items
+ */
+
+export function useListDatasetItems<
+  TData = Awaited<ReturnType<typeof listDatasetItems>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  datasetId: string,
+  params?: ListDatasetItemsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatasetItems>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListDatasetItemsQueryOptions(orgId, datasetId, params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
