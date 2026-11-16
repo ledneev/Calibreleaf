@@ -268,7 +268,10 @@ async def test_every_session_answer_reports_the_time_left(
         "/api/auth/login", json={"email": "alice@example.com", "password": PASSWORD}
     )
     assert login.json()["reauthentication_remaining_seconds"] in _about(window)
-    assert await _remaining(client) in _about(window)
+    assert login.headers["cache-control"] == "no-store"
+    session = await client.get("/api/auth/session")
+    assert session.json()["reauthentication_remaining_seconds"] in _about(window)
+    assert session.headers["cache-control"] == "no-store"
 
     headers = {"X-CSRF-Token": login.json()["csrf_token"]}
     link = (await invite(client, everyone, headers, "new@example.com"))["link"]
@@ -278,6 +281,7 @@ async def test_every_session_answer_reports_the_time_left(
     )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["reauthentication_remaining_seconds"] in _about(window)
+    assert accepted.headers["cache-control"] == "no-store"
 
 
 async def test_time_left_goes_down_and_reauthenticate_restores_it(

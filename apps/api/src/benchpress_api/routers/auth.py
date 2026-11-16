@@ -62,6 +62,10 @@ class SessionOut(BaseModel):
     )
 
 
+# Answers with a CSRF token are never stored by the browser or a proxy.
+NO_STORE = {"Cache-Control": "no-store"}
+
+
 async def _session_out(
     db: AsyncSession,
     settings: Settings,
@@ -102,6 +106,7 @@ async def start_session(
         ip=ip,
     )
     set_session_cookie(response, created.token, settings)
+    response.headers.update(NO_STORE)
     user_ctx = await enter_user_context(db, user_id)
     remaining = await sessions.reauthentication_remaining_for(
         db, created.session.id, settings.reauthentication_window
@@ -148,8 +153,9 @@ async def logout(
 
 @router.get("/session")
 async def get_session(
-    current: CurrentSessionDep, db: DbSession, settings: SettingsDep
+    current: CurrentSessionDep, db: DbSession, settings: SettingsDep, response: Response
 ) -> SessionOut:
+    response.headers.update(NO_STORE)
     return await _session_out(
         db, settings, current.id, current.user, current.reauthentication_remaining_seconds
     )
