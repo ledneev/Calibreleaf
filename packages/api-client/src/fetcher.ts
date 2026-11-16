@@ -84,6 +84,12 @@ let pendingReauthentication: {
 /**
  * The re-authentication dialog registers here. The handler resolves when the user re-entered the
  * password successfully and rejects (with `ReauthenticationCancelled`) when they cancel.
+ *
+ * Returns the function that unregisters it. Register from an effect, with a stable reference:
+ * a different function, or the cleanup of the previous one, cancels the pending dialog. In React,
+ * register once (`useEffect(() => setReauthenticationHandler(handler), [])` with a handler that
+ * reads its state through refs), so a re-render of the open dialog does not cancel its own wait.
+ * StrictMode's second effect run registers the same function again, which is harmless.
  */
 export function setReauthenticationHandler(handler: ReauthenticationHandler): () => void {
   // A dialog that goes away (unmount, replaced) can no longer settle the promise it was given.

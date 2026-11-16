@@ -58,9 +58,10 @@ Where the token comes from and goes:
   `DELETE /api/auth/sessions/{currentSessionId}`, and by the two events below.
 
 Invariants:
-1. Only plain same-origin API paths are sent: the URL starts with `/api/`, has no `#`, `\`,
-   whitespace, control characters or encoded `/` and `\`, and `URL` normalization does not
-   change its path. Path parameters are percent-encoded by the generated client
+1. Only plain same-origin API paths are sent: the URL starts with `/api/`, its path has no
+   encoded slash or backslash (`%2F`, `%5C`), no empty segment and no trailing slash, and `URL`
+   normalization does not change it (which also refuses dot segments, `%2e`, a raw backslash,
+   whitespace, control characters and `#`). Path parameters are percent-encoded by the generated client
    (`urlEncodeParameters`). Redirects are refused (`redirect: "error"`).
 2. `X-CSRF-Token` goes only on unsafe methods and only when a token is held; a caller cannot
    set it. `credentials` is always `same-origin`.
@@ -69,7 +70,10 @@ Invariants:
 4. A request is sent at most three times: once more after `403 csrf_invalid` (after one
    `GET /session`) and once more after `403 reauthentication_required` (after the dialog). A
    repeat happens only in the generation the request started in, and only with a string body,
-   which is sent again unchanged. Nothing else is repeated (see Testing for why this is safe).
+   which is sent again unchanged. After a CSRF refresh it also needs the same user: known when
+   the request was sent and found again by the refresh; a request sent without a known user (no
+   token yet, or right after an identity change) is not repeated. Nothing else is repeated (see
+   Testing for why this is safe).
 5. One re-authentication dialog serves every request that needs it at the same time. Its promise
    always settles: success; `ReauthenticationCancelled` on cancel, with no handler registered,
    when the handler unregisters or is replaced, on sign-in and when the token is erased; a
@@ -91,9 +95,13 @@ Events (`onUnauthenticated(listener)`, the listener gets a reason):
   try/catch. Sign-out and revoking the own session emit nothing: the screen that did it clears
   the query cache itself.
 
-Re-authentication: the dialog registers with `setReauthenticationHandler(handler)`; the handler
-resolves after a successful `POST /api/auth/reauthenticate` and rejects with
-`ReauthenticationCancelled` on cancel. `resetFetcherForTests` is exported only from
+Re-authentication: the dialog registers with `setReauthenticationHandler(handler)`, which returns
+the function that unregisters it; the handler resolves after a successful
+`POST /api/auth/reauthenticate` and rejects with `ReauthenticationCancelled` on cancel. The
+handler is registered from an effect with a stable reference (register once, state through
+refs): registering a different function, or the cleanup of the previous one, cancels the
+pending dialog, so a handler recreated on every render would cancel its own wait when the dialog
+opens. `resetFetcherForTests` is exported only from
 `api-client/testing`.
 
 ### Code structure
