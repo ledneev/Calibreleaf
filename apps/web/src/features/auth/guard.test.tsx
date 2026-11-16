@@ -2,10 +2,14 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getGetSessionUrl, getListSessionsUrl, getSession, listSessions } from "api-client";
 import { http, HttpResponse } from "msw/http";
+import type { RouteObject } from "react-router";
+import { RootLayout } from "@/RootLayout";
 import { routes, appRoutes } from "@/router";
 import { MESSAGES } from "@/shared/api/errors";
 import { server } from "@/test/msw-server";
-import { ProjectsPage } from "./test-pages";
+import { RequireSession } from "./RequireSession";
+import { SignInPage } from "./SignInPage";
+import { HomePage, ProjectsPage } from "./test-pages";
 import { peekSessionEnd, recordSessionEnd } from "./session-end";
 import {
   cacheMentionsUserA,
@@ -263,58 +267,118 @@ describe("/sign-in with a live session", () => {
   });
 });
 
-describe("an event while leaving a public route", () => {
-  // A lazy route keeps the old location (/sign-in) until its code has loaded; an event in that
-  // window lands on a public route, so SessionEvents records no reason (Р4).
-  function lazyProjects() {
+describe("an event during a transition (decision Р9)", () => {
+  // A lazy route keeps the old location until its code has loaded. SessionEvents goes by the
+  // destination of the pending transition, not the page that is still on screen.
+  function gate() {
     let open: () => void = () => undefined;
-    const gate = new Promise<void>((resolve) => {
+    const opened = new Promise<void>((resolve) => {
       open = resolve;
     });
-    const tree = appRoutes([
-      {
-        path: "/projects",
-        lazy: async () => {
-          await gate;
-          return { Component: ProjectsPage };
-        },
-      },
-    ]);
-    return { tree, open };
+    return { opened, open };
   }
 
   test.each([
-    ["identity_changed", ok(USER_B, "tok-b")],
-    ["session_expired", unauthenticated],
-  ] as const)("%s: the guard does not stay on loading", async (reason, answer) => {
-    // A signed in; /sign-in with a live session goes on to next, the lazy /projects.
-    const session = sessionEndpoint([ok(USER_A, "tok-a"), ok(USER_A, "tok-a"), answer]);
-    await getSession();
-    const events = recordEvents();
-    const { tree, open } = lazyProjects();
-    const { address, queryClient } = renderRoutes("/sign-in?next=%2Fprojects", tree);
-    await waitFor(() => {
-      expect(session.calls()).toBe(2);
-    });
-    await settle();
-    expect(address()).toBe("/sign-in?next=%2Fprojects");
-
-    await act(async () => {
-      await getSession().catch(() => undefined);
-    });
-    expect(events).toEqual([reason]);
-    expect(peekSessionEnd()).toBeNull();
-
-    await act(async () => {
-      open();
+    ["identity_changed", ok(USER_B, "tok-b"), "/sign-in", MESSAGES.identity_changed],
+    ["session_expired", unauthenticated, "/sign-in?next=%2Fprojects", MESSAGES.not_authenticated],
+  ] as const)(
+    "%s while leaving /sign-in for a protected page: the reason is recorded",
+    async (reason, answer, signIn, notice) => {
+      // A signed in; /sign-in with a live session goes on to next, the lazy /projects.
+      const session = sessionEndpoint([ok(USER_A, "tok-a"), ok(USER_A, "tok-a"), answer]);
+      await getSession();
+      const events = recordEvents();
+      const { opened, open } = gate();
+      const tree = appRoutes([
+        {
+          path: "/projects",
+          lazy: async () => {
+            await opened;
+            return { Component: ProjectsPage };
+          },
+        },
+      ]);
+      const { address, queryClient } = renderRoutes("/sign-in?next=%2Fprojects", tree);
+      await waitFor(() => {
+        expect(session.calls()).toBe(2);
+      });
       await settle();
-    });
-    await settle();
-    // Not stuck on the loading screen, and nothing of A survived. Where it ends differs by
-    // reason (a guest 401 goes to sign-in; after identity_changed the wrapper accepts the
-    // next user silently, see the PR-2a-2 report), and is not fixed here.
-    expect(document.querySelector("main[aria-busy='true']")).toBeNull();
-    expect(screen.getByRole("heading")).toBeInTheDocument();
-    expect(cacheMentionsUserA(queryClient)).toEqual([]);
-  });
+      // Still on /sign-in: the transition waits for the lazy route.
+      expect(address()).toBe("/sign-in?next=%2Fprojects");
+
+      await act(async () => {
+        await getSession().catch(() => undefined);
+      });
+      expect(events).toEqual([reason]);
+
+      await act(async () => {
+        open();
+        await settle();
+      });
+
+      // The guard at /projects found the reason and sent the user to sign-in with the notice;
+      // without it, after identity_changed the next user's page opened silently.
+      expect(await screen.findByRole("alert")).toHaveTextContent(notice);
+      expect(address()).toBe(signIn);
+      expect(document.querySelector("main[aria-busy='true']")).toBeNull();
+      expect(cacheMentionsUserA(queryClient)).toEqual([]);
+    },
+  );
+
+  test.each([
+    // B is signed in behind the cookie: /sign-in with a live session and no reason goes to /.
+    ["identity_changed", ok(USER_B, "tok-b"), "/", "Home"],
+    ["session_expired", unauthenticated, "/sign-in", "Sign in"],
+  ] as const)(
+    "%s while leaving a protected page for /sign-in: no reason is recorded",
+    async (reason, answer, end, heading) => {
+      sessionEndpoint([ok(USER_A, "tok-a"), answer]);
+      const events = recordEvents();
+      const { opened, open } = gate();
+      // The real layout and guard, with a lazy sign-in page to hold the transition open.
+      const tree: RouteObject[] = [
+        {
+          Component: RootLayout,
+          children: [
+            {
+              path: "/sign-in",
+              lazy: async () => {
+                await opened;
+                return { Component: SignInPage };
+              },
+            },
+            {
+              Component: RequireSession,
+              children: [
+                { path: "/", Component: HomePage },
+                { path: "/projects", Component: ProjectsPage },
+              ],
+            },
+          ],
+        },
+      ];
+      const { address, router } = renderRoutes("/projects", tree);
+      expect(await screen.findByText(USER_A.email)).toBeInTheDocument();
+
+      await act(async () => {
+        void router.navigate("/sign-in");
+        await settle();
+      });
+      expect(address()).toBe("/projects");
+
+      await act(async () => {
+        await getSession().catch(() => undefined);
+      });
+      expect(events).toEqual([reason]);
+      expect(peekSessionEnd()).toBeNull();
+
+      await act(async () => {
+        open();
+        await settle();
+      });
+      expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
+      expect(address()).toBe(end);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
 });
