@@ -212,27 +212,18 @@ function pathOf(url: string): string {
  * Only same-origin API paths that the browser will send exactly as written. Path parameters come
  * from the address bar (react-router decodes `%2F` in them), so `..%2Fmembers%2Fx` in a project
  * id would otherwise turn "delete project" into "remove member", with a valid CSRF token. A
- * pathname that `URL` normalizes (dot segments, `\`, `%2e`) differs from the raw one and is
- * refused, as are encoded slashes and backslashes (the server decodes them before routing).
+ * path that `URL` changes differs from the raw one and is refused: dot segments, `%2e`, a
+ * backslash (becomes `/`), whitespace and control characters (encoded or stripped), `#` (cuts
+ * the path). Encoded slashes and backslashes are refused too: the server decodes them before
+ * routing. Empty segments are refused for proxies that merge slashes. Each rule has a row in the
+ * URL table of fetcher.test.ts, and each check here fails that table when removed.
  * `?` inside a parameter cannot be told from a real query string here; encoding parameters
  * and validating route ids (screens) close that.
  */
-function hasControlOrSpace(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code <= 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
 function assertApiUrl(url: string): void {
   const rawPath = url.split("?", 1)[0] ?? "";
   const safe =
     url.startsWith("/api/") &&
-    !url.includes("#") &&
-    !url.includes("\\") &&
-    // Control characters and whitespace: URL strips or encodes them.
-    !hasControlOrSpace(url) &&
     !/%(2f|5c)/i.test(rawPath) &&
     // Empty segments: a proxy that merges slashes would route them elsewhere.
     !rawPath.includes("//") &&
