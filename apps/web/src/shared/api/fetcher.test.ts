@@ -544,6 +544,38 @@ describe("another user behind the cookie", () => {
     expect(await tokenSentNow()).toBeNull();
   });
 
+  it("a write sent right after identity_changed, without a token, is not repeated", async () => {
+    // A's screen is still mounted when the event fires; its next write goes out tokenless.
+    await signIn("a-token");
+    server.use(http.get(getGetSessionUrl(), json(sessionOut("b-token", "u2"))));
+    await caught(getSession());
+    const post = recorder([fail(403, "csrf_invalid"), json(project, 201)]);
+    const refresh = recorder([json(sessionOut("b-token", "u2"))]);
+    server.use(
+      http.post(getCreateProjectUrl(ORG), post.resolver),
+      http.get(getGetSessionUrl(), refresh.resolver),
+    );
+    const error = await caught(createProject(ORG, { name: "P" }));
+    expect((error as ApiError).code).toBe("csrf_invalid");
+    expect(post.tokens).toEqual([null]);
+    expect(refresh.calls()).toBe(1);
+  });
+
+  it("a write sent before any session was read is not repeated", async () => {
+    // The first GET /session failed (5xx), so the tab knows no user and holds no token.
+    const post = recorder([fail(403, "csrf_invalid"), json(project, 201)]);
+    const refresh = recorder([json(sessionOut("t1", "u1"))]);
+    server.use(
+      http.post(getCreateProjectUrl(ORG), post.resolver),
+      http.get(getGetSessionUrl(), refresh.resolver),
+    );
+    const error = await caught(createProject(ORG, { name: "P" }));
+    expect((error as ApiError).code).toBe("csrf_invalid");
+    expect(post.calls()).toBe(1);
+    // The refresh still gives the tab its token for the next action.
+    expect(await tokenSentNow()).toBe("t1");
+  });
+
   it("a session refetch (tab focus) for another user ends this tab's session", async () => {
     await signIn("a-token");
     const reasons: string[] = [];

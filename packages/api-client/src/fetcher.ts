@@ -336,6 +336,7 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
       headers.set("X-CSRF-Token", csrfToken);
     }
     const sentGeneration = generation;
+    const sentUserId = currentUserId;
     const response = await fetch(url, {
       ...options,
       method,
@@ -368,7 +369,12 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
         if (refreshError instanceof IdentityChanged) throw error;
         throw refreshError;
       }
-      if (generation !== startGeneration) throw error;
+      // Repeat only for the user the request was built for: known when it was sent and still
+      // the same now. A request sent without a known user (no token yet, or right after an
+      // identity change) is not repeated, whoever the refresh found.
+      if (generation !== startGeneration || sentUserId === null || currentUserId !== sentUserId) {
+        throw error;
+      }
       continue;
     }
     if (response.status === 403 && error.code === "reauthentication_required" && !reauthenticated) {
