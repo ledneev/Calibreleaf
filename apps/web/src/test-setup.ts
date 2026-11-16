@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { resetFetcherForTests } from "api-client";
 import { server, startServer, takeUnhandledRequests } from "@/test/msw-server";
 
 beforeAll(() => {
@@ -6,6 +7,8 @@ beforeAll(() => {
 });
 afterEach(() => {
   server.resetHandlers();
+  // The wrapper keeps the CSRF token and listeners in module memory; no test may see another's.
+  resetFetcherForTests();
   const unhandled = takeUnhandledRequests();
   if (unhandled.length > 0) {
     throw new Error(`Requests without an MSW handler: ${unhandled.join(", ")}`);

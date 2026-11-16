@@ -1,15 +1,266 @@
 // The only place in the web app that talks to the network (ADR-0006, API layer). orval calls it
 // from every generated function; the body is already a JSON string at this point.
-// CSRF handling, retries and session events come in a later commit.
-import { ApiError } from "./errors";
+//
+// What it does, and nothing else:
+// - sends the session cookie (`credentials: "same-origin"`);
+// - keeps the CSRF token in module memory and adds `X-CSRF-Token` to unsafe methods;
+// - repeats a request at most once after `403 csrf_invalid` (with a fresh token) and at most once
+//   after `403 reauthentication_required` (after the re-authentication dialog succeeds);
+// - on an expired session (`401`, see below) erases the token and emits `unauthenticated`;
+// - turns every response outside 2xx into an `ApiError`.
+//
+// Why repeating a write is safe: the server refuses a request with a bad CSRF token or a stale
+// re-authentication in a FastAPI dependency, before the route handler runs, so the first attempt
+// changed nothing (ADR-0006, Testing, lists the backend tests that hold this). No other failure
+// is repeated here: 5xx, 408, 409, 429 or a network error may have happened after the write.
+//
+// Request and response bodies are never logged.
+import { ApiError, ReauthenticationCancelled } from "./errors";
+import {
+  getAcceptInvitationNewAccountUrl,
+  getGetSessionUrl,
+  getListSessionsUrl,
+  getLoginUrl,
+  getLogoutUrl,
+  getRevokeSessionUrl,
+} from "./generated/api";
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+// --- CSRF token -------------------------------------------------------------------------------
+
+let csrfToken: string | null = null;
+// Changes whenever the identity behind the cookie changes (sign-in, sign-out, expiry). A response
+// to a request sent under an older generation neither sets nor erases the token, and emits no
+// event: a slow `GET /session` sent before sign-in must not undo the sign-in.
+let generation = 0;
+// The id of the session this tab runs in, seen in `GET /api/auth/sessions` (`current: true`).
+// Revoking it signs this tab out, so the token goes too.
+let currentSessionId: string | null = null;
+
+function eraseToken(): void {
+  csrfToken = null;
+  currentSessionId = null;
+  generation += 1;
+}
+
+// --- Events -----------------------------------------------------------------------------------
+
+const unauthenticatedListeners = new Set<() => void>();
+
+/** Called when a request finds the session expired (401 while a token was held). */
+export function onUnauthenticated(listener: () => void): () => void {
+  unauthenticatedListeners.add(listener);
+  return () => {
+    unauthenticatedListeners.delete(listener);
+  };
+}
+
+// --- Re-authentication ------------------------------------------------------------------------
+
+type ReauthenticationHandler = () => Promise<void>;
+
+let reauthenticationHandler: ReauthenticationHandler | null = null;
+let pendingReauthentication: {
+  promise: Promise<void>;
+  reject: (error: unknown) => void;
+} | null = null;
+
+/**
+ * The re-authentication dialog registers here. The handler resolves when the user re-entered the
+ * password successfully and rejects (with `ReauthenticationCancelled`) when they cancel.
+ */
+export function setReauthenticationHandler(handler: ReauthenticationHandler): () => void {
+  reauthenticationHandler = handler;
+  return () => {
+    if (reauthenticationHandler === handler) reauthenticationHandler = null;
+  };
+}
+
+/** One dialog for all requests that need it at the same time. */
+function reauthenticate(): Promise<void> {
+  if (pendingReauthentication) return pendingReauthentication.promise;
+  const handler = reauthenticationHandler;
+  if (!handler) return Promise.reject(new ReauthenticationCancelled());
+
+  let reject: (error: unknown) => void = () => undefined;
+  const promise = new Promise<void>((resolvePromise, rejectPromise) => {
+    reject = rejectPromise;
+    Promise.resolve().then(handler).then(resolvePromise, rejectPromise);
+  });
+  const pending = { promise, reject };
+  pendingReauthentication = pending;
+  const settle = () => {
+    if (pendingReauthentication === pending) pendingReauthentication = null;
+  };
+  promise.then(settle, settle);
+  return promise;
+}
+
+function sessionEnded(): void {
+  eraseToken();
+  const pending = pendingReauthentication;
+  pendingReauthentication = null;
+  pending?.reject(new ApiError({ status: 401, code: "not_authenticated" }));
+  for (const listener of [...unauthenticatedListeners]) listener();
+}
+
+// --- Responses --------------------------------------------------------------------------------
+
+interface ErrorBody {
+  error?: { code?: unknown; reason?: unknown };
+  detail?: unknown;
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  let body: ErrorBody | null;
+  try {
+    body = (await response.json()) as ErrorBody | null;
+  } catch {
+    body = null;
+  }
+  let code = "unknown";
+  let reason: string | undefined;
+  if (body && typeof body === "object") {
+    if (body.error && typeof body.error.code === "string") {
+      code = body.error.code;
+      if (typeof body.error.reason === "string") reason = body.error.reason;
+    } else if (response.status === 422 && Array.isArray(body.detail)) {
+      code = "validation_error";
+    }
+  }
+  const retryAfter = response.headers.get("Retry-After");
+  const retryAfterSeconds =
+    retryAfter !== null && /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) : undefined;
+  return new ApiError({ status: response.status, code, reason, retryAfterSeconds });
+}
+
+async function readBody(response: Response): Promise<unknown> {
+  const text = await response.text();
+  return text === "" ? undefined : (JSON.parse(text) as unknown);
+}
+
+function pathOf(url: string): string {
+  return new URL(url, "http://origin.invalid").pathname;
+}
+
+function isSessionOut(value: unknown): value is { csrf_token: string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { csrf_token?: unknown }).csrf_token === "string"
+  );
+}
+
+/** Token bookkeeping for a 2xx response. */
+function afterSuccess(method: string, path: string, sentGeneration: number, body: unknown): void {
+  if (
+    method === "POST" &&
+    (path === getLoginUrl() || path === getAcceptInvitationNewAccountUrl())
+  ) {
+    // This response carries the cookie the browser holds from now on, whatever was in flight.
+    if (isSessionOut(body)) {
+      csrfToken = body.csrf_token;
+      currentSessionId = null;
+      generation += 1;
+    }
+    return;
+  }
+  if (sentGeneration !== generation) return;
+  if (method === "GET" && path === getGetSessionUrl()) {
+    if (isSessionOut(body)) csrfToken = body.csrf_token;
+  } else if (method === "GET" && path === getListSessionsUrl()) {
+    if (Array.isArray(body)) {
+      const current = (body as { id?: unknown; current?: unknown }[]).find(
+        (s) => s.current === true,
+      );
+      if (current && typeof current.id === "string") currentSessionId = current.id;
+    }
+  } else if (method === "POST" && path === getLogoutUrl()) {
+    eraseToken();
+  } else if (
+    method === "DELETE" &&
+    currentSessionId !== null &&
+    path === getRevokeSessionUrl(currentSessionId)
+  ) {
+    // The server cleared the cookie: this tab is signed out.
+    eraseToken();
+  }
+}
+
+/**
+ * The 401 rule (one for the whole app):
+ * - `invalid_credentials`: a wrong password, an ordinary error; the session (if any) is intact;
+ * - anything else while a token is held: the session expired; erase the token, reject pending
+ *   re-authentication and emit `unauthenticated`;
+ * - anything else without a token: a guest; no event.
+ */
+function after401(error: ApiError, sentGeneration: number): void {
+  if (error.code === "invalid_credentials") return;
+  if (sentGeneration !== generation || csrfToken === null) return;
+  sessionEnded();
+}
+
+// --- The wrapper ------------------------------------------------------------------------------
 
 export async function apiFetch<T>(url: string, options: RequestInit): Promise<T> {
-  const response = await fetch(url, { ...options, credentials: "same-origin" });
-  if (!response.ok) {
-    throw new ApiError({ status: response.status, code: "unknown" });
+  const method = (options.method ?? "GET").toUpperCase();
+  const { body } = options;
+  if (body !== undefined && body !== null && typeof body !== "string") {
+    // A repeated request sends the same body again; only a string can be sent twice.
+    throw new TypeError("apiFetch sends string bodies only");
   }
-  if (response.status === 204) {
-    return undefined as T;
+  const path = pathOf(url);
+  let csrfRefreshed = false;
+  let reauthenticated = false;
+
+  for (;;) {
+    const headers = new Headers(options.headers);
+    headers.delete("X-CSRF-Token");
+    if (!SAFE_METHODS.has(method) && csrfToken !== null) {
+      headers.set("X-CSRF-Token", csrfToken);
+    }
+    const sentGeneration = generation;
+    const response = await fetch(url, {
+      ...options,
+      method,
+      headers,
+      body,
+      credentials: "same-origin",
+    });
+
+    if (response.ok) {
+      const data = await readBody(response);
+      afterSuccess(method, path, sentGeneration, data);
+      return data as T;
+    }
+
+    const error = await toApiError(response);
+    if (response.status === 401) {
+      after401(error, sentGeneration);
+      throw error;
+    }
+    if (response.status === 403 && error.code === "csrf_invalid" && !csrfRefreshed) {
+      csrfRefreshed = true;
+      // Through the wrapper: a 401 here is the expired-session case and is handled as such.
+      await apiFetch(getGetSessionUrl(), { method: "GET" });
+      continue;
+    }
+    if (response.status === 403 && error.code === "reauthentication_required" && !reauthenticated) {
+      reauthenticated = true;
+      await reauthenticate();
+      continue;
+    }
+    throw error;
   }
-  return (await response.json()) as T;
+}
+
+/** Test-only: forget the token, listeners and any pending re-authentication. */
+export function resetFetcherForTests(): void {
+  csrfToken = null;
+  currentSessionId = null;
+  generation = 0;
+  unauthenticatedListeners.clear();
+  reauthenticationHandler = null;
+  pendingReauthentication = null;
 }

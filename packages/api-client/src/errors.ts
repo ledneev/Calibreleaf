@@ -26,3 +26,11 @@ export class ApiError extends Error {
     this.retryAfterSeconds = init.retryAfterSeconds;
   }
 }
+
+/** The user closed the re-authentication dialog, or no dialog was there to ask. */
+export class ReauthenticationCancelled extends Error {
+  constructor() {
+    super("Re-authentication cancelled");
+    this.name = "ReauthenticationCancelled";
+  }
+}

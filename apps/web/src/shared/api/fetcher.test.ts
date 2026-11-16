@@ -1,0 +1,504 @@
+import {
+  ApiError,
+  createProject,
+  getCreateProjectUrl,
+  getGetSessionUrl,
+  getListSessionsUrl,
+  getLoginUrl,
+  getLogoutUrl,
+  getReauthenticateUrl,
+  getRevokeSessionUrl,
+  getSession,
+  getUploadDatasetUrl,
+  listSessions,
+  login,
+  logout,
+  onUnauthenticated,
+  reauthenticate,
+  ReauthenticationCancelled,
+  revokeSession,
+  setReauthenticationHandler,
+  uploadDataset,
+  type ProjectOut,
+  type SessionInfo,
+  type SessionOut,
+} from "api-client";
+import { http, HttpResponse } from "msw/http";
+// The wrapper itself is not exported by the package; the same module instance as the one the
+// generated functions use.
+import { apiFetch } from "../../../../../packages/api-client/src/fetcher";
+import { server } from "@/test/msw-server";
+
+// Every test counts the calls of each handler, so a request that went somewhere else (or did not
+// go at all) fails the test. test-setup.ts resets the wrapper and fails on unhandled requests.
+
+const ORG = "11111111-1111-1111-1111-111111111111";
+const PROJECT = "22222222-2222-2222-2222-222222222222";
+
+const sessionOut = (csrfToken: string): SessionOut => ({
+  user: { id: "u1", email: "alice@example.com" },
+  organizations: [],
+  csrf_token: csrfToken,
+  reauthentication_remaining_seconds: 600,
+});
+
+const project: ProjectOut = {
+  id: PROJECT,
+  name: "P",
+  description: "",
+  created_by: "u1",
+  created_at: "2026-11-16T00:00:00Z",
+};
+
+const errorBody = (code: string) => ({ error: { code } });
+
+/** A handler that records the CSRF header of every call and answers from a list (last repeats). */
+function recorder(responses: (() => Response)[]) {
+  const tokens: (string | null)[] = [];
+  const bodies: string[] = [];
+  const resolver = async ({ request }: { request: Request }) => {
+    tokens.push(request.headers.get("X-CSRF-Token"));
+    bodies.push(await request.text());
+    const respond = responses[Math.min(tokens.length - 1, responses.length - 1)];
+    if (!respond) throw new Error("recorder needs at least one response");
+    return respond();
+  };
+  return { tokens, bodies, resolver, calls: () => tokens.length };
+}
+
+const json =
+  (body: unknown, status = 200) =>
+  () =>
+    HttpResponse.json(body as object, { status });
+const fail = (status: number, code: string) => json(errorBody(code), status);
+
+async function signIn(csrfToken: string) {
+  const handler = recorder([json(sessionOut(csrfToken))]);
+  server.use(http.post(getLoginUrl(), handler.resolver));
+  await login({ email: "alice@example.com", password: "pw" });
+  return handler;
+}
+
+/** A POST that proves which CSRF token the wrapper holds now. */
+async function tokenSentNow(): Promise<string | null> {
+  const handler = recorder([json(project, 201)]);
+  server.use(http.post(getCreateProjectUrl(ORG), handler.resolver));
+  await createProject(ORG, { name: "P" });
+  expect(handler.calls()).toBe(1);
+  return handler.tokens[0] ?? null;
+}
+
+function deferred() {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+async function caught(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => {
+      throw new Error("expected a rejection");
+    },
+    (error: unknown) => error,
+  );
+}
+
+describe("CSRF token", () => {
+  it("signs in without a CSRF header and sends the new token afterwards", async () => {
+    const loginCall = await signIn("t1");
+    expect(loginCall.tokens).toEqual([null]);
+    expect(await tokenSentNow()).toBe("t1");
+  });
+
+  it("does not send the token on safe methods", async () => {
+    await signIn("t1");
+    const handler = recorder([json(sessionOut("t2"))]);
+    server.use(http.get(getGetSessionUrl(), handler.resolver));
+    await getSession();
+    expect(handler.tokens).toEqual([null]);
+  });
+
+  it("takes a fresh token from GET /session", async () => {
+    await signIn("t1");
+    server.use(http.get(getGetSessionUrl(), json(sessionOut("t2"))));
+    await getSession();
+    expect(await tokenSentNow()).toBe("t2");
+  });
+
+  it("ignores a token from a session response sent before sign-in", async () => {
+    const gate = deferred();
+    server.use(
+      http.get(getGetSessionUrl(), async () => {
+        await gate.promise;
+        return HttpResponse.json(sessionOut("stale"));
+      }),
+    );
+    const slow = getSession();
+    await signIn("fresh");
+    gate.resolve();
+    await slow;
+    expect(await tokenSentNow()).toBe("fresh");
+  });
+
+  it("is erased by a successful sign-out", async () => {
+    await signIn("t1");
+    const handler = recorder([() => new HttpResponse(null, { status: 204 })]);
+    server.use(http.post(getLogoutUrl(), handler.resolver));
+    await logout();
+    expect(handler.tokens).toEqual(["t1"]);
+    expect(await tokenSentNow()).toBeNull();
+  });
+
+  it("is erased when this tab's own session is revoked, not another one", async () => {
+    await signIn("t1");
+    const sessions: SessionInfo[] = [
+      { id: "own", created_at: "", last_seen_at: "", user_agent: null, ip: null, current: true },
+      { id: "other", created_at: "", last_seen_at: "", user_agent: null, ip: null, current: false },
+    ];
+    server.use(
+      http.get(getListSessionsUrl(), json(sessions)),
+      http.delete(getRevokeSessionUrl("other"), () => new HttpResponse(null, { status: 204 })),
+      http.delete(getRevokeSessionUrl("own"), () => new HttpResponse(null, { status: 204 })),
+    );
+    await listSessions();
+    await revokeSession("other");
+    expect(await tokenSentNow()).toBe("t1");
+    await revokeSession("own");
+    expect(await tokenSentNow()).toBeNull();
+  });
+
+  it("refuses a body that cannot be sent twice, before sending anything", async () => {
+    // Generated functions always pass a string; this guards hand calls of the wrapper.
+    const error = await caught(
+      apiFetch(getCreateProjectUrl(ORG), { method: "POST", body: new ReadableStream() }),
+    );
+    expect(error).toBeInstanceOf(TypeError);
+  });
+});
+
+describe("csrf_invalid", () => {
+  it("refreshes the token once and repeats the request once with the new token", async () => {
+    await signIn("old");
+    const post = recorder([fail(403, "csrf_invalid"), json(project, 201)]);
+    const refresh = recorder([json(sessionOut("new"))]);
+    server.use(
+      http.post(getCreateProjectUrl(ORG), post.resolver),
+      http.get(getGetSessionUrl(), refresh.resolver),
+    );
+    await expect(createProject(ORG, { name: "P" })).resolves.toEqual(project);
+    expect(refresh.calls()).toBe(1);
+    expect(post.tokens).toEqual(["old", "new"]);
+    expect(post.bodies[0]).toBe(post.bodies[1]);
+  });
+
+  it("does not repeat a second time", async () => {
+    await signIn("old");
+    const post = recorder([fail(403, "csrf_invalid")]);
+    const refresh = recorder([json(sessionOut("new"))]);
+    server.use(
+      http.post(getCreateProjectUrl(ORG), post.resolver),
+      http.get(getGetSessionUrl(), refresh.resolver),
+    );
+    const error = await caught(createProject(ORG, { name: "P" }));
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("csrf_invalid");
+    expect(post.calls()).toBe(2);
+    expect(refresh.calls()).toBe(1);
+  });
+});
+
+describe("reauthentication_required", () => {
+  it("repeats the request exactly once after the dialog succeeds", async () => {
+    await signIn("t1");
+    let asked = 0;
+    setReauthenticationHandler(() => {
+      asked += 1;
+      return Promise.resolve();
+    });
+    const post = recorder([fail(403, "reauthentication_required"), json(project, 201)]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    await expect(createProject(ORG, { name: "P" })).resolves.toEqual(project);
+    expect(asked).toBe(1);
+    expect(post.calls()).toBe(2);
+  });
+
+  it("repeats a dataset upload exactly once, with the same body", async () => {
+    await signIn("t1");
+    setReauthenticationHandler(() => Promise.resolve());
+    const upload = recorder([
+      fail(403, "reauthentication_required"),
+      json(
+        {
+          id: "d1",
+          project_id: PROJECT,
+          name: "D",
+          row_count: 1,
+          columns: ["q"],
+          created_by: "u1",
+          created_at: "2026-11-16T00:00:00Z",
+        },
+        201,
+      ),
+    ]);
+    server.use(http.post(getUploadDatasetUrl(ORG, PROJECT), upload.resolver));
+    await uploadDataset(ORG, PROJECT, { name: "D", items: [{ q: "a" }] });
+    expect(upload.calls()).toBe(2);
+    expect(upload.bodies[1]).toBe(upload.bodies[0]);
+  });
+
+  it("fails with ReauthenticationCancelled when the user cancels", async () => {
+    await signIn("t1");
+    setReauthenticationHandler(() => Promise.reject(new ReauthenticationCancelled()));
+    const post = recorder([fail(403, "reauthentication_required")]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    expect(await caught(createProject(ORG, { name: "P" }))).toBeInstanceOf(
+      ReauthenticationCancelled,
+    );
+    expect(post.calls()).toBe(1);
+  });
+
+  it("fails at once when no dialog is listening", async () => {
+    await signIn("t1");
+    const post = recorder([fail(403, "reauthentication_required")]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    expect(await caught(createProject(ORG, { name: "P" }))).toBeInstanceOf(
+      ReauthenticationCancelled,
+    );
+    expect(post.calls()).toBe(1);
+  });
+
+  it("asks once for two requests that fail at the same time", async () => {
+    await signIn("t1");
+    const dialog = deferred();
+    let asked = 0;
+    setReauthenticationHandler(() => {
+      asked += 1;
+      return dialog.promise;
+    });
+    const post = recorder([
+      fail(403, "reauthentication_required"),
+      fail(403, "reauthentication_required"),
+      json(project, 201),
+    ]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    const first = createProject(ORG, { name: "P" });
+    const second = createProject(ORG, { name: "P" });
+    await vi.waitFor(() => {
+      expect(post.calls()).toBe(2);
+    });
+    dialog.resolve();
+    await expect(Promise.all([first, second])).resolves.toEqual([project, project]);
+    expect(asked).toBe(1);
+    expect(post.calls()).toBe(4);
+  });
+
+  it("turns a second reauthentication_required into an error, without a second dialog", async () => {
+    await signIn("t1");
+    let asked = 0;
+    setReauthenticationHandler(() => {
+      asked += 1;
+      return Promise.resolve();
+    });
+    const post = recorder([fail(403, "reauthentication_required")]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    const error = await caught(createProject(ORG, { name: "P" }));
+    expect((error as ApiError).code).toBe("reauthentication_required");
+    expect(asked).toBe(1);
+    expect(post.calls()).toBe(2);
+  });
+
+  it("rejects the waiting requests when the session ends during the dialog", async () => {
+    await signIn("t1");
+    let ended = 0;
+    onUnauthenticated(() => {
+      ended += 1;
+    });
+    // The dialog's own POST /reauthenticate finds the session gone.
+    setReauthenticationHandler(() => reauthenticate({ password: "pw" }));
+    const post = recorder([fail(403, "reauthentication_required")]);
+    const reauth = recorder([fail(401, "not_authenticated")]);
+    server.use(
+      http.post(getCreateProjectUrl(ORG), post.resolver),
+      http.post(getReauthenticateUrl(), reauth.resolver),
+    );
+    const error = await caught(createProject(ORG, { name: "P" }));
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(401);
+    expect(ended).toBe(1);
+    expect(post.calls()).toBe(1);
+    expect(reauth.calls()).toBe(1);
+  });
+
+  it("keeps the session on a wrong password in the dialog", async () => {
+    await signIn("t1");
+    let ended = 0;
+    onUnauthenticated(() => {
+      ended += 1;
+    });
+    const reauth = recorder([fail(401, "invalid_credentials")]);
+    server.use(http.post(getReauthenticateUrl(), reauth.resolver));
+    const error = await caught(reauthenticate({ password: "wrong" }));
+    expect((error as ApiError).code).toBe("invalid_credentials");
+    expect(ended).toBe(0);
+    expect(await tokenSentNow()).toBe("t1");
+  });
+});
+
+describe("the 401 rule", () => {
+  it("expired session with a token: erases it and emits unauthenticated once", async () => {
+    await signIn("t1");
+    let ended = 0;
+    onUnauthenticated(() => {
+      ended += 1;
+    });
+    const get = recorder([fail(401, "not_authenticated")]);
+    server.use(http.get(getGetSessionUrl(), get.resolver));
+    const error = await caught(getSession());
+    expect((error as ApiError).status).toBe(401);
+    expect(ended).toBe(1);
+    expect(get.calls()).toBe(1);
+    expect(await tokenSentNow()).toBeNull();
+  });
+
+  it("an unknown 401 code with a token is treated as an expired session", async () => {
+    await signIn("t1");
+    let ended = 0;
+    onUnauthenticated(() => {
+      ended += 1;
+    });
+    server.use(http.get(getGetSessionUrl(), () => new HttpResponse("nope", { status: 401 })));
+    await caught(getSession());
+    expect(ended).toBe(1);
+  });
+
+  it("guest without a token: an ordinary error, no event", async () => {
+    let ended = 0;
+    onUnauthenticated(() => {
+      ended += 1;
+    });
+    const get = recorder([fail(401, "not_authenticated")]);
+    server.use(http.get(getGetSessionUrl(), get.resolver));
+    expect(((await caught(getSession())) as ApiError).code).toBe("not_authenticated");
+    expect(ended).toBe(0);
+    expect(get.calls()).toBe(1);
+  });
+
+  it("invalid_credentials: an ordinary error, no event, the token stays", async () => {
+    await signIn("t1");
+    let ended = 0;
+    onUnauthenticated(() => {
+      ended += 1;
+    });
+    const loginCall = recorder([fail(401, "invalid_credentials")]);
+    server.use(http.post(getLoginUrl(), loginCall.resolver));
+    const error = await caught(login({ email: "bob@example.com", password: "wrong" }));
+    expect((error as ApiError).code).toBe("invalid_credentials");
+    expect(ended).toBe(0);
+    expect(await tokenSentNow()).toBe("t1");
+  });
+
+  it("a 401 to a request sent before sign-in neither erases the new token nor emits", async () => {
+    let ended = 0;
+    onUnauthenticated(() => {
+      ended += 1;
+    });
+    await signIn("a");
+    const gate = deferred();
+    server.use(
+      http.get(getGetSessionUrl(), async () => {
+        await gate.promise;
+        return HttpResponse.json(errorBody("not_authenticated"), { status: 401 });
+      }),
+    );
+    const slow = caught(getSession());
+    await signIn("b");
+    gate.resolve();
+    await slow;
+    expect(ended).toBe(0);
+    expect(await tokenSentNow()).toBe("b");
+  });
+
+  it("a 401 while refreshing the CSRF token is an expired session", async () => {
+    await signIn("old");
+    let ended = 0;
+    onUnauthenticated(() => {
+      ended += 1;
+    });
+    const post = recorder([fail(403, "csrf_invalid")]);
+    server.use(
+      http.post(getCreateProjectUrl(ORG), post.resolver),
+      http.get(getGetSessionUrl(), fail(401, "not_authenticated")),
+    );
+    expect(((await caught(createProject(ORG, { name: "P" }))) as ApiError).status).toBe(401);
+    expect(post.calls()).toBe(1);
+    expect(ended).toBe(1);
+  });
+});
+
+describe("no repeat on other failures", () => {
+  it.each([
+    ["500", fail(500, "unknown")],
+    ["503", fail(503, "hashing_busy")],
+    ["408", fail(408, "body_timeout")],
+    ["409", fail(409, "name_taken")],
+    ["429", fail(429, "rate_limited")],
+    ["a network error", () => HttpResponse.error()],
+  ])("%s is sent once", async (_name, respond) => {
+    await signIn("t1");
+    setReauthenticationHandler(() => Promise.resolve());
+    const post = recorder([respond]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    await caught(createProject(ORG, { name: "P" }));
+    expect(post.calls()).toBe(1);
+  });
+});
+
+describe("ApiError", () => {
+  it("keeps code, reason and Retry-After, never the server's text", async () => {
+    server.use(
+      http.post(getLoginUrl(), () =>
+        HttpResponse.json(
+          { error: { code: "rate_limited", reason: "too_many", message: "secret text" } },
+          { status: 429, headers: { "Retry-After": "61" } },
+        ),
+      ),
+    );
+    const error = (await caught(login({ email: "a@example.com", password: "pw" }))) as ApiError;
+    expect(error).toMatchObject({
+      status: 429,
+      code: "rate_limited",
+      reason: "too_many",
+      retryAfterSeconds: 61,
+    });
+    expect(JSON.stringify(error)).not.toContain("secret text");
+    expect(error.message).not.toContain("secret text");
+  });
+
+  it("maps a pydantic 422 to validation_error and anything else to unknown", async () => {
+    server.use(
+      http.post(getLoginUrl(), () =>
+        HttpResponse.json({ detail: [{ loc: ["body", "email"], msg: "x" }] }, { status: 422 }),
+      ),
+      http.post(getCreateProjectUrl(ORG), () => new HttpResponse("<html>", { status: 502 })),
+    );
+    expect(
+      ((await caught(login({ email: "a@example.com", password: "pw" }))) as ApiError).code,
+    ).toBe("validation_error");
+    expect(((await caught(createProject(ORG, { name: "P" }))) as ApiError).code).toBe("unknown");
+  });
+
+  it("ignores an invalid Retry-After", async () => {
+    server.use(
+      http.post(getLoginUrl(), () =>
+        HttpResponse.json(errorBody("rate_limited"), {
+          status: 429,
+          headers: { "Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT" },
+        }),
+      ),
+    );
+    const error = (await caught(login({ email: "a@example.com", password: "pw" }))) as ApiError;
+    expect(error.retryAfterSeconds).toBeUndefined();
+  });
+});
