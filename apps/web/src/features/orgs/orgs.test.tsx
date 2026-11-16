@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getGetSessionQueryKey, type MyOrganization, type SessionOut } from "api-client";
 import { http, HttpResponse } from "msw/http";
@@ -57,7 +57,7 @@ describe("/", () => {
     const { address, navigations } = renderRoutes("/", routes);
 
     expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
-    expect(screen.getByText("Acme")).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByText("Acme")).toBeInTheDocument();
     expect(address()).toBe(`/orgs/${ACME.id}/projects`);
     await settle();
     expect(navigations).toEqual([`/orgs/${ACME.id}/projects`]);
@@ -70,7 +70,7 @@ describe("/", () => {
     expect(
       await screen.findByRole("heading", { name: "No organizations yet" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Account: / })).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
   });
 
@@ -226,7 +226,7 @@ describe("an unknown address", () => {
       orgEndpoint({ [ACME.id]: [found(ACME)] });
       renderRoutes(path, routes);
       expect(await screen.findByText(MESSAGES.page_not_found)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Account: / })).toBeInTheDocument();
       await waitFor(() => {
         expect(screen.getAllByRole("main")).toHaveLength(1);
       });

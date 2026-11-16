@@ -1,5 +1,6 @@
 import { focusManager, type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {
   getGetSessionUrl,
   onUnauthenticated,
@@ -125,4 +126,10 @@ export function returnToTabLater(): void {
 /** Lets pending requests and renders settle, to check that nothing else happens. */
 export async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
+/** Signs out the way a user does: the account menu at the foot of the sidebar, then Sign out. */
+export async function signOutFromMenu(): Promise<void> {
+  await userEvent.click(await screen.findByRole("button", { name: /^Account: / }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
 }

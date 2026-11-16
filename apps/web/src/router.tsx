@@ -3,8 +3,9 @@ import { AccountPage } from "@/features/account/AccountPage";
 import { RequireSession } from "@/features/auth/RequireSession";
 import { SIGN_IN_PATH } from "@/features/auth/routes";
 import { SignInPage } from "@/features/auth/SignInPage";
-import { SignOutButton } from "@/features/auth/SignOutButton";
+import { AccountMenu } from "@/features/auth/AccountMenu";
 import { OrgIndex } from "@/features/orgs/OrgIndex";
+import { OrgSwitcher } from "@/features/orgs/OrgSwitcher";
 import { MembersPlaceholder, ProjectsPlaceholder } from "@/features/orgs/PlaceholderPages";
 import { RequireMembership } from "@/features/orgs/RequireMembership";
 import { AppShell } from "@/features/shell/AppShell";
@@ -52,7 +53,9 @@ export function appRoutes(children: RouteObject[]): RouteObject[] {
  */
 const signedInPages: RouteObject[] = [
   {
-    element: <AppShell accountMenu={<SignOutButton />} />,
+    element: (
+      <AppShell variant="reduced" switcher={<OrgSwitcher />} accountMenu={<AccountMenu />} />
+    ),
     ErrorBoundary: RouteError,
     children: [
       { path: "/", Component: OrgIndex },
@@ -63,7 +66,7 @@ const signedInPages: RouteObject[] = [
   },
   {
     path: "/orgs/:orgId",
-    element: <AppShell accountMenu={<SignOutButton />} />,
+    element: <AppShell variant="full" switcher={<OrgSwitcher />} accountMenu={<AccountMenu />} />,
     ErrorBoundary: RouteError,
     children: [
       {

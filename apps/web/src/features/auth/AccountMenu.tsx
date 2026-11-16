@@ -1,0 +1,62 @@
+import { useNavigate } from "react-router";
+import { errorMessage } from "@/shared/api/errors";
+import { useSessionData } from "@/shared/auth/use-session-data";
+import { cn } from "@/shared/lib/cn";
+import { ThemeMenuItems } from "@/shared/theme/ThemeSwitch";
+import { Alert } from "@/shared/ui/alert";
+import { Avatar } from "@/shared/ui/avatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/shared/ui/dropdown-menu";
+import { isSessionAlreadyGone, useSignOut } from "./use-sign-out";
+
+/**
+ * The user at the foot of the sidebar: initials and e-mail (the e-mail is the accessible name,
+ * ADR-0006), opening a menu with the account page, the theme and sign-out. A failed sign-out is
+ * shown under the trigger; a 401 is not an error to show (F6, F9).
+ */
+export function AccountMenu() {
+  const session = useSessionData();
+  const navigate = useNavigate();
+  const { signOut, isPending, isError, error } = useSignOut();
+  const email = session?.user.email ?? "";
+  const showError = isError && !isSessionAlreadyGone(error);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label={`Account: ${email}`}
+          aria-busy={isPending || undefined}
+          className={cn(
+            "flex w-full items-center gap-2 rounded-sm p-1 text-left text-label hover:bg-background",
+            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          )}
+        >
+          <Avatar email={email} />
+          <span className="min-w-0 flex-1 truncate">{email}</span>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" side="top">
+          <DropdownMenuItem
+            onSelect={() => {
+              void navigate("/account");
+            }}
+          >
+            Account
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <ThemeMenuItems />
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={isPending} onSelect={signOut}>
+            Sign out
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {showError && <Alert variant="destructive">{errorMessage(error)}</Alert>}
+    </div>
+  );
+}

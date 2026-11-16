@@ -26,6 +26,7 @@ import {
   sessionEndpoint,
   sessionOf,
   settle,
+  signOutFromMenu,
   status,
   unauthenticated,
   USER_A,
@@ -363,7 +364,7 @@ describe("sign-out", () => {
     const session = sessionEndpoint([ok(USER_A, "tok-a"), unauthenticated]);
     logoutEndpoint([noContent]);
     const { address, navigations, queryClient } = renderRoutes("/", routes);
-    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutFromMenu();
 
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(address()).toBe("/sign-in");
@@ -384,14 +385,14 @@ describe("sign-out", () => {
     sessionEndpoint([ok(USER_A, "tok-a"), unauthenticated]);
     const logout = logoutEndpoint([failure, noContent]);
     const { address, queryClient } = renderRoutes("/", routes);
-    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutFromMenu();
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(address()).toBe("/");
     expect(queryClient.getQueryData(getGetSessionQueryKey())).toEqual(sessionOf(USER_A, "tok-a"));
 
     // The token is still held: the next unsafe request carries it.
-    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await signOutFromMenu();
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     await settle();
     expect(address()).toBe("/sign-in");
@@ -403,7 +404,7 @@ describe("sign-out", () => {
     logoutEndpoint([unauthenticated]);
     const events = recordEvents();
     const { address } = renderRoutes("/", routes);
-    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutFromMenu();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.not_authenticated);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
@@ -433,13 +434,13 @@ describe("sign-out", () => {
     const logout = logoutEndpoint([unauthenticated]);
     const events = recordEvents();
     const { address, navigations, queryClient } = renderRoutes("/", routes);
-    const button = await screen.findByRole("button", { name: "Sign out" });
+    await screen.findByRole("button", { name: /^Account: / });
     await act(async () => {
       await listSessions();
       await revokeSession(own);
     });
 
-    await userEvent.click(button);
+    await signOutFromMenu();
 
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(address()).toBe("/sign-in?next=%2F");
