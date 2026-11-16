@@ -104,6 +104,23 @@ pending dialog, so a handler recreated on every render would cancel its own wait
 opens. `resetFetcherForTests` is exported only from
 `api-client/testing`.
 
+### The route guard
+`apps/web/src/features/auth/`. `RequireSession` is a layout route over every page that needs a
+session and the only code that sends the user to sign-in (one `<Navigate replace>` per render).
+`SessionEvents` in the root layout handles the wrapper's `unauthenticated` event: it clears the
+query cache and, unless the current route is public (`PUBLIC_ROUTES`), records the reason in a
+module-memory store that the sign-in page reads once for its notice. In order:
+1. A recorded reason: go to sign-in (without `next` after `identity_changed`); `GET /session`
+   is not asked, its answer may belong to another user.
+2. `GET /session` pending: loading state. `401`: go to sign-in with `next`. `IdentityChanged`:
+   wait for step 1.
+3. Session data present: the page, also when a background refetch failed with a 5xx or a network
+   error (decision Р7 of 2026-11-16): a failed refresh does not replace an open page.
+4. No data and another error: an error state with a retry button.
+
+`next` is resolved with `URL` against the page origin; only a same-origin path other than
+`/sign-in` is kept, as `pathname + search` without the hash.
+
 ### Code structure
 - Feature folders: `src/features/<feature>/{components,hooks,...}` plus `src/shared/` (ui kit,
   lib, layout). A feature never imports another feature directly; shared code goes to `shared`.
