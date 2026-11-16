@@ -1,5 +1,21 @@
 import { contrastRatio, type Theme } from "@/shared/lib/contrast";
 import { EXEMPT_TOKENS, TOKEN_PAIRS, themeTokens, tokenColor } from "./token-pairs";
+import css from "./tokens.css?raw";
+
+/** The declarations of the first rule with exactly this selector. */
+function rule(selector: string): string {
+  const start = css.indexOf(`${selector} {`);
+  if (start === -1) return "";
+  return css.slice(start, css.indexOf("}", start));
+}
+
+test("the System theme is CSS alone: :root follows the OS, data-theme overrides it", () => {
+  // No attribute means System (shared/theme): color-scheme and light-dark() then follow the OS
+  // live, so no JS listener for a change of the system theme is needed.
+  expect(rule(":root")).toContain("color-scheme: light dark;");
+  expect(rule(':root[data-theme="light"]')).toContain("color-scheme: light;");
+  expect(rule(':root[data-theme="dark"]')).toContain("color-scheme: dark;");
+});
 
 /*
  * Contrast of every token pair in both themes (ADR-0006, docs/frontend-rules.md).

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useTheme } from "@/shared/theme/theme";
 import { SegmentedControl } from "@/shared/ui/segmented-control";
 import { Buttons, FormControls, Inputs } from "./Controls";
 import { Alerts, Cards, DataElements, Tables } from "./DataDisplay";
@@ -10,30 +10,11 @@ const THEMES = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
 ] as const;
-type ThemeChoice = (typeof THEMES)[number]["value"];
-
-function currentTheme(): ThemeChoice {
-  const t = document.documentElement.dataset.theme;
-  return t === "light" || t === "dark" ? t : "system";
-}
 
 /** Dev-only page (/dev/styleguide): tokens, type scale and every shared/ui state. */
 export function StyleguidePage() {
-  const [theme, setTheme] = useState<ThemeChoice>(currentTheme);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === "system") delete root.dataset.theme;
-    else root.dataset.theme = theme;
-  }, [theme]);
-
-  // Leaving the page restores the system theme.
-  useEffect(
-    () => () => {
-      delete document.documentElement.dataset.theme;
-    },
-    [],
-  );
+  // The same choice as the account menu: it stays when the page is left (plan review L8).
+  const [theme, setTheme] = useTheme();
 
   return (
     <div className="min-h-screen bg-background">
