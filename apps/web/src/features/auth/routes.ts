@@ -18,7 +18,7 @@ export function isPublicPath(pathname: string): boolean {
 /**
  * Where to go after sign-in. `next` came from the address bar, so it is resolved the way the
  * browser would (`URL` strips tabs, turns `\` into `/`) and only a same-origin path is kept:
- * `//evil.example`, `/\evil.example` and `javascript:` all end at `/`. The result is the
+ * `//evil.example`, `/\evil.example`, `/.//evil.example` and `javascript:` all end at `/`. The result is the
  * normalized `pathname + search`, never the raw string; the hash is dropped.
  */
 export function safeNext(next: string | null, origin: string): string {
@@ -30,6 +30,10 @@ export function safeNext(next: string | null, origin: string): string {
     return "/";
   }
   if (url.origin !== origin) return "/";
+  // URL removes dot segments after the host is taken, so "/.//evil.example" keeps this origin
+  // but ends as "//evil.example": a protocol-relative URL anywhere outside the router
+  // (security review F1). No real page starts with an empty segment.
+  if (url.pathname.startsWith("//")) return "/";
   if (normalizePath(url.pathname) === SIGN_IN_PATH) return "/";
   return url.pathname + url.search;
 }

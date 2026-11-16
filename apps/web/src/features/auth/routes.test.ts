@@ -11,6 +11,14 @@ describe("safeNext", () => {
     ["//evil.example/x", "/"],
     [`/${BACKSLASH}evil.example`, "/"],
     ["/%2F%2Fevil.example", "/%2F%2Fevil.example"],
+    // Dot segments before "//" (security review F1): same origin, then "//evil.example".
+    ["/.//evil.example", "/"],
+    ["/..//evil.example", "/"],
+    ["/%2e//evil.example", "/"],
+    ["/x/..//evil.example", "/"],
+    [`/.${BACKSLASH}/evil.example`, "/"],
+    // An encoded backslash stays encoded: a path on this origin, like %2F above.
+    ["/%5Cevil.example", "/%5Cevil.example"],
     [`/${TAB}/evil.example`, "/"],
     ["javascript:alert(1)", "/"],
     ["https://evil.example/projects", "/"],
