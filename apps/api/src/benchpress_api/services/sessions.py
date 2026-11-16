@@ -74,6 +74,9 @@ class ResolvedSession:
 @dataclass(frozen=True, slots=True)
 class CreatedSession:
     token: str  # goes into the cookie, never stored
+    # Do not read session.reauthenticated_at: it was set to a SQL expression, so the ORM
+    # expires it on flush (checked on Postgres), and reading it in async code raises
+    # MissingGreenlet. Use reauthentication_remaining_for (security review of PR #15, 4).
     session: UserSession
 
 
