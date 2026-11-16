@@ -23,6 +23,7 @@ from benchpress_api.auth import require_recent_authentication
 from benchpress_api.clock import utc_now
 from benchpress_api.main import create_app
 from benchpress_api.models import Dataset, Invitation, Membership, User, UserSession
+from benchpress_api.security.csrf import SAFE_METHODS
 from benchpress_api.services import sessions
 from benchpress_api.settings import Settings
 
@@ -109,8 +110,9 @@ async def test_the_stamp_column_refuses_null(
 
 
 # Every route behind RecentlyAuthenticatedSession, with a request that succeeds when the
-# window is open. A new sensitive route fails test_every_sensitive_route_is_listed until
-# it gets a line here.
+# window is open. Deny by default: every unsafe route is either here or in NOT_SENSITIVE
+# with a reason, so a new one (e.g. provider API keys, sensitive per ADR-0004) fails
+# test_every_unsafe_route_is_classified until someone decides.
 @dataclass(frozen=True)
 class _Sensitive:
     method: str
@@ -145,16 +147,51 @@ def _calls(dependant: Dependant) -> Iterator[Callable[..., Any]]:
         yield from _calls(sub)
 
 
-def test_every_sensitive_route_is_listed() -> None:
+# Unsafe routes that do not need a recent password entry, each with its reason.
+NOT_SENSITIVE = {
+    "login": "enters the password itself",
+    "reauthenticate": "enters the password itself; opens the window",
+    "preview_invitation": "no session; READ ONLY",
+    "accept_invitation_new_account": "no session; the invitee sets the password",
+    "accept_invitation": "joins with the invited role; grants the caller nothing over others",
+    "logout": "ends the caller's own session",
+    "revoke_session": "ends one of the caller's own sessions: protective",
+    "revoke_other_sessions": "ends the caller's other sessions: protective",
+    "revoke_invitation": "takes access away, grants none (ADR-0004 lists creation only)",
+    "leave_organization": "removes only the caller",
+    "create_project": "ordinary work inside the organization",
+    "update_project": "ordinary work inside the organization",
+    "delete_project": "ordinary work; typed confirmation in the UI (step e7)",
+    "upload_dataset": "ordinary work inside the organization",
+    "delete_dataset": "ordinary work; the author or an admin (R13)",
+}
+
+
+def _routes() -> list[Any]:
     routes = [
         ctx
         for ctx in iter_route_contexts(create_app(Settings(environment="dev")).routes)
         if isinstance(ctx.original_route, APIRoute)
     ]
     assert len(routes) > 20  # the whole table, not an empty or partial list
+    return routes
+
+
+def test_every_unsafe_route_is_classified() -> None:
+    unsafe = {cast(str, c.name) for c in _routes() if set(c.methods or ()) - SAFE_METHODS}
+    assert not set(SENSITIVE) & set(NOT_SENSITIVE)
+    assert all(reason.strip() for reason in NOT_SENSITIVE.values())
+    unclassified = unsafe - set(SENSITIVE) - set(NOT_SENSITIVE)
+    assert not unclassified, (
+        f"Add to SENSITIVE (and the dependency) or NOT_SENSITIVE: {unclassified}"
+    )
+    assert set(SENSITIVE) | set(NOT_SENSITIVE) <= unsafe  # no stale names
+
+
+def test_every_sensitive_route_has_the_dependency() -> None:
     sensitive = {
         cast(str, ctx.name)
-        for ctx in routes
+        for ctx in _routes()
         if require_recent_authentication in set(_calls(cast(Dependant, ctx.dependant)))
     }
     assert sensitive == set(SENSITIVE)
