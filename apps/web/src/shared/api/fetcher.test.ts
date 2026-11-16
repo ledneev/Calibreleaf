@@ -772,6 +772,18 @@ describe("ApiError", () => {
     expect(error.reason).toBe(kept);
   });
 
+  it("turns a 2xx that is not JSON into an ApiError without any of the body", async () => {
+    await signIn("t1");
+    server.use(http.get(getGetSessionUrl(), () => HttpResponse.text("<html>secret-body</html>")));
+    const error = await caught(getSession());
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 200, code: "invalid_response" });
+    expect(String(error)).not.toContain("secret");
+    expect(JSON.stringify(error)).not.toContain("secret");
+    // The token is untouched: nothing was read from the response.
+    expect(await tokenSentNow()).toBe("t1");
+  });
+
   it("ignores an invalid Retry-After", async () => {
     server.use(
       http.post(getLoginUrl(), () =>

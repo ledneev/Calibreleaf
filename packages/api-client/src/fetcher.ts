@@ -189,7 +189,13 @@ async function toApiError(response: Response): Promise<ApiError> {
 
 async function readBody(response: Response): Promise<unknown> {
   const text = await response.text();
-  return text === "" ? undefined : (JSON.parse(text) as unknown);
+  if (text === "") return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    // JSON.parse quotes part of the text in its message; that must not reach error reports.
+    throw new ApiError({ status: response.status, code: "invalid_response" });
+  }
 }
 
 const URL_BASE = "http://origin.invalid";
