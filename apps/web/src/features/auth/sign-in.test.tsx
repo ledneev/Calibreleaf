@@ -4,7 +4,12 @@ import {
   getGetSessionQueryKey,
   getListSessionsQueryKey,
   getLoginUrl,
+  getListSessionsUrl,
   getLogoutUrl,
+  getRevokeSessionUrl,
+  listSessions,
+  revokeSession,
+  type SessionInfo,
   type UnauthenticatedReason,
 } from "api-client";
 import { http, HttpResponse } from "msw/http";
@@ -404,6 +409,49 @@ describe("sign-out", () => {
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(events).toEqual(["session_expired"]);
     expect(address()).toBe("/sign-in?next=%2F");
+  });
+  test("401 without an event: the guard goes to sign-in with next, no notice (F6)", async () => {
+    // This tab revoked its own session elsewhere (the account page of PR-2b-2): the wrapper erases
+    // the token without an event, so the sign-out that follows gets a 401 nobody reports.
+    const own = "5e550000-0000-4000-8000-000000000001";
+    const session = sessionEndpoint([ok(USER_A, "tok-a"), unauthenticated]);
+    server.use(
+      http.get(getListSessionsUrl(), () =>
+        HttpResponse.json<SessionInfo[]>([
+          {
+            id: own,
+            created_at: "2026-11-17T00:00:00Z",
+            last_seen_at: "2026-11-17T00:00:00Z",
+            user_agent: null,
+            ip: null,
+            current: true,
+          },
+        ]),
+      ),
+      http.delete(getRevokeSessionUrl(own), noContent),
+    );
+    const logout = logoutEndpoint([unauthenticated]);
+    const events = recordEvents();
+    const { address, navigations, queryClient } = renderRoutes("/", routes);
+    const button = await screen.findByRole("button", { name: "Sign out" });
+    await act(async () => {
+      await listSessions();
+      await revokeSession(own);
+    });
+
+    await userEvent.click(button);
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(address()).toBe("/sign-in?next=%2F");
+    await settle();
+    expect(navigations).toEqual(["/sign-in?next=%2F"]);
+    expect(events).toEqual([]);
+    // Neither a sign-out error nor a session-end notice: the user asked to leave.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(logout.tokens).toEqual([null]);
+    expect(cacheMentions(queryClient, USER_A)).toEqual([]);
+    // Load, the guard after clear(), the sign-in page.
+    expect(session.calls()).toBe(3);
   });
 });
 
