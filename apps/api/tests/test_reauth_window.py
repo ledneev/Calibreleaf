@@ -51,10 +51,13 @@ async def _set_stamp(db: Sessions, age: timedelta) -> None:
 async def test_the_stamp_is_database_time_whatever_the_process_clock_says(
     alice: World, client: AsyncClient, app_sessions: Sessions, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The API process clock is an hour behind the database. With a stamp from that clock
-    # the window would already be over when the password was just entered.
-    skewed = utc_now() - timedelta(hours=1)
+    # The API process clock is an hour ahead of the database, for both sources of process
+    # time: the one sessions are written with (routers.auth) and the one they are resolved
+    # with (auth). A stamp written by, or a check made with, that clock would find the
+    # window over an hour ago; session expiry still works, it uses the same skewed clock.
+    skewed = utc_now() + timedelta(hours=1)
     monkeypatch.setattr("benchpress_api.routers.auth.utc_now", lambda: skewed)
+    monkeypatch.setattr("benchpress_api.auth.utc_now", lambda: skewed)
 
     headers = await sign_in(client, "alice@example.com")
     assert abs(await _stamp_age(app_sessions)) <= TOLERANCE
