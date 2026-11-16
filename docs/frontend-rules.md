@@ -19,6 +19,13 @@ If a rule is wrong or blocks you, say so and ask; do not work around it.
   patterns is not extended further. Review is the boundary; the fetch wrapper is the only
   network code.
 - Server state only in TanStack Query. Persist nothing sensitive in localStorage or sessionStorage.
+- Callbacks given to `useMutation(...)` (hook level) still run after `queryClient.clear()`: the
+  clear removes the mutation from the cache but does not cancel its request, so a response that
+  arrives after a sign-in, sign-out, expiry or identity change would write the previous user's
+  data into the new user's cache. Write to the cache only from callbacks given to `mutate(...)`
+  (they do not run once the component is gone), or check in a hook-level callback that the cache
+  generation is still the one the mutation started in. Queries need no such check: `clear()`
+  cancels them silently.
 - Errors: map `error.code` to messages in the single error module. Do not show raw server text.
 - Do not hard-code server limits or windows (upload size, rows, re-authentication minutes) in UI
   text; read them from the API or generated constants, or leave a TODO.

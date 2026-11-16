@@ -1,3 +1,4 @@
+import { needsReauthSoon } from "@/shared/auth/reauth-deadline";
 import { ApiError, getGetSessionQueryKey } from "api-client";
 import { QueryObserver, type QueryClient } from "@tanstack/react-query";
 import { createQueryClient, SESSION_STALE_TIME_MS, shouldRetryQuery } from "./query-client";
@@ -67,5 +68,45 @@ describe("defaults", () => {
     expect(defaults.staleTime).toBe(SESSION_STALE_TIME_MS);
     expect(SESSION_STALE_TIME_MS).toBe(30_000);
     expect(defaults.refetchOnWindowFocus).toBeUndefined();
+  });
+});
+
+describe("the re-authentication deadline", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const sessionData = (remaining: number) => ({
+    user: { id: "u1", email: "u1@example.com" },
+    organizations: [],
+    csrf_token: "t",
+    reauthentication_remaining_seconds: remaining,
+  });
+
+  test("moves only on a session response, not on another query's success", async () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    // queryClient: a fresh createQueryClient() from beforeEach.
+    await queryClient.query({
+      queryKey: getGetSessionQueryKey(),
+      queryFn: () => Promise.resolve(sessionData(600)),
+    });
+    expect(needsReauthSoon(1_000 + 569_999)).toBe(false);
+
+    // Another key, later, with a body that looks like a closed window: no effect.
+    now.mockReturnValue(2_000);
+    await queryClient.query({
+      queryKey: ["/api/orgs/x/projects"],
+      queryFn: () => Promise.resolve(sessionData(0)),
+    });
+    expect(needsReauthSoon(1_000 + 569_999)).toBe(false);
+    expect(needsReauthSoon(1_000 + 570_000)).toBe(true);
+
+    // The next session response does move it.
+    await queryClient.query({
+      queryKey: getGetSessionQueryKey(),
+      queryFn: () => Promise.resolve(sessionData(0)),
+      staleTime: 0,
+    });
+    expect(needsReauthSoon(2_000)).toBe(true);
   });
 });

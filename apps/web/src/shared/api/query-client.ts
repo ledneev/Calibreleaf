@@ -1,5 +1,6 @@
-import { ApiError, getGetSessionQueryKey } from "api-client";
-import { QueryClient } from "@tanstack/react-query";
+import { ApiError, getGetSessionQueryKey, type SessionOut } from "api-client";
+import { QueryCache, QueryClient, hashKey } from "@tanstack/react-query";
+import { recordReauthWindow } from "@/shared/auth/reauth-deadline";
 
 /** Queries are retried at most once. */
 const MAX_QUERY_RETRIES = 1;
@@ -19,7 +20,17 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
 }
 
 export function createQueryClient(): QueryClient {
+  const sessionHash = hashKey(getGetSessionQueryKey());
   const queryClient = new QueryClient({
+    // Runs when a fetched response arrives: the moment the re-authentication window is counted
+    // from. setQueryData (the sign-in response) does not come here; sign-in records it itself.
+    queryCache: new QueryCache({
+      onSuccess: (data, query) => {
+        if (query.queryHash === sessionHash) {
+          recordReauthWindow((data as SessionOut).reauthentication_remaining_seconds);
+        }
+      },
+    }),
     defaultOptions: {
       queries: { retry: shouldRetryQuery },
       // Mutations are never retried by the cache: the fetch wrapper alone decides when a

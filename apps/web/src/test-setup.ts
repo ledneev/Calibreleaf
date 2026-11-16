@@ -1,5 +1,8 @@
 import "@testing-library/jest-dom/vitest";
+import { focusManager } from "@tanstack/react-query";
 import { resetFetcherForTests } from "api-client/testing";
+import { clearSessionEnd } from "@/features/auth/session-end";
+import { clearReauthWindow } from "@/shared/auth/reauth-deadline";
 import { server, startServer, takeUnhandledRequests } from "@/test/msw-server";
 
 beforeAll(() => {
@@ -9,6 +12,10 @@ afterEach(() => {
   server.resetHandlers();
   // The wrapper keeps the CSRF token and listeners in module memory; no test may see another's.
   resetFetcherForTests();
+  // The same for the session-end reason and the focus state tests set.
+  clearSessionEnd();
+  clearReauthWindow();
+  focusManager.setFocused(undefined);
   const unhandled = takeUnhandledRequests();
   if (unhandled.length > 0) {
     throw new Error(`Requests without an MSW handler: ${unhandled.join(", ")}`);
