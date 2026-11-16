@@ -1955,10 +1955,16 @@
           "csrf_token": {
             "type": "string",
             "title": "Csrf Token"
+          },
+          "reauthentication_remaining_seconds": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Reauthentication Remaining Seconds",
+            "description": "Whole seconds left before sensitive actions need the password again, by database time; 0 means now. A hint for the web app: the server checks the same number and answers 403 reauthentication_required whatever the client computed."
           }
         },
         "type": "object",
-        "required": ["user", "organizations", "csrf_token"],
+        "required": ["user", "organizations", "csrf_token", "reauthentication_remaining_seconds"],
         "title": "SessionOut"
       },
       "TextLimit": {

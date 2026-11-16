@@ -26,7 +26,7 @@ from benchpress_api.models import Dataset, Invitation, Membership, User, UserSes
 from benchpress_api.services import sessions
 from benchpress_api.settings import Settings
 
-from world import PASSWORD, World, invitations_url, sign_in
+from world import PASSWORD, World, invitations_url, invite, sign_in, token_of
 
 pytestmark = pytest.mark.anyio
 
@@ -210,8 +210,10 @@ async def test_sensitive_routes_check_the_window_and_write_nothing_when_refused(
     await _set_stamp(app_sessions, age)
     before = await _snapshot(app_sessions, everyone)
 
+    hint = (await client.get("/api/auth/session")).json()["reauthentication_remaining_seconds"]
     response = await _send(client, everyone, route, headers)
 
+    assert (hint > 0) == allowed  # what the web app is told is what the server checks
     if allowed:
         assert response.status_code == route.ok_status, response.text
     else:
@@ -242,3 +244,56 @@ async def test_a_missing_csrf_token_is_refused_before_anything_is_written(
     assert response.status_code == 403
     assert response.json() == {"error": {"code": "csrf_invalid"}}
     assert await _snapshot(app_sessions, everyone) == before
+
+
+def _window(settings: Settings) -> int:
+    return int(settings.reauthentication_window.total_seconds())
+
+
+def _about(seconds: int) -> range:
+    return range(seconds - int(TOLERANCE.total_seconds()), seconds + 1)
+
+
+async def _remaining(client: AsyncClient) -> int:
+    response = await client.get("/api/auth/session")
+    assert response.status_code == 200
+    return response.json()["reauthentication_remaining_seconds"]
+
+
+async def test_every_session_answer_reports_the_time_left(
+    everyone: World, client: AsyncClient, other_client: AsyncClient, settings: Settings
+) -> None:
+    window = _window(settings)
+    login = await client.post(
+        "/api/auth/login", json={"email": "alice@example.com", "password": PASSWORD}
+    )
+    assert login.json()["reauthentication_remaining_seconds"] in _about(window)
+    assert await _remaining(client) in _about(window)
+
+    headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+    link = (await invite(client, everyone, headers, "new@example.com"))["link"]
+    accepted = await other_client.post(
+        "/api/invitations/accept-new",
+        json={"token": token_of(link), "email": "new@example.com", "password": NEW_PASSWORD},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["reauthentication_remaining_seconds"] in _about(window)
+
+
+async def test_time_left_goes_down_and_reauthenticate_restores_it(
+    alice: World, client: AsyncClient, app_sessions: Sessions, settings: Settings
+) -> None:
+    window = _window(settings)
+    headers = await sign_in(client, "alice@example.com")
+
+    await _set_stamp(app_sessions, timedelta(minutes=5))
+    assert await _remaining(client) in _about(window - 300)
+    await _set_stamp(app_sessions, timedelta(days=1))
+    assert await _remaining(client) == 0
+
+    # reauthenticate answers 204, so the web app asks for the session again afterwards.
+    reauth = await client.post(
+        "/api/auth/reauthenticate", json={"password": PASSWORD}, headers=headers
+    )
+    assert reauth.status_code == 204
+    assert await _remaining(client) in _about(window)

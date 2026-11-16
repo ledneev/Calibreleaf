@@ -247,6 +247,11 @@ export interface SessionOut {
   user: UserOut;
   organizations: OrganizationOut[];
   csrf_token: string;
+  /**
+   * Whole seconds left before sensitive actions need the password again, by database time; 0 means now. A hint for the web app: the server checks the same number and answers 403 reauthentication_required whatever the client computed.
+   * @minimum 0
+   */
+  reauthentication_remaining_seconds: number;
 }
 
 export interface TokenIn {

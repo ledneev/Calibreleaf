@@ -45,6 +45,14 @@ def reauthentication_remaining(
     return func.greatest(0, func.floor(left)).cast(Integer)
 
 
+async def reauthentication_remaining_for(
+    db: AsyncSession, session_id: uuid.UUID, window: timedelta
+) -> int:
+    """Seconds left for a session this transaction just created or stamped."""
+    expression = reauthentication_remaining(UserSession.reauthenticated_at, window)
+    return (await db.execute(select(expression).where(UserSession.id == session_id))).scalar_one()
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedSession:
     session: UserSession
