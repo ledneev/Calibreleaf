@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw/http";
 import { routes, appRoutes } from "@/router";
 import { MESSAGES } from "@/shared/api/errors";
 import { server } from "@/test/msw-server";
+import { ProjectsPage } from "./test-pages";
 import { peekSessionEnd, recordSessionEnd } from "./session-end";
 import {
   cacheMentionsUserA,
@@ -259,5 +260,61 @@ describe("/sign-in with a live session", () => {
     await settle();
     // Only the sign-in page asked; the guard went by the reason.
     expect(session.calls()).toBe(1);
+  });
+});
+
+describe("an event while leaving a public route", () => {
+  // A lazy route keeps the old location (/sign-in) until its code has loaded; an event in that
+  // window lands on a public route, so SessionEvents records no reason (Р4).
+  function lazyProjects() {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const tree = appRoutes([
+      {
+        path: "/projects",
+        lazy: async () => {
+          await gate;
+          return { Component: ProjectsPage };
+        },
+      },
+    ]);
+    return { tree, open };
+  }
+
+  test.each([
+    ["identity_changed", ok(USER_B, "tok-b")],
+    ["session_expired", unauthenticated],
+  ] as const)("%s: the guard does not stay on loading", async (reason, answer) => {
+    // A signed in; /sign-in with a live session goes on to next, the lazy /projects.
+    const session = sessionEndpoint([ok(USER_A, "tok-a"), ok(USER_A, "tok-a"), answer]);
+    await getSession();
+    const events = recordEvents();
+    const { tree, open } = lazyProjects();
+    const { address, queryClient } = renderRoutes("/sign-in?next=%2Fprojects", tree);
+    await waitFor(() => {
+      expect(session.calls()).toBe(2);
+    });
+    await settle();
+    expect(address()).toBe("/sign-in?next=%2Fprojects");
+
+    await act(async () => {
+      await getSession().catch(() => undefined);
+    });
+    expect(events).toEqual([reason]);
+    expect(peekSessionEnd()).toBeNull();
+
+    await act(async () => {
+      open();
+      await settle();
+    });
+    await settle();
+    // Not stuck on the loading screen, and nothing of A survived. Where it ends differs by
+    // reason (a guest 401 goes to sign-in; after identity_changed the wrapper accepts the
+    // next user silently, see the PR-2a-2 report), and is not fixed here.
+    expect(document.querySelector("main[aria-busy='true']")).toBeNull();
+    expect(screen.getByRole("heading")).toBeInTheDocument();
+    expect(cacheMentionsUserA(queryClient)).toEqual([]);
   });
 });
