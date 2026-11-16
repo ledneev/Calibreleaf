@@ -9,6 +9,12 @@ export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
+  server: {
+    // Same origin in dev, as in production behind the reverse proxy (ADR-0006): the session
+    // cookie and the CSRF checks rely on it. No changeOrigin: it would only rewrite Host;
+    // Set-Cookie passes through unchanged either way.
+    proxy: { "/api": { target: "http://127.0.0.1:8000" } },
+  },
   test: {
     environment: "jsdom",
     globals: true,
