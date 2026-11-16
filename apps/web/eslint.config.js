@@ -55,9 +55,9 @@ export default defineConfig([
           message: "dangerouslySetInnerHTML is forbidden: render user data as text.",
         },
         // A network API reached through any object: `globalThis.window.fetch`, `w.fetch`,
-        // `navigator.sendBeacon`, `x["fetch"]`. A lint rule is a guardrail, not a boundary.
+        // `navigator.sendBeacon`, `x["fetch"]`, ``x[`fetch`]``. Best effort (frontend-rules.md).
         {
-          selector: `MemberExpression[property.name=${NETWORK_NAMES}], MemberExpression[property.value=${NETWORK_NAMES}]`,
+          selector: `MemberExpression[property.name=${NETWORK_NAMES}], MemberExpression[property.value=${NETWORK_NAMES}], MemberExpression[property.type='TemplateLiteral'][property.quasis.0.value.cooked=${NETWORK_NAMES}]`,
           message: NETWORK_MESSAGE,
         },
         // `const { fetch } = window`, `const { fetch: f } = globalThis as typeof window`.

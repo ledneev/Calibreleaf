@@ -12,6 +12,12 @@ If a rule is wrong or blocks you, say so and ask; do not work around it.
 ## Data and API
 - Use the generated hooks from `packages/api-client`. Never edit generated files. Never call
   `fetch` directly in components.
+- ESLint forbids direct network calls in `apps/web/src` (`fetch`, `XMLHttpRequest`,
+  `sendBeacon`, `WebSocket`, `EventSource`, reached directly, through any object, by a string or
+  template-literal key, by destructuring or `Reflect`). The ban is best effort: it catches
+  mistakes, not deliberate workarounds (`globalThis[name]`, `new Image().src`), and the list of
+  patterns is not extended further. Review is the boundary; the fetch wrapper is the only
+  network code.
 - Server state only in TanStack Query. Persist nothing sensitive in localStorage or sessionStorage.
 - Errors: map `error.code` to messages in the single error module. Do not show raw server text.
 - Do not hard-code server limits or windows (upload size, rows, re-authentication minutes) in UI
