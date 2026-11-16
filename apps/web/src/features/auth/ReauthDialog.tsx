@@ -46,8 +46,13 @@ export function ReauthDialog() {
       setReauthenticationHandler(
         () =>
           new Promise<void>((resolve, reject) => {
-            // A new wait replaces an old one; the wrapper has already rejected that one.
-            previousFocus.current = document.activeElement;
+            // The wrapper calls again while the dialog is open only after it gave up the first
+            // wait (a sign-in, an erased token). That wait ends here, so no promise of this
+            // dialog is ever left pending; the focus to return to stays the one from before the
+            // dialog opened, not a control inside it.
+            const previous = pending.current;
+            if (previous === null) previousFocus.current = document.activeElement;
+            else previous.reject(new ReauthenticationCancelled());
             pending.current = { resolve, reject };
             setPassword("");
             setError(null);

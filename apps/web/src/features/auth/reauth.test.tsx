@@ -134,11 +134,21 @@ describe("closing the dialog", () => {
     expect(outcomes).toEqual([]);
   });
 
-  test("focus goes back to the control whose action asked for the password", async () => {
-    setup();
+  // No Trigger: Radix alone would put focus on <body>. The control focused when the handler
+  // was called (document.activeElement) gets it back, whichever way the dialog closes.
+  test.each([
+    ["Escape", () => userEvent.keyboard("{Escape}")],
+    ["the × button", () => userEvent.click(screen.getByRole("button", { name: "Close" }))],
+    ["Cancel", () => userEvent.click(screen.getByRole("button", { name: "Cancel" }))],
+    ["success", () => submitPassword(PASSWORD)],
+  ])("focus goes back to the control that asked, after %s", async (_name, close) => {
+    const { outcomes } = setup();
     await openDialog();
     expect(screen.getByLabelText("Password")).toHaveFocus();
-    await userEvent.keyboard("{Escape}");
+    await close();
+    await waitFor(() => {
+      expect(outcomes).toHaveLength(1);
+    });
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Run" })).toHaveFocus();
     });
@@ -434,5 +444,9 @@ describe("the dialog's own subscription (Р2), without the guard", () => {
     });
     expect(outcomes).toEqual(["ApiError"]);
     expect(confirm.calls()).toBe(0);
+    // The page stays here (no guard), so focus goes back to the control that asked.
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run" })).toHaveFocus();
+    });
   });
 });
