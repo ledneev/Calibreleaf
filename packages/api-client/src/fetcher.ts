@@ -343,8 +343,9 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
       headers,
       body,
       credentials: "same-origin",
-      // The API never redirects (no route answers 3xx, generated paths match the routes
-      // exactly). Following one would carry X-CSRF-Token to wherever it points.
+      // No route answers 3xx; only FastAPI's redirect_slashes does (307 for a path with a stray
+      // trailing slash, which generated URLs never have). Following a redirect would carry
+      // X-CSRF-Token to wherever it points.
       redirect: "error",
     });
 
