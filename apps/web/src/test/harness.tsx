@@ -9,13 +9,11 @@ import {
 import { http, HttpResponse } from "msw/http";
 import { StrictMode } from "react";
 import { createMemoryRouter, type RouteObject, RouterProvider } from "react-router";
-import { appRoutes } from "@/router";
 import { createQueryClient } from "@/shared/api/query-client";
 import { server } from "@/test/msw-server";
-import { HomePage, ProjectsPage } from "./test-pages";
 
-// The real route tree (root layout with SessionEvents, /sign-in, RequireSession) with test pages
-// that read the session through the generated hook, as real pages will (Д1).
+// Helpers for tests that render a route tree with the real query client and MSW: sessions,
+// users, navigation records and cache inspection. Feature harnesses add their own pages.
 
 export const USER_A = { id: "aaaaaaaa-0000-0000-0000-000000000001", email: "alice@example.com" };
 export const USER_B = { id: "bbbbbbbb-0000-0000-0000-000000000002", email: "bob@example.com" };
@@ -47,14 +45,9 @@ export function sessionEndpoint(responses: (() => Response)[]) {
   return { calls: () => calls };
 }
 
-export const testPages: RouteObject[] = [
-  { path: "/", Component: HomePage },
-  { path: "/projects", Component: ProjectsPage },
-];
-
 export function renderRoutes(
   path: string,
-  tree: RouteObject[] = appRoutes(testPages),
+  tree: RouteObject[],
   { strict = false }: { strict?: boolean } = {},
 ) {
   const queryClient = createQueryClient();
