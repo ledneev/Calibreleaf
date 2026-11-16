@@ -1,4 +1,3 @@
-import { type QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -14,6 +13,7 @@ import { MESSAGES } from "@/shared/api/errors";
 import { server } from "@/test/msw-server";
 import { peekSessionEnd, recordSessionEnd } from "./session-end";
 import {
+  cacheMentions,
   ok,
   recordEvents,
   renderRoutes,
@@ -61,15 +61,6 @@ async function fillAndSubmit(email = USER_B.email, password = PASSWORD) {
   await userEvent.type(screen.getByLabelText("E-mail"), email);
   await userEvent.type(screen.getByLabelText("Password"), password);
   await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-}
-
-/** Every key and value in the cache that names the user: none may survive a change of user. */
-function cacheMentions(queryClient: QueryClient, user: typeof USER_A): string[] {
-  return queryClient
-    .getQueryCache()
-    .getAll()
-    .map((query) => JSON.stringify([query.queryKey, query.state.data]))
-    .filter((entry) => entry.includes(user.id) || entry.includes(user.email));
 }
 
 describe("sign-in form", () => {
@@ -199,7 +190,16 @@ describe("sign-in over another user's cache", () => {
     const { queryClient } = renderRoutes("/sign-in");
     queryClient.setQueryData([`/api/orgs/${USER_A.id}/projects`], [{ created_by: USER_A.id }]);
     queryClient.setQueryData(getListSessionsQueryKey(), [{ id: "s-a", user: USER_A.email }]);
-    expect(cacheMentions(queryClient, USER_A)).toHaveLength(2);
+    // A settled mutation of A: its variables and result stay in the MutationCache.
+    await queryClient
+      .getMutationCache()
+      .build(queryClient, {
+        mutationKey: ["createProject"],
+        mutationFn: (variables: { created_by: string }) => Promise.resolve(variables),
+        gcTime: Infinity,
+      })
+      .execute({ created_by: USER_A.id });
+    expect(cacheMentions(queryClient, USER_A)).toHaveLength(3);
 
     await fillAndSubmit();
 

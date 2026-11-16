@@ -83,13 +83,38 @@ export function recordEvents() {
   return events;
 }
 
-/** Anything of user A left in the cache: a key or a value that names A's id or e-mail. */
-export function cacheMentionsUserA(queryClient: QueryClient): string[] {
-  return queryClient
+/**
+ * Every entry of both caches as text: query keys and data, mutation keys, variables and data.
+ * All of them, not a list of known keys, so data under a key no test thought of is caught too.
+ */
+export function cacheEntries(queryClient: QueryClient): string[] {
+  const queries = queryClient
     .getQueryCache()
     .getAll()
-    .map((query) => JSON.stringify([query.queryKey, query.state.data]))
-    .filter((entry) => entry.includes(USER_A.id) || entry.includes(USER_A.email));
+    .map((query) => JSON.stringify(["query", query.queryKey, query.state.data]));
+  const mutations = queryClient
+    .getMutationCache()
+    .getAll()
+    .map((mutation) =>
+      JSON.stringify([
+        "mutation",
+        mutation.options.mutationKey,
+        mutation.state.variables,
+        mutation.state.data,
+      ]),
+    );
+  return [...queries, ...mutations];
+}
+
+/** Entries of either cache that name the user (id or e-mail). */
+export function cacheMentions(queryClient: QueryClient, user: typeof USER_A): string[] {
+  return cacheEntries(queryClient).filter(
+    (entry) => entry.includes(user.id) || entry.includes(user.email),
+  );
+}
+
+export function cacheMentionsUserA(queryClient: QueryClient): string[] {
+  return cacheMentions(queryClient, USER_A);
 }
 
 /** A query only user A could have loaded. */
