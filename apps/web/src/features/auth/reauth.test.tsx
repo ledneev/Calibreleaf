@@ -72,9 +72,10 @@ function endpoint(
 function setup({
   strict = false,
   reauth = [noContent],
-}: { strict?: boolean; reauth?: (() => Response)[] } = {}) {
+  creates = [reauthRequired, project],
+}: { strict?: boolean; reauth?: (() => Response)[]; creates?: (() => Response)[] } = {}) {
   const session = sessionEndpoint([ok(USER_A, "tok-a")]);
-  const create = endpoint("post", getCreateProjectUrl(TEST_ORG), [reauthRequired, project]);
+  const create = endpoint("post", getCreateProjectUrl(TEST_ORG), creates);
   const confirm = endpoint("post", getReauthenticateUrl(), reauth);
   const outcomes: string[] = [];
   const tree = appRoutes([
@@ -339,12 +340,42 @@ describe("the re-authentication deadline (F13)", () => {
   });
 });
 
-test("a wrong password leaves neither cache holding it", async () => {
-  const { queryClient } = setup({ reauth: [status(401, "invalid_credentials")] });
-  await openDialog();
-  await submitPassword("wrong-pass-123");
-  expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.invalid_credentials);
-  expect(cacheEntries(queryClient).filter((entry) => entry.includes("wrong-pass-123"))).toEqual([]);
+describe("the password in the dialog (Р10)", () => {
+  test("a wrong password leaves neither cache holding it; the error stays", async () => {
+    const { queryClient } = setup({ reauth: [status(401, "invalid_credentials")] });
+    await openDialog();
+    await submitPassword("wrong-pass-123");
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.invalid_credentials);
+
+    await settle();
+    // (a) the text survives the reset; the dialog is still open.
+    expect(screen.getByRole("alert")).toHaveTextContent(MESSAGES.invalid_credentials);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    // (b) nothing typed is in either cache.
+    expect(cacheEntries(queryClient).filter((entry) => entry.includes("wrong-pass-123"))).toEqual(
+      [],
+    );
+    expect(queryClient.getMutationCache().getAll()).toEqual([]);
+  });
+
+  test("opening the dialog again shows an empty field and no old error", async () => {
+    const { outcomes } = setup({
+      reauth: [status(401, "invalid_credentials")],
+      creates: [reauthRequired],
+    });
+    await openDialog();
+    await submitPassword("wrong-pass-123");
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.invalid_credentials);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(outcomes).toEqual(["ReauthenticationCancelled"]);
+    });
+
+    // (c) a second sensitive action opens it afresh.
+    await openDialog();
+    expect(screen.getByLabelText("Password")).toHaveValue("");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 describe("the dialog's own subscription (Р2), without the guard", () => {

@@ -26,6 +26,9 @@ export function SignInPage() {
   const signIn = useSignIn();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // The error is kept here, not in the mutation: its state is reset after a failure because its
+  // variables hold the password (decision Р10).
+  const [error, setError] = useState<unknown>(null);
 
   // Already signed in and nothing to tell: go where the user wanted to be (decision Р1). With a
   // notice the page stays until the user signs in; sign-in navigates by itself.
@@ -41,7 +44,16 @@ export function SignInPage() {
         className="flex flex-col gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          signIn.mutate({ data: { email, password } });
+          setError(null);
+          signIn.mutate(
+            { data: { email, password } },
+            {
+              onError: (failure) => {
+                setError(failure);
+                signIn.reset();
+              },
+            },
+          );
         }}
       >
         <Field label="E-mail">
@@ -74,7 +86,7 @@ export function SignInPage() {
             />
           )}
         </Field>
-        {signIn.isError && <Alert variant="destructive">{errorMessage(signIn.error)}</Alert>}
+        {error !== null && <Alert variant="destructive">{errorMessage(error)}</Alert>}
         <Button type="submit" busy={signIn.isPending}>
           Sign in
         </Button>

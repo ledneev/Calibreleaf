@@ -211,6 +211,22 @@ describe("sign-in over another user's cache", () => {
 });
 
 describe("the password", () => {
+  test("is not in the mutation cache while the form is still open; the error stays (Р10)", async () => {
+    sessionEndpoint([unauthenticated]);
+    loginEndpoint([status(401, "invalid_credentials")]);
+    const { queryClient } = renderRoutes("/sign-in");
+    await fillAndSubmit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.invalid_credentials);
+
+    await settle();
+    // (a) the text survives the reset of the mutation state.
+    expect(screen.getByRole("alert")).toHaveTextContent(MESSAGES.invalid_credentials);
+    expect(screen.getByLabelText("E-mail")).toBeInTheDocument();
+    // (b) the password typed is in neither cache.
+    expect(cacheEntries(queryClient).filter((entry) => entry.includes(PASSWORD))).toEqual([]);
+    expect(queryClient.getMutationCache().getAll()).toEqual([]);
+  });
+
   test("is in neither cache once the form is gone after a failed attempt", async () => {
     sessionEndpoint([unauthenticated]);
     loginEndpoint([status(401, "invalid_credentials")]);
