@@ -86,6 +86,16 @@ docs/journal/   AI-assisted development log, one file per entry (docs/journal.md
 - Errors: typed domain errors in the service layer, mapped to HTTP in one place.
 - Log with structured logging, no secrets, no full prompts/datasets in logs.
 
+## Review agents
+Do not modify tracked files; findings go to the human before any fix.
+- `plan-reviewer`: on every step/PR plan, before the human approves it and before any code.
+- `docs-fact-checker`: on facts about libraries, tools and versions in a plan or ADR
+  (and every "needs docs check" item), before an ADR is accepted or a dependency chosen.
+- `security-reviewer`: via the `security-pr-review` skill on PRs touching auth, sessions,
+  CSRF, RLS/tenancy, secrets, invitations or uploads.
+- `rls-migration-reviewer`: on every PR that adds or changes a table, migration, policy or grant.
+- `ui-reviewer` (pending, needs the browser MCP; `docs/agents-pending/`): on frontend PRs.
+
 ## Definition of done
 1. Tests for the new behaviour exist and pass.
 2. Lint and type checks pass in every touched app.
