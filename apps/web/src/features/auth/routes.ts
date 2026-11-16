@@ -28,6 +28,7 @@ export function isSignInPath(pathname: string): boolean {
  * `//evil.example`, `/\evil.example`, `/.//evil.example` and `javascript:` all end at `/`.
  * The result is the normalized `pathname + search`, never the raw string; the hash is dropped.
  * Any form of `/sign-in` the router would open also ends at `/`.
+ * Never decode the result: `%2F` and `%5C` stay encoded, and decoding them may yield `//host`.
  */
 export function safeNext(next: string | null, origin: string): string {
   if (!next) return "/";
