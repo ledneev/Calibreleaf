@@ -151,6 +151,42 @@ describe("CSRF token", () => {
     expect(await tokenSentNow()).toBe("fresh");
   });
 
+  it.each([
+    ["a sign-out", "logout"],
+    ["revoking this tab's session", "revoke"],
+  ])("%s answered after a newer sign-in does not erase the new token", async (_n, kind) => {
+    await signIn("a");
+    const own: SessionInfo = {
+      id: "own",
+      created_at: "",
+      last_seen_at: "",
+      user_agent: null,
+      ip: null,
+      current: true,
+    };
+    const gate = deferred();
+    let started = false;
+    const slow = async () => {
+      started = true;
+      await gate.promise;
+      return new HttpResponse(null, { status: 204 });
+    };
+    server.use(
+      http.get(getListSessionsUrl(), json([own])),
+      http.post(getLogoutUrl(), slow),
+      http.delete(getRevokeSessionUrl("own"), slow),
+    );
+    await listSessions();
+    const pending = kind === "logout" ? logout() : revokeSession("own");
+    await vi.waitFor(() => {
+      expect(started).toBe(true);
+    });
+    await signIn("b");
+    gate.resolve();
+    await pending;
+    expect(await tokenSentNow()).toBe("b");
+  });
+
   it("is erased by a successful sign-out", async () => {
     await signIn("t1");
     const handler = recorder([() => new HttpResponse(null, { status: 204 })]);
@@ -318,7 +354,7 @@ describe("reauthentication_required", () => {
     expect(post.calls()).toBe(2);
   });
 
-  it("rejects the waiting requests when the session ends during the dialog", async () => {
+  it("the dialog's own 401 ends the session and fails the waiting request", async () => {
     await signIn("t1");
     let ended = 0;
     onUnauthenticated(() => {
@@ -338,6 +374,35 @@ describe("reauthentication_required", () => {
     expect(ended).toBe(1);
     expect(post.calls()).toBe(1);
     expect(reauth.calls()).toBe(1);
+  });
+
+  it("rejects a request waiting on the dialog when another request finds the session ended", async () => {
+    // The dialog never answers by itself, so only the expiry can settle the wait.
+    await signIn("t1");
+    let ended = 0;
+    onUnauthenticated(() => {
+      ended += 1;
+    });
+    let asked = 0;
+    setReauthenticationHandler(() => {
+      asked += 1;
+      return new Promise<void>(() => undefined);
+    });
+    const post = recorder([fail(403, "reauthentication_required")]);
+    server.use(
+      http.post(getCreateProjectUrl(ORG), post.resolver),
+      http.get(getGetSessionUrl(), fail(401, "not_authenticated")),
+    );
+    const waiting = caught(createProject(ORG, { name: "P" }));
+    await vi.waitFor(() => {
+      expect(asked).toBe(1);
+    });
+    await caught(getSession());
+    const error = await waiting;
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(401);
+    expect(ended).toBe(1);
+    expect(post.calls()).toBe(1);
   });
 
   it("keeps the session on a wrong password in the dialog", async () => {
@@ -554,6 +619,7 @@ describe("the 401 rule", () => {
     server.use(http.get(getGetSessionUrl(), () => new HttpResponse("nope", { status: 401 })));
     await caught(getSession());
     expect(ended).toBe(1);
+    expect(await tokenSentNow()).toBeNull();
   });
 
   it("guest without a token: an ordinary error, no event", async () => {
@@ -627,6 +693,8 @@ describe("no repeat on other failures", () => {
     ["408", fail(408, "body_timeout")],
     ["409", fail(409, "name_taken")],
     ["429", fail(429, "rate_limited")],
+    ["403 forbidden", fail(403, "forbidden")],
+    ["403 cross_site_request", fail(403, "cross_site_request")],
     ["a network error", () => HttpResponse.error()],
   ])("%s is sent once", async (_name, respond) => {
     await signIn("t1");
