@@ -13,6 +13,7 @@ import { MESSAGES } from "@/shared/api/errors";
 import { server } from "@/test/msw-server";
 import { peekSessionEnd, recordSessionEnd } from "./session-end";
 import {
+  cacheEntries,
   cacheMentions,
   ok,
   recordEvents,
@@ -209,6 +210,22 @@ describe("sign-in over another user's cache", () => {
   });
 });
 
+describe("the password", () => {
+  test("is in neither cache once the form is gone after a failed attempt", async () => {
+    sessionEndpoint([unauthenticated]);
+    loginEndpoint([status(401, "invalid_credentials")]);
+    const { queryClient, unmount } = renderRoutes("/sign-in");
+    await fillAndSubmit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.invalid_credentials);
+
+    unmount();
+    // gcTime 0: the settled mutation goes with its last observer, on the next tick.
+    await settle();
+    expect(cacheEntries(queryClient).filter((entry) => entry.includes(PASSWORD))).toEqual([]);
+    expect(queryClient.getMutationCache().getAll()).toEqual([]);
+  });
+});
+
 describe("session-end notice", () => {
   test.each<[UnauthenticatedReason, string]>([
     ["session_expired", MESSAGES.not_authenticated],
@@ -277,6 +294,32 @@ describe("session-end notice", () => {
 
     await fillAndSubmit(USER_A.email);
     expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+  });
+
+  test("stays after a failed attempt next to the error, both alerts; gone after sign-in", async () => {
+    sessionEndpoint([unauthenticated]);
+    loginEndpoint([status(401, "invalid_credentials"), ok(USER_B, "tok-b")]);
+    recordSessionEnd("session_expired");
+    renderRoutes("/sign-in");
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.not_authenticated);
+
+    await fillAndSubmit();
+    // Both are live regions a screen reader announces (Р8, edit П3).
+    await waitFor(() => {
+      expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toEqual([
+        MESSAGES.not_authenticated,
+        MESSAGES.invalid_credentials,
+      ]);
+    });
+    for (const alert of screen.getAllByRole("alert")) {
+      expect(alert).toBeVisible();
+      expect(alert.closest("[aria-hidden='true']")).toBeNull();
+    }
+
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(screen.queryByText(MESSAGES.not_authenticated)).not.toBeInTheDocument();
+    expect(peekSessionEnd()).toBeNull();
   });
 
   test("a successful sign-in clears the store", async () => {
