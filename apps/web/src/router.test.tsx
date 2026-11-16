@@ -1,14 +1,18 @@
+import { isValidElement, type ComponentType } from "react";
 import { matchRoutes, type RouteObject } from "react-router";
 import { RequireSession } from "@/features/auth/RequireSession";
 import { isPublicPath, isSignInPath, PUBLIC_ROUTES } from "@/features/auth/routes";
 import { SignInPage } from "@/features/auth/SignInPage";
+import { RequireMembership } from "@/features/orgs/RequireMembership";
 import { routes } from "./router";
 
-// The real route tree from router.ts (security review F5 and re-review L1 of PR-2a-2).
+// The real route tree from router.tsx (security review F5 and re-review L1 of PR-2a-2).
 //
 // Every page is reachable in exactly one way: public (PUBLIC_ROUTES), under RequireSession, or
 // listed below. A page outside all three would record a session-end reason nobody consumes.
-// An unmatched path (404) is not a route: the root ErrorBoundary renders it.
+// An unknown address is the "*" route under RequireSession (decision Р-2b-7): a guest goes to
+// sign-in, a member sees not found. Everything under /orgs/:orgId is also under
+// RequireMembership (plan review M14).
 const EXCEPTIONS: ReadonlyMap<string, string> = new Map([
   ["/dev/styleguide", "dev only, absent from production builds"],
 ]);
@@ -16,20 +20,31 @@ const EXCEPTIONS: ReadonlyMap<string, string> = new Map([
 interface Page {
   path: string;
   guarded: boolean;
+  member: boolean;
 }
 
-/** Every route with a path, with its full path and whether RequireSession is above it. */
-function pages(tree: RouteObject[], prefix = "", guarded = false): Page[] {
+/** The route renders this component, as `Component` or as `element`. */
+function renders(route: RouteObject, component: ComponentType): boolean {
+  return (
+    route.Component === component ||
+    (isValidElement(route.element) && route.element.type === component)
+  );
+}
+
+/** Every route with a path, its full path and which guards are above it. */
+function pages(tree: RouteObject[], prefix = "", guarded = false, member = false): Page[] {
   return tree.flatMap((route) => {
-    const underGuard = guarded || route.Component === RequireSession;
+    const underGuard = guarded || renders(route, RequireSession);
+    const underMember = member || renders(route, RequireMembership);
     const path =
       route.path === undefined
         ? prefix
         : route.path.startsWith("/")
           ? route.path
           : `${prefix.replace(/\/$/, "")}/${route.path}`;
-    const own = route.path === undefined ? [] : [{ path, guarded: underGuard }];
-    return [...own, ...pages(route.children ?? [], path, underGuard)];
+    const own =
+      route.path === undefined ? [] : [{ path, guarded: underGuard, member: underMember }];
+    return [...own, ...pages(route.children ?? [], path, underGuard, underMember)];
   });
 }
 
@@ -38,7 +53,15 @@ const PAGES = pages(routes);
 describe("(a) every route is public, guarded or an explicit exception", () => {
   test("the tree has pages to check", () => {
     expect(PAGES.map((page) => page.path)).toEqual(
-      expect.arrayContaining(["/sign-in", "/", "/dev/styleguide"]),
+      expect.arrayContaining([
+        "/sign-in",
+        "/",
+        "/account",
+        "/*",
+        "/orgs/:orgId/projects",
+        "/orgs/:orgId/members",
+        "/dev/styleguide",
+      ]),
     );
   });
 
@@ -58,6 +81,17 @@ describe("(a) every route is public, guarded or an explicit exception", () => {
     const paths = PAGES.map((page) => page.path);
     expect(paths).toEqual(expect.arrayContaining([...PUBLIC_ROUTES, ...EXCEPTIONS.keys()]));
   });
+});
+
+describe("pages of an organization", () => {
+  test.each(PAGES.map((page) => [page.path, page] as const))(
+    "%s is under RequireMembership exactly when its path has :orgId",
+    (path, page) => {
+      // The /orgs/:orgId layout itself sits above the guard (the shell, decision Р-2b-7).
+      const expected = path.includes(":orgId") && path !== "/orgs/:orgId";
+      expect(page.member).toBe(expected);
+    },
+  );
 });
 
 describe("(b) the helpers agree with the router's matching on the real tree", () => {
