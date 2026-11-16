@@ -108,8 +108,10 @@ opens. `resetFetcherForTests` is exported only from
 `apps/web/src/features/auth/`. `RequireSession` is a layout route over every page that needs a
 session and the only code that sends the user to sign-in (one `<Navigate replace>` per render).
 `SessionEvents` in the root layout handles the wrapper's `unauthenticated` event: it clears the
-query cache and, unless the current route is public (`PUBLIC_ROUTES`), records the reason in a
-module-memory store that the sign-in page reads once for its notice. In order:
+query cache and, unless the destination is public (`PUBLIC_ROUTES`), records the reason in a
+module-memory store that the sign-in page reads once for its notice. The destination is the
+pending transition's `navigation.location` while one loads (a lazy route keeps the old location
+until then), otherwise the current location (decision Р9). In order:
 1. A recorded reason: go to sign-in (without `next` after `identity_changed`); `GET /session`
    is not asked, its answer may belong to another user.
 2. `GET /session` pending: loading state. `401`: go to sign-in with `next`. `IdentityChanged`:
