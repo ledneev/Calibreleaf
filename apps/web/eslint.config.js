@@ -43,6 +43,8 @@ export default defineConfig([
       },
     },
     rules: {
+      // A missing dependency is a stale-closure bug, not a style issue: fail the build.
+      "react-hooks/exhaustive-deps": "error",
       // User data is rendered as text (ADR-0006).
       "no-restricted-syntax": [
         "error",
