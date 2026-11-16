@@ -167,7 +167,7 @@ async def reauthenticate(
         password=body.password,
         ip=client_ip(request),
     )
-    await sessions.mark_reauthenticated(db, current.id, utc_now())
+    await sessions.mark_reauthenticated(db, current.id)
 
 
 class ChangePasswordRequest(BaseModel):

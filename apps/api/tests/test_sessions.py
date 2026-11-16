@@ -33,7 +33,8 @@ async def _resolve(
     db: Sessions, token: str, settings: Settings, shift: timedelta = timedelta()
 ) -> UserSession | None:
     async with db() as s, s.begin():
-        return await sessions.resolve(s, token, now=utc_now() + shift, settings=settings)
+        found = await sessions.resolve(s, token, now=utc_now() + shift, settings=settings)
+        return found.session if found else None
 
 
 async def test_only_the_token_hash_is_stored(

@@ -8,10 +8,9 @@ from datetime import timedelta
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from benchpress_api.clock import utc_now
 from benchpress_api.models import UserSession
 
 from world import World, add_member, invitations_url, invite, set_role, sign_in
@@ -121,7 +120,7 @@ async def test_role_change_and_removal_need_recent_authentication(
     headers = await sign_in(client, "alice@example.com")
     async with app_sessions() as s, s.begin():
         await s.execute(
-            update(UserSession).values(reauthenticated_at=utc_now() - timedelta(minutes=16))
+            update(UserSession).values(reauthenticated_at=func.now() - timedelta(minutes=16))
         )
 
     changed = await patch(client, everyone, headers, everyone.carol, "admin")

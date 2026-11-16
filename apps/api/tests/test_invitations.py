@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.clock import utc_now
@@ -201,7 +201,7 @@ async def test_creating_an_invitation_needs_recent_authentication(
     headers = await sign_in(client, "alice@example.com")
     async with app_sessions() as s, s.begin():
         await s.execute(
-            update(UserSession).values(reauthenticated_at=utc_now() - timedelta(minutes=16))
+            update(UserSession).values(reauthenticated_at=func.now() - timedelta(minutes=16))
         )
 
     response = await client.post(

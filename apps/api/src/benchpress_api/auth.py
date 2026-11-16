@@ -2,7 +2,6 @@
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Annotated, cast
 
 from fastapi import Depends, Request, Response
@@ -57,7 +56,8 @@ SessionFactoryDep = Annotated[async_sessionmaker[AsyncSession], Depends(get_sess
 @dataclass(frozen=True, slots=True)
 class CurrentSession:
     id: uuid.UUID
-    reauthenticated_at: datetime
+    # Whole seconds left in the re-authentication window, by database time; 0 = needed now.
+    reauthentication_remaining_seconds: int
     user: UserContext
 
 
@@ -74,12 +74,16 @@ async def current_session(request: Request, db: DbSession) -> CurrentSession:
     if not token:
         raise NotAuthenticated
     async with get_session_factory(request)() as s, s.begin():
-        row = await sessions.resolve(s, token, now=utc_now(), settings=settings)
-        if row is None:
+        found = await sessions.resolve(s, token, now=utc_now(), settings=settings)
+        if found is None:
             raise NotAuthenticated
-        session_id, user_id, reauthenticated_at = row.id, row.user_id, row.reauthenticated_at
+        session_id, user_id = found.session.id, found.session.user_id
     user = await enter_user_context(db, user_id)
-    return CurrentSession(id=session_id, reauthenticated_at=reauthenticated_at, user=user)
+    return CurrentSession(
+        id=session_id,
+        reauthentication_remaining_seconds=found.reauthentication_remaining_seconds,
+        user=user,
+    )
 
 
 CurrentSessionDep = Annotated[CurrentSession, Depends(current_session)]
@@ -100,12 +104,11 @@ async def require_csrf_token(request: Request, current: CurrentSessionDep) -> Cu
 CsrfProtectedSession = Annotated[CurrentSession, Depends(require_csrf_token)]
 
 
-async def require_recent_authentication(
-    request: Request, current: CsrfProtectedSession
-) -> CurrentSession:
-    """For sensitive actions: the password was entered in this session within 15 minutes."""
-    window = get_settings(request).reauthentication_window
-    if utc_now() - current.reauthenticated_at > window:
+async def require_recent_authentication(current: CsrfProtectedSession) -> CurrentSession:
+    """For sensitive actions: the password was entered in this session within the window
+    (15 minutes), by database time. The same number the session answer reports, so the
+    web app's hint and this check cannot disagree because of the API process clock."""
+    if current.reauthentication_remaining_seconds <= 0:
         raise ReauthenticationRequired
     return current
 

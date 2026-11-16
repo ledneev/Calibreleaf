@@ -2,15 +2,29 @@
 
 The cookie carries a 256-bit random token; the database keeps only its SHA-256. A fast
 hash is enough because the token has full entropy, unlike a password.
+
+Re-authentication time is database time, both when it is written and when it is checked,
+so the API process clock cannot shift the 15-minute window (step e1). The stamp is
+`statement_timestamp()`, not `now()`: `now()` is the start of the transaction, and the
+request transaction may start before a slow password check, which would back-date it.
 """
 
 import hashlib
 import secrets
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Integer,
+    SQLColumnExpression,
+    delete,
+    func,
+    literal,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.models import UserSession
@@ -19,6 +33,22 @@ from benchpress_api.settings import Settings
 
 def hash_token(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
+
+
+def reauthentication_remaining(
+    reauthenticated_at: SQLColumnExpression[datetime], window: timedelta
+) -> ColumnElement[int]:
+    """Whole seconds left in the re-authentication window by database time, never
+    negative; 0 means a password entry is needed now, also for a NULL stamp."""
+    left = func.extract("epoch", reauthenticated_at + literal(window) - func.now())
+    # Postgres GREATEST ignores NULL arguments, so a NULL stamp gives 0 (tested).
+    return func.greatest(0, func.floor(left)).cast(Integer)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedSession:
+    session: UserSession
+    reauthentication_remaining_seconds: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +74,7 @@ async def create(
         created_at=now,
         last_seen_at=now,
         expires_at=now + settings.session_absolute_timeout,
-        reauthenticated_at=now,
+        reauthenticated_at=func.statement_timestamp(),
         user_agent=user_agent,
         ip=ip,
     )
@@ -55,23 +85,32 @@ async def create(
 
 async def resolve(
     db: AsyncSession, token: str, *, now: datetime, settings: Settings
-) -> UserSession | None:
+) -> ResolvedSession | None:
     """The live session for a cookie token, or None if unknown, expired or revoked.
 
+    The re-authentication time left is computed in the same SELECT, by database time.
     Refreshes last_seen_at at most once per `session_touch_interval`.
     """
-    row = await db.scalar(
-        select(UserSession).where(
-            UserSession.token_hash == hash_token(token),
-            UserSession.revoked_at.is_(None),
-            UserSession.expires_at > now,
-            UserSession.last_seen_at > now - settings.session_idle_timeout,
-        )
+    remaining = reauthentication_remaining(
+        UserSession.reauthenticated_at, settings.reauthentication_window
     )
-    if row is not None and now - row.last_seen_at >= settings.session_touch_interval:
+    found = (
+        await db.execute(
+            select(UserSession, remaining).where(
+                UserSession.token_hash == hash_token(token),
+                UserSession.revoked_at.is_(None),
+                UserSession.expires_at > now,
+                UserSession.last_seen_at > now - settings.session_idle_timeout,
+            )
+        )
+    ).first()
+    if found is None:
+        return None
+    row, seconds = found
+    if now - row.last_seen_at >= settings.session_touch_interval:
         row.last_seen_at = now
         await db.flush()
-    return row
+    return ResolvedSession(session=row, reauthentication_remaining_seconds=seconds)
 
 
 async def list_live(
@@ -90,9 +129,12 @@ async def list_live(
     return list(rows)
 
 
-async def mark_reauthenticated(db: AsyncSession, session_id: uuid.UUID, now: datetime) -> None:
+async def mark_reauthenticated(db: AsyncSession, session_id: uuid.UUID) -> None:
+    """The password was just entered: the stamp is the database time of this statement."""
     await db.execute(
-        update(UserSession).where(UserSession.id == session_id).values(reauthenticated_at=now)
+        update(UserSession)
+        .where(UserSession.id == session_id)
+        .values(reauthenticated_at=func.statement_timestamp())
     )
 
 
