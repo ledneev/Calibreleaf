@@ -798,6 +798,15 @@ describe("ApiError", () => {
   });
 });
 
+describe("package entry points", () => {
+  it("the package root does not expose the test-only reset", async () => {
+    const root = await import("api-client");
+    expect(Object.keys(root)).not.toContain("resetFetcherForTests");
+    const testing = await import("api-client/testing");
+    expect(typeof testing.resetFetcherForTests).toBe("function");
+  });
+});
+
 describe("request URL guard", () => {
   // Path parameters come from the address bar, and react-router decodes %2F in them.
   it.each([

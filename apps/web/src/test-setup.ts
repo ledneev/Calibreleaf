@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { resetFetcherForTests } from "api-client";
+import { resetFetcherForTests } from "api-client/testing";
 import { server, startServer, takeUnhandledRequests } from "@/test/msw-server";
 
 beforeAll(() => {
