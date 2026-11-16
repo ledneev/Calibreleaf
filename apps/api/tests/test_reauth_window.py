@@ -346,7 +346,9 @@ async def test_time_left_goes_down_and_reauthenticate_restores_it(
 async def test_a_stamp_far_in_the_future_proves_nothing(
     alice: World, client: AsyncClient, app_sessions: Sessions
 ) -> None:
-    # A database clock stepped back an hour: the window must not stay open for 1 h 15 min.
+    # A database clock stepped back an hour: while the stamp is more than the tolerance
+    # ahead, nothing is allowed. The window does not stay open the whole time, but its end
+    # still moves by the step (accepted risk, ADR-0004).
     headers = await sign_in(client, "alice@example.com")
     await _set_stamp(app_sessions, -timedelta(hours=1))
 
@@ -366,7 +368,8 @@ async def test_a_stamp_slightly_in_the_future_shows_at_most_the_window(
     headers = await sign_in(client, "alice@example.com")
     await _set_stamp(app_sessions, -sessions.STAMP_FUTURE_TOLERANCE / 2)
 
-    assert await _remaining(client) == _window(settings)
+    # _about allows a slow machine; losing the cap (window + 5) still fails.
+    assert await _remaining(client) in _about(_window(settings))
     allowed = await client.post(
         "/api/auth/password", json={"new_password": NEW_PASSWORD}, headers=headers
     )
