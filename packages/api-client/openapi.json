@@ -229,6 +229,26 @@
         }
       }
     },
+    "/api/limits": {
+      "get": {
+        "tags": ["limits"],
+        "summary": "Get Limits",
+        "description": "For signed-in users only (decision e-R4, docs/journal/2026-11-16-step-e-decisions.md).",
+        "operationId": "get_limits",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitsOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/orgs": {
       "get": {
         "tags": ["organizations"],
@@ -1373,6 +1393,33 @@
         "required": ["invitation", "link"],
         "title": "CreatedInvitationOut"
       },
+      "DatasetLimits": {
+        "properties": {
+          "max_bytes": {
+            "type": "integer",
+            "title": "Max Bytes",
+            "description": "Maximum size of the upload request body in bytes: the UTF-8 JSON text of {name, items} as sent, not the size of the source file."
+          },
+          "max_rows": {
+            "type": "integer",
+            "title": "Max Rows",
+            "description": "Maximum number of items."
+          },
+          "max_columns": {
+            "type": "integer",
+            "title": "Max Columns",
+            "description": "Maximum number of distinct column names."
+          },
+          "max_value_chars": {
+            "type": "integer",
+            "title": "Max Value Chars",
+            "description": "Maximum length of a string value in Unicode code points, as sent (values are not normalized or trimmed)."
+          }
+        },
+        "type": "object",
+        "required": ["max_bytes", "max_rows", "max_columns", "max_value_chars"],
+        "title": "DatasetLimits"
+      },
       "DatasetOut": {
         "properties": {
           "id": {
@@ -1592,6 +1639,23 @@
         "required": ["dataset", "offset", "items"],
         "title": "ItemsPage"
       },
+      "LimitsOut": {
+        "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetLimits"
+          },
+          "names": {
+            "$ref": "#/components/schemas/NameLimits"
+          },
+          "password": {
+            "$ref": "#/components/schemas/PasswordPolicy",
+            "description": "Policy for a new password."
+          }
+        },
+        "type": "object",
+        "required": ["dataset", "names", "password"],
+        "title": "LimitsOut"
+      },
       "LoginRequest": {
         "properties": {
           "email": {
@@ -1654,6 +1718,26 @@
         "required": ["id", "name", "role"],
         "title": "MyOrganization"
       },
+      "NameLimits": {
+        "properties": {
+          "project_name": {
+            "$ref": "#/components/schemas/TextLimit"
+          },
+          "project_description": {
+            "$ref": "#/components/schemas/TextLimit"
+          },
+          "dataset_name": {
+            "$ref": "#/components/schemas/TextLimit"
+          },
+          "column_name": {
+            "$ref": "#/components/schemas/TextLimit",
+            "description": "A key of a dataset item. Normalized to NFC first, then trimmed."
+          }
+        },
+        "type": "object",
+        "required": ["project_name", "project_description", "dataset_name", "column_name"],
+        "title": "NameLimits"
+      },
       "OrganizationOut": {
         "properties": {
           "id": {
@@ -1672,6 +1756,23 @@
         "type": "object",
         "required": ["id", "name", "role"],
         "title": "OrganizationOut"
+      },
+      "PasswordPolicy": {
+        "properties": {
+          "min_length": {
+            "type": "integer",
+            "title": "Min Length",
+            "description": "Minimum length of a new password in Unicode code points, as typed (not normalized, not trimmed). Common passwords are refused by the server only."
+          },
+          "max_length": {
+            "type": "integer",
+            "title": "Max Length",
+            "description": "Maximum length in Unicode code points, as typed."
+          }
+        },
+        "type": "object",
+        "required": ["min_length", "max_length"],
+        "title": "PasswordPolicy"
       },
       "PasswordRequest": {
         "properties": {
@@ -1856,6 +1957,23 @@
         "type": "object",
         "required": ["user", "organizations", "csrf_token"],
         "title": "SessionOut"
+      },
+      "TextLimit": {
+        "properties": {
+          "max_chars": {
+            "type": "integer",
+            "title": "Max Chars",
+            "description": "Maximum length in Unicode code points (not UTF-16 units, not graphemes), counted after surrounding whitespace is stripped, both before and after NFC normalization: a client that sends the NFC-normalized, trimmed value only needs to count it once."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "title": "Max Bytes",
+            "description": "Maximum size in UTF-8 bytes of the NFC-normalized, trimmed value."
+          }
+        },
+        "type": "object",
+        "required": ["max_chars", "max_bytes"],
+        "title": "TextLimit"
       },
       "TokenIn": {
         "properties": {

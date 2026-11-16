@@ -16,6 +16,7 @@ from benchpress_api.errors import UploadsBusy
 from benchpress_api.routers import auth as auth_router
 from benchpress_api.routers import datasets as datasets_router
 from benchpress_api.routers import invitations as invitations_router
+from benchpress_api.routers import limits as limits_router
 from benchpress_api.routers import members as members_router
 from benchpress_api.routers import orgs as orgs_router
 from benchpress_api.routers import projects as projects_router
@@ -86,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return HealthResponse(status="ok")
 
     app.include_router(auth_router.router)
+    app.include_router(limits_router.router)
     app.include_router(orgs_router.router)
     app.include_router(invitations_router.router)
     app.include_router(invitations_router.public_router)
