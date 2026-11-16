@@ -45,6 +45,48 @@ export function DropdownMenuItem({ className, destructive = false, ...props }: I
   );
 }
 
+/** Small uppercase heading of a group of items, such as a radio group. */
+export function DropdownMenuLabel({
+  className,
+  ...props
+}: ComponentProps<typeof MenuPrimitive.Label>) {
+  return (
+    <MenuPrimitive.Label
+      className={cn("overline-label px-2 pt-1.5 pb-1 text-muted-foreground", className)}
+      {...props}
+    />
+  );
+}
+
+/**
+ * One choice out of several (`menuitemradio`). The group's `value` decides which item is
+ * checked; set it in `onValueChange`. Selecting an item closes the menu (Radix default).
+ */
+export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup;
+
+export function DropdownMenuRadioItem({
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof MenuPrimitive.RadioItem>) {
+  return (
+    <MenuPrimitive.RadioItem
+      className={cn(
+        "flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-muted",
+        "data-disabled:cursor-default data-disabled:text-muted-foreground",
+        className,
+      )}
+      {...props}
+    >
+      {/* The mark is a glyph, not a color; screen readers get aria-checked. */}
+      <span aria-hidden="true" className="inline-flex w-3 justify-center">
+        <MenuPrimitive.ItemIndicator>✓</MenuPrimitive.ItemIndicator>
+      </span>
+      {children}
+    </MenuPrimitive.RadioItem>
+  );
+}
+
 export function DropdownMenuSeparator({
   className,
   ...props
