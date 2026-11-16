@@ -1,6 +1,7 @@
 import {
   ApiError,
   createProject,
+  deleteProject,
   getCreateProjectUrl,
   getGetSessionUrl,
   getListSessionsUrl,
@@ -19,6 +20,7 @@ import {
   revokeSession,
   setReauthenticationHandler,
   uploadDataset,
+  UnsafeRequestUrl,
   type ProjectOut,
   type SessionInfo,
   type SessionOut,
@@ -506,5 +508,38 @@ describe("ApiError", () => {
     );
     const error = (await caught(login({ email: "a@example.com", password: "pw" }))) as ApiError;
     expect(error.retryAfterSeconds).toBeUndefined();
+  });
+});
+
+describe("request URL guard", () => {
+  // Path parameters come from the address bar, and react-router decodes %2F in them.
+  it.each([
+    ["..", "/api/orgs/O/projects/../members/U"],
+    [".", "/api/orgs/O/./projects"],
+    ["%2e%2e", "/api/orgs/O/projects/%2e%2e/members/U"],
+    ["%2F", "/api/orgs/O/projects/..%2Fmembers%2FU"],
+    ["%5C", "/api/orgs/O/projects/a%5Cb"],
+    ["\\", "/api/orgs/O/projects/a\b"],
+    ["#", "/api/orgs/O/projects/a#b"],
+    ["//", "//evil.example/api/orgs"],
+    ["an absolute URL", "https://evil.example/api/auth/login"],
+    ["a path outside /api", "/orgs/O"],
+    ["whitespace", "/api/orgs/O /projects"],
+  ])("refuses %s before sending anything", async (_name, url) => {
+    const error = await caught(apiFetch(url, { method: "DELETE" }));
+    expect(error).toBeInstanceOf(UnsafeRequestUrl);
+  });
+
+  it("refuses a generated call whose parameter climbs out of its route", async () => {
+    await signIn("t1");
+    const error = await caught(deleteProject(ORG, "../members/U"));
+    expect(error).toBeInstanceOf(UnsafeRequestUrl);
+  });
+
+  it("sends a plain path with a query string", async () => {
+    const handler = recorder([json({ items: [], total: 0 })]);
+    server.use(http.get(`/api/orgs/${ORG}/datasets/D/items`, handler.resolver));
+    await apiFetch(`/api/orgs/${ORG}/datasets/D/items?offset=0&limit=10`, { method: "GET" });
+    expect(handler.calls()).toBe(1);
   });
 });

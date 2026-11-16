@@ -15,7 +15,7 @@
 // is repeated here: 5xx, 408, 409, 429 or a network error may have happened after the write.
 //
 // Request and response bodies are never logged.
-import { ApiError, ReauthenticationCancelled } from "./errors";
+import { ApiError, ReauthenticationCancelled, UnsafeRequestUrl } from "./errors";
 import {
   getAcceptInvitationNewAccountUrl,
   getGetSessionUrl,
@@ -140,8 +140,40 @@ async function readBody(response: Response): Promise<unknown> {
   return text === "" ? undefined : (JSON.parse(text) as unknown);
 }
 
+const URL_BASE = "http://origin.invalid";
+
 function pathOf(url: string): string {
-  return new URL(url, "http://origin.invalid").pathname;
+  return new URL(url, URL_BASE).pathname;
+}
+
+/**
+ * Only same-origin API paths that the browser will send exactly as written. Path parameters come
+ * from the address bar (react-router decodes `%2F` in them), so `..%2Fmembers%2Fx` in a project
+ * id would otherwise turn "delete project" into "remove member", with a valid CSRF token. A
+ * pathname that `URL` normalizes (dot segments, `\`, `%2e`) differs from the raw one and is
+ * refused, as are encoded slashes and backslashes (the server decodes them before routing).
+ * `?` inside a parameter cannot be told from a real query string here; encoding parameters
+ * and validating route ids (screens) close that.
+ */
+function hasControlOrSpace(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function assertApiUrl(url: string): void {
+  const rawPath = url.split("?", 1)[0] ?? "";
+  const safe =
+    url.startsWith("/api/") &&
+    !url.includes("#") &&
+    !url.includes("\\") &&
+    // Control characters and whitespace: URL strips or encodes them.
+    !hasControlOrSpace(url) &&
+    !/%(2f|5c)/i.test(rawPath) &&
+    pathOf(url) === rawPath;
+  if (!safe) throw new UnsafeRequestUrl();
 }
 
 function isSessionOut(value: unknown): value is { csrf_token: string } {
@@ -210,6 +242,7 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
     // A repeated request sends the same body again; only a string can be sent twice.
     throw new TypeError("apiFetch sends string bodies only");
   }
+  assertApiUrl(url);
   const path = pathOf(url);
   let csrfRefreshed = false;
   let reauthenticated = false;

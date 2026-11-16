@@ -34,3 +34,11 @@ export class ReauthenticationCancelled extends Error {
     this.name = "ReauthenticationCancelled";
   }
 }
+
+/** The wrapper refused to send a request whose URL is not a plain same-origin API path. */
+export class UnsafeRequestUrl extends Error {
+  constructor() {
+    super("Refused to send a request to an unexpected URL");
+    this.name = "UnsafeRequestUrl";
+  }
+}
