@@ -756,6 +756,22 @@ describe("ApiError", () => {
     expect(((await caught(createProject(ORG, { name: "P" }))) as ApiError).code).toBe("unknown");
   });
 
+  it.each([
+    ["too_short", "too_short"],
+    ["Password is <b>too</b> short", undefined],
+    ["x".repeat(65), undefined],
+    ["Too_short", undefined],
+  ])("keeps reason %j only as a machine code", async (sent, kept) => {
+    server.use(
+      http.post(getLoginUrl(), () =>
+        HttpResponse.json({ error: { code: "weak_password", reason: sent } }, { status: 422 }),
+      ),
+    );
+    const error = (await caught(login({ email: "a@example.com", password: "pw" }))) as ApiError;
+    expect(error.code).toBe("weak_password");
+    expect(error.reason).toBe(kept);
+  });
+
   it("ignores an invalid Retry-After", async () => {
     server.use(
       http.post(getLoginUrl(), () =>

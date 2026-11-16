@@ -159,6 +159,8 @@ interface ErrorBody {
   detail?: unknown;
 }
 
+const MACHINE_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+
 async function toApiError(response: Response): Promise<ApiError> {
   let body: ErrorBody | null;
   try {
@@ -171,7 +173,10 @@ async function toApiError(response: Response): Promise<ApiError> {
   if (body && typeof body === "object") {
     if (body.error && typeof body.error.code === "string") {
       code = body.error.code;
-      if (typeof body.error.reason === "string") reason = body.error.reason;
+      // A machine code (`too_short`, `not_json`), never free text from the server.
+      if (typeof body.error.reason === "string" && MACHINE_CODE.test(body.error.reason)) {
+        reason = body.error.reason;
+      }
     } else if (response.status === 422 && Array.isArray(body.detail)) {
       code = "validation_error";
     }
