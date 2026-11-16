@@ -7,6 +7,11 @@ Re-authentication time is database time, both when it is written and when it is 
 so the API process clock cannot shift the 15-minute window (step e1). The stamp is
 `statement_timestamp()`, not `now()`: `now()` is the start of the transaction, and the
 request transaction may start before a slow password check, which would back-date it.
+The seconds left are read against `now()`: in `resolve` the SELECT is the first statement of
+its own short transaction, so `now()` equals the time of that SELECT, and every check in one
+request sees one fixed time; in `reauthentication_remaining_for` (the answer of login and
+accept-new) `now()` is the start of the transaction that wrote the stamp, so a wait inside it
+makes the stamp look ahead, which STAMP_FUTURE_TOLERANCE and the cap at the window absorb.
 """
 
 import hashlib
