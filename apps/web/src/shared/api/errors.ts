@@ -1,4 +1,4 @@
-import { ApiError, ReauthenticationCancelled } from "api-client";
+import { ApiError, IdentityChanged, ReauthenticationCancelled } from "api-client";
 
 // The single place where API errors become user-facing text (ADR-0006, API layer). The server's
 // own text is never shown. Texts carry no server limits or windows: those are read from the API.
@@ -33,6 +33,7 @@ export const MESSAGES = {
   unknown: "Something went wrong. Try again.",
   network: "Could not reach the server. Check your connection and try again.",
   reauthentication_cancelled: "The action was cancelled because the password was not confirmed.",
+  identity_changed: "You signed in as another user in a different tab. Sign in again here.",
 } as const satisfies Record<string, string>;
 
 /** Own keys only: a code such as "constructor" must not reach Object.prototype. */
@@ -53,6 +54,7 @@ const RETRY_LATER_CODES = new Set(["hashing_busy", "rate_limited", "uploads_busy
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ReauthenticationCancelled) return MESSAGES.reauthentication_cancelled;
+  if (error instanceof IdentityChanged) return MESSAGES.identity_changed;
   if (error instanceof ApiError) {
     if (RETRY_LATER_CODES.has(error.code)) {
       return `${messageForCode(error.code)} ${retryAfterText(error.retryAfterSeconds)}`;

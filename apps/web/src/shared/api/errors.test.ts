@@ -1,4 +1,4 @@
-import { ApiError, ReauthenticationCancelled } from "api-client";
+import { ApiError, IdentityChanged, ReauthenticationCancelled } from "api-client";
 import codesFile from "../../../../../packages/api-client/error-codes.json?raw";
 import { errorMessage, MESSAGES, messageForCode, retryAfterText } from "./errors";
 
@@ -35,6 +35,7 @@ describe("error messages", () => {
     expect(errorMessage(apiError(422, "validation_error"))).toBe(MESSAGES.validation_error);
     expect(errorMessage(new TypeError("Failed to fetch"))).toBe(MESSAGES.network);
     expect(errorMessage(new ReauthenticationCancelled())).toBe(MESSAGES.reauthentication_cancelled);
+    expect(errorMessage(new IdentityChanged())).toBe(MESSAGES.identity_changed);
     expect(errorMessage(new Error("x"))).toBe(MESSAGES.unknown);
   });
 

@@ -1,6 +1,7 @@
 import {
   ApiError,
   createProject,
+  IdentityChanged,
   deleteProject,
   getCreateProjectUrl,
   getGetSessionUrl,
@@ -37,8 +38,8 @@ import { server } from "@/test/msw-server";
 const ORG = "11111111-1111-1111-1111-111111111111";
 const PROJECT = "22222222-2222-2222-2222-222222222222";
 
-const sessionOut = (csrfToken: string): SessionOut => ({
-  user: { id: "u1", email: "alice@example.com" },
+const sessionOut = (csrfToken: string, userId = "u1"): SessionOut => ({
+  user: { id: userId, email: `${userId}@example.com` },
   organizations: [],
   csrf_token: csrfToken,
   reauthentication_remaining_seconds: 600,
@@ -354,11 +355,63 @@ describe("reauthentication_required", () => {
   });
 });
 
+describe("another user behind the cookie", () => {
+  // Another tab signed out and in as someone else: the shared cookie now belongs to user u2.
+  it("does not repeat a write after csrf_invalid; reports identity_changed", async () => {
+    await signIn("a-token");
+    const reasons: string[] = [];
+    onUnauthenticated((reason) => reasons.push(reason));
+    const post = recorder([fail(403, "csrf_invalid"), json(project, 201)]);
+    const refresh = recorder([json(sessionOut("b-token", "u2"))]);
+    server.use(
+      http.post(getCreateProjectUrl(ORG), post.resolver),
+      http.get(getGetSessionUrl(), refresh.resolver),
+    );
+    const error = await caught(createProject(ORG, { name: "P" }));
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("csrf_invalid");
+    expect(post.calls()).toBe(1);
+    expect(refresh.calls()).toBe(1);
+    expect(reasons).toEqual(["identity_changed"]);
+    expect(await tokenSentNow()).toBeNull();
+  });
+
+  it("a session refetch (tab focus) for another user ends this tab's session", async () => {
+    await signIn("a-token");
+    const reasons: string[] = [];
+    onUnauthenticated((reason) => reasons.push(reason));
+    server.use(http.get(getGetSessionUrl(), json(sessionOut("b-token", "u2"))));
+    expect(await caught(getSession())).toBeInstanceOf(IdentityChanged);
+    expect(reasons).toEqual(["identity_changed"]);
+    expect(await tokenSentNow()).toBeNull();
+  });
+
+  it("the same user refreshing the session is not an identity change", async () => {
+    await signIn("t1");
+    const reasons: string[] = [];
+    onUnauthenticated((reason) => reasons.push(reason));
+    server.use(http.get(getGetSessionUrl(), json(sessionOut("t2", "u1"))));
+    await getSession();
+    expect(reasons).toEqual([]);
+    expect(await tokenSentNow()).toBe("t2");
+  });
+
+  it("the first session read after a reload sets the user without an event", async () => {
+    const reasons: string[] = [];
+    onUnauthenticated((reason) => reasons.push(reason));
+    server.use(http.get(getGetSessionUrl(), json(sessionOut("t1", "u2"))));
+    await getSession();
+    expect(reasons).toEqual([]);
+    expect(await tokenSentNow()).toBe("t1");
+  });
+});
+
 describe("the 401 rule", () => {
   it("expired session with a token: erases it and emits unauthenticated once", async () => {
     await signIn("t1");
     let ended = 0;
-    onUnauthenticated(() => {
+    onUnauthenticated((reason) => {
+      expect(reason).toBe("session_expired");
       ended += 1;
     });
     const get = recorder([fail(401, "not_authenticated")]);

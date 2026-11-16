@@ -42,3 +42,11 @@ export class UnsafeRequestUrl extends Error {
     this.name = "UnsafeRequestUrl";
   }
 }
+
+/** `GET /session` answered for another user (signed in from another tab); see `onUnauthenticated`. */
+export class IdentityChanged extends Error {
+  constructor() {
+    super("Signed in as another user");
+    this.name = "IdentityChanged";
+  }
+}

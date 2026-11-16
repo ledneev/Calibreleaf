@@ -15,7 +15,7 @@
 // is repeated here: 5xx, 408, 409, 429 or a network error may have happened after the write.
 //
 // Request and response bodies are never logged.
-import { ApiError, ReauthenticationCancelled, UnsafeRequestUrl } from "./errors";
+import { ApiError, IdentityChanged, ReauthenticationCancelled, UnsafeRequestUrl } from "./errors";
 import {
   getAcceptInvitationNewAccountUrl,
   getGetSessionUrl,
@@ -37,19 +37,29 @@ let generation = 0;
 // The id of the session this tab runs in, seen in `GET /api/auth/sessions` (`current: true`).
 // Revoking it signs this tab out, so the token goes too.
 let currentSessionId: string | null = null;
+// The user the token belongs to. Another tab can sign out and in as someone else: the cookie is
+// shared, so a later `GET /session` answers for the new user. That is an identity change, never a
+// silent token swap: a write prepared in the old user's screen must not run as the new one.
+let currentUserId: string | null = null;
 
 function eraseToken(): void {
   csrfToken = null;
   currentSessionId = null;
+  currentUserId = null;
   generation += 1;
 }
 
 // --- Events -----------------------------------------------------------------------------------
 
-const unauthenticatedListeners = new Set<() => void>();
+/**
+ * Why this tab lost its session: `session_expired` (a 401 while a token was held) or
+ * `identity_changed` (`GET /session` answered for another user, signed in from another tab).
+ */
+export type UnauthenticatedReason = "session_expired" | "identity_changed";
 
-/** Called when a request finds the session expired (401 while a token was held). */
-export function onUnauthenticated(listener: () => void): () => void {
+const unauthenticatedListeners = new Set<(reason: UnauthenticatedReason) => void>();
+
+export function onUnauthenticated(listener: (reason: UnauthenticatedReason) => void): () => void {
   unauthenticatedListeners.add(listener);
   return () => {
     unauthenticatedListeners.delete(listener);
@@ -97,12 +107,12 @@ function reauthenticate(): Promise<void> {
   return promise;
 }
 
-function sessionEnded(): void {
+function sessionEnded(reason: UnauthenticatedReason): void {
   eraseToken();
   const pending = pendingReauthentication;
   pendingReauthentication = null;
   pending?.reject(new ApiError({ status: 401, code: "not_authenticated" }));
-  for (const listener of [...unauthenticatedListeners]) listener();
+  for (const listener of [...unauthenticatedListeners]) listener(reason);
 }
 
 // --- Responses --------------------------------------------------------------------------------
@@ -176,11 +186,19 @@ function assertApiUrl(url: string): void {
   if (!safe) throw new UnsafeRequestUrl();
 }
 
-function isSessionOut(value: unknown): value is { csrf_token: string } {
+interface SessionShape {
+  csrf_token: string;
+  user: { id: string };
+}
+
+function isSessionOut(value: unknown): value is SessionShape {
+  if (typeof value !== "object" || value === null) return false;
+  const { csrf_token: token, user } = value as { csrf_token?: unknown; user?: unknown };
   return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { csrf_token?: unknown }).csrf_token === "string"
+    typeof token === "string" &&
+    typeof user === "object" &&
+    user !== null &&
+    typeof (user as { id?: unknown }).id === "string"
   );
 }
 
@@ -194,13 +212,20 @@ function afterSuccess(method: string, path: string, sentGeneration: number, body
     if (isSessionOut(body)) {
       csrfToken = body.csrf_token;
       currentSessionId = null;
+      currentUserId = body.user.id;
       generation += 1;
     }
     return;
   }
   if (sentGeneration !== generation) return;
   if (method === "GET" && path === getGetSessionUrl()) {
-    if (isSessionOut(body)) csrfToken = body.csrf_token;
+    if (!isSessionOut(body)) return;
+    if (currentUserId !== null && body.user.id !== currentUserId) {
+      sessionEnded("identity_changed");
+      throw new IdentityChanged();
+    }
+    currentUserId = body.user.id;
+    csrfToken = body.csrf_token;
   } else if (method === "GET" && path === getListSessionsUrl()) {
     if (Array.isArray(body)) {
       const current = (body as { id?: unknown; current?: unknown }[]).find(
@@ -230,7 +255,7 @@ function afterSuccess(method: string, path: string, sentGeneration: number, body
 function after401(error: ApiError, sentGeneration: number): void {
   if (error.code === "invalid_credentials") return;
   if (sentGeneration !== generation || csrfToken === null) return;
-  sessionEnded();
+  sessionEnded("session_expired");
 }
 
 // --- The wrapper ------------------------------------------------------------------------------
@@ -276,7 +301,13 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
     if (response.status === 403 && error.code === "csrf_invalid" && !csrfRefreshed) {
       csrfRefreshed = true;
       // Through the wrapper: a 401 here is the expired-session case and is handled as such.
-      await apiFetch(getGetSessionUrl(), { method: "GET" });
+      try {
+        await apiFetch(getGetSessionUrl(), { method: "GET" });
+      } catch (refreshError) {
+        // The cookie now belongs to someone else: the request was built for the old user.
+        if (refreshError instanceof IdentityChanged) throw error;
+        throw refreshError;
+      }
       continue;
     }
     if (response.status === 403 && error.code === "reauthentication_required" && !reauthenticated) {
@@ -292,6 +323,7 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
 export function resetFetcherForTests(): void {
   csrfToken = null;
   currentSessionId = null;
+  currentUserId = null;
   generation = 0;
   unauthenticatedListeners.clear();
   reauthenticationHandler = null;
