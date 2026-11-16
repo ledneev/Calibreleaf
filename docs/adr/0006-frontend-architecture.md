@@ -37,6 +37,65 @@ of the product is the model comparison table, so data density and readability dr
   are not hard-coded in UI text. They come from the API or generated constants. If the API does not
   expose a value yet, record it as a TODO instead of copying a number from the design.
 
+### The fetch wrapper
+`packages/api-client/src/fetcher.ts` (`apiFetch`, the orval mutator). Its tests are
+`apps/web/src/shared/api/fetcher.test.ts`.
+
+State, all in module memory (nothing in storage):
+- `csrfToken`: the CSRF token, or none (guest, signed out, expired).
+- `generation`: a counter that changes whenever the identity behind the cookie changes:
+  sign-in or accept-new, sign-out, revoking this tab's own session, expiry, another user.
+- `currentUserId`: the user the token belongs to, from `SessionOut.user.id`.
+- `currentSessionId`: this tab's session id, seen in `GET /api/auth/sessions`
+  (`current: true`); `SessionOut` has no session id yet (backlog).
+- At most one pending re-authentication promise, and the dialog's handler.
+
+Where the token comes from and goes:
+- Set from `SessionOut` of `POST /api/auth/login` and `POST /api/invitations/accept-new`
+  (always, a new generation: that response carries the cookie the browser holds now) and of
+  `GET /api/auth/session` (only for a request sent in the current generation).
+- Erased (new generation) on a successful `POST /api/auth/logout`, on
+  `DELETE /api/auth/sessions/{currentSessionId}`, and by the two events below.
+
+Invariants:
+1. Only plain same-origin API paths are sent: the URL starts with `/api/`, has no `#`, `\`,
+   whitespace, control characters or encoded `/` and `\`, and `URL` normalization does not
+   change its path. Path parameters are percent-encoded by the generated client
+   (`urlEncodeParameters`). Redirects are refused (`redirect: "error"`).
+2. `X-CSRF-Token` goes only on unsafe methods and only when a token is held; a caller cannot
+   set it. `credentials` is always `same-origin`.
+3. A response to a request sent in an older generation neither sets nor erases the token and
+   emits nothing.
+4. A request is sent at most three times: once more after `403 csrf_invalid` (after one
+   `GET /session`) and once more after `403 reauthentication_required` (after the dialog). A
+   repeat happens only in the generation the request started in, and only with a string body,
+   which is sent again unchanged. Nothing else is repeated (see Testing for why this is safe).
+5. One re-authentication dialog serves every request that needs it at the same time. Its promise
+   always settles: success; `ReauthenticationCancelled` on cancel, with no handler registered,
+   when the handler unregisters or is replaced, on sign-in and when the token is erased; a
+   `401 ApiError` when the session expired. An aborted request stops waiting without closing the
+   dialog for others.
+6. The server's text is never kept: `ApiError` has `status`, `code`, `reason` (a machine code
+   only) and `retryAfterSeconds` (integer `Retry-After`). A 2xx that is not JSON is an
+   `ApiError` with `code: "invalid_response"`.
+
+Events (`onUnauthenticated(listener)`, the listener gets a reason):
+- `session_expired`: a `401` other than `invalid_credentials` while a token is held, for a
+  request of the current generation. A `401` without a token (a guest) emits nothing;
+  `invalid_credentials` (a wrong password at sign-in or in the dialog) is an ordinary error.
+- `identity_changed`: `GET /session` answered for a user other than `currentUserId` (another
+  tab signed in as someone else). The request rejects with `IdentityChanged`; after a
+  `csrf_invalid` refresh the original request is not repeated and rejects with its
+  `csrf_invalid` error.
+- Both erase the token and reject a pending dialog first. Listeners run each in its own
+  try/catch. Sign-out and revoking the own session emit nothing: the screen that did it clears
+  the query cache itself.
+
+Re-authentication: the dialog registers with `setReauthenticationHandler(handler)`; the handler
+resolves after a successful `POST /api/auth/reauthenticate` and rejects with
+`ReauthenticationCancelled` on cancel. `resetFetcherForTests` is exported only from
+`api-client/testing`.
+
 ### Code structure
 - Feature folders: `src/features/<feature>/{components,hooks,...}` plus `src/shared/` (ui kit,
   lib, layout). A feature never imports another feature directly; shared code goes to `shared`.

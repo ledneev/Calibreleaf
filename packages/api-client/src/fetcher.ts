@@ -6,8 +6,12 @@
 // - keeps the CSRF token in module memory and adds `X-CSRF-Token` to unsafe methods;
 // - repeats a request at most once after `403 csrf_invalid` (with a fresh token) and at most once
 //   after `403 reauthentication_required` (after the re-authentication dialog succeeds);
-// - on an expired session (`401`, see below) erases the token and emits `unauthenticated`;
-// - turns every response outside 2xx into an `ApiError`.
+// - on an expired session (`401`, see below) or another user behind the cookie erases the token
+//   and emits `unauthenticated`;
+// - refuses URLs that are not plain `/api/` paths, and refuses to follow redirects;
+// - turns every response outside 2xx (and a 2xx that is not JSON) into an `ApiError`.
+//
+// State, invariants and events are described in ADR-0006, "The fetch wrapper".
 //
 // Why repeating a write is safe: the server refuses a request with a bad CSRF token or a stale
 // re-authentication in a FastAPI dependency, before the route handler runs, so the first attempt
