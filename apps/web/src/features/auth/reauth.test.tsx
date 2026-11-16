@@ -31,6 +31,7 @@ import {
   USER_A,
   USER_B,
 } from "./test-harness";
+import { ReauthDialog } from "./ReauthDialog";
 import { HomePage, SensitivePage, TEST_ORG } from "./test-pages";
 
 const PASSWORD = "correct horse battery staple";
@@ -344,4 +345,63 @@ test("a wrong password leaves neither cache holding it", async () => {
   await submitPassword("wrong-pass-123");
   expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.invalid_credentials);
   expect(cacheEntries(queryClient).filter((entry) => entry.includes("wrong-pass-123"))).toEqual([]);
+});
+
+describe("the dialog's own subscription (Р2), without the guard", () => {
+  // Under the guard a session end also unmounts the dialog; here it stays mounted, so only its
+  // own onUnauthenticated listener can close it.
+  test.each([
+    [
+      "expiry",
+      async () => {
+        server.use(http.get(getListSessionsUrl(), unauthenticated));
+        await listSessions().catch(() => undefined);
+      },
+    ],
+    [
+      "identity change",
+      async () => {
+        sessionEndpoint([ok(USER_B, "tok-b")]);
+        await getSession().catch(() => undefined);
+      },
+    ],
+  ])("%s closes the open dialog", async (_name, end) => {
+    sessionEndpoint([ok(USER_A, "tok-a")]);
+    await getSession();
+    const confirm = endpoint("post", getReauthenticateUrl(), [noContent]);
+    endpoint("post", getCreateProjectUrl(TEST_ORG), [reauthRequired, project]);
+    const outcomes: string[] = [];
+    const routes: RouteObject[] = [
+      {
+        path: "/",
+        element: (
+          <>
+            <SensitivePage
+              onOutcome={(outcome) => {
+                outcomes.push(outcome);
+              }}
+            />
+            <ReauthDialog />
+          </>
+        ),
+      },
+    ];
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <RouterProvider router={createMemoryRouter(routes)} />
+      </QueryClientProvider>,
+    );
+    await openDialog();
+    await userEvent.type(screen.getByLabelText("Password"), PASSWORD);
+
+    await act(async () => {
+      await end();
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(outcomes).toEqual(["ApiError"]);
+    expect(confirm.calls()).toBe(0);
+  });
 });
