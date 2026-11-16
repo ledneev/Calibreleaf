@@ -7,6 +7,7 @@ import {
   type UnauthenticatedReason,
 } from "api-client";
 import { http, HttpResponse } from "msw/http";
+import { StrictMode } from "react";
 import { createMemoryRouter, type RouteObject, RouterProvider } from "react-router";
 import { appRoutes } from "@/router";
 import { createQueryClient } from "@/shared/api/query-client";
@@ -51,7 +52,11 @@ export const testPages: RouteObject[] = [
   { path: "/projects", Component: ProjectsPage },
 ];
 
-export function renderRoutes(path: string, tree: RouteObject[] = appRoutes(testPages)) {
+export function renderRoutes(
+  path: string,
+  tree: RouteObject[] = appRoutes(testPages),
+  { strict = false }: { strict?: boolean } = {},
+) {
   const queryClient = createQueryClient();
   const router = createMemoryRouter(tree, { initialEntries: [path] });
   // One entry per completed navigation: a second <Navigate> would show up here.
@@ -62,13 +67,14 @@ export function renderRoutes(path: string, tree: RouteObject[] = appRoutes(testP
     lastKey = state.location.key;
     navigations.push(state.location.pathname + state.location.search);
   });
-  render(
+  const app = (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const { unmount } = render(strict ? <StrictMode>{app}</StrictMode> : app);
   const address = () => router.state.location.pathname + router.state.location.search;
-  return { router, queryClient, navigations, address };
+  return { router, queryClient, navigations, address, unmount };
 }
 
 export function recordEvents() {

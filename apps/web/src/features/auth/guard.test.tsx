@@ -75,7 +75,9 @@ describe("session ends while a page is open", () => {
 
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(events).toEqual(["session_expired"]);
-    expect(peekSessionEnd()).toBe("session_expired");
+    // The sign-in page took the recorded reason and shows it (the store is used up on mount).
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.not_authenticated);
+    expect(peekSessionEnd()).toBeNull();
     expect(address()).toBe("/sign-in?next=%2Fprojects%3Fx%3D1");
     await settle();
     // The event and the 401 of the same request: one replace, not two transitions.
@@ -96,7 +98,8 @@ describe("session ends while a page is open", () => {
 
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(events).toEqual(["identity_changed"]);
-    expect(peekSessionEnd()).toBe("identity_changed");
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.identity_changed);
+    expect(peekSessionEnd()).toBeNull();
     expect(address()).toBe("/sign-in");
     await waitFor(() => {
       expect(session.calls()).toBe(3);
@@ -105,7 +108,8 @@ describe("session ends while a page is open", () => {
     // B's live session does not take the page away while the reason is there (Р1).
     expect(address()).toBe("/sign-in");
     expect(navigations).toEqual(["/sign-in"]);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // The notice only: no error screen of the guard.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(cacheMentionsUserA(queryClient)).toEqual([]);
   });
 });
