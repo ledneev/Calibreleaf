@@ -840,22 +840,61 @@ describe("package entry points", () => {
 });
 
 describe("request URL guard", () => {
-  // Path parameters come from the address bar, and react-router decodes %2F in them.
+  // Path parameters come from the address bar, and react-router decodes %2F in them. One table
+  // for every rule of the guard; special characters are built from their codes so that no
+  // escape sequence in this file can silently mean something else.
+  const BACKSLASH = String.fromCharCode(92);
+  const TAB = String.fromCharCode(9);
+  const NEWLINE = String.fromCharCode(10);
+  const NUL = String.fromCharCode(0);
+  const DEL = String.fromCharCode(127);
+  const P = `/api/orgs/${ORG}/projects`;
+
   it.each([
-    ["..", "/api/orgs/O/projects/../members/U"],
-    [".", "/api/orgs/O/./projects"],
-    ["%2e%2e", "/api/orgs/O/projects/%2e%2e/members/U"],
-    ["%2F", "/api/orgs/O/projects/..%2Fmembers%2FU"],
-    ["%5C", "/api/orgs/O/projects/a%5Cb"],
-    ["\\", "/api/orgs/O/projects/a\b"],
-    ["#", "/api/orgs/O/projects/a#b"],
-    ["//", "//evil.example/api/orgs"],
-    ["an absolute URL", "https://evil.example/api/auth/login"],
-    ["a path outside /api", "/orgs/O"],
-    ["whitespace", "/api/orgs/O /projects"],
-  ])("refuses %s before sending anything", async (_name, url) => {
-    const error = await caught(apiFetch(url, { method: "DELETE" }));
-    expect(error).toBeInstanceOf(UnsafeRequestUrl);
+    ["a plain path", `${P}/${PROJECT}`, "send"],
+    ["a query string", `/api/orgs/${ORG}/datasets/D/items?offset=0&limit=10`, "send"],
+    ["an encoded ? and # inside a segment", `${P}/a%3Fb%23c`, "send"],
+    // A raw ? cannot be told from a query string; generated calls encode it (see below).
+    ["a raw ? (read as a query)", `${P}/a?b`, "send"],
+    ["..", `${P}/../members/U`, "refuse"],
+    [".", `/api/orgs/${ORG}/./projects`, "refuse"],
+    ["%2e%2e", `${P}/%2e%2e/members/U`, "refuse"],
+    ["%2E%2e", `${P}/%2E%2e/members/U`, "refuse"],
+    ["%2F", `${P}/..%2Fmembers%2FU`, "refuse"],
+    ["%2f", `${P}/a%2fb`, "refuse"],
+    ["%5C", `${P}/a%5Cb`, "refuse"],
+    ["a backslash", `${P}/a${BACKSLASH}b`, "refuse"],
+    ["a backslash climbing out", `${P}/..${BACKSLASH}members`, "refuse"],
+    ["a tab", `${P}/a${TAB}b`, "refuse"],
+    ["a newline", `${P}/a${NEWLINE}b`, "refuse"],
+    ["NUL", `${P}/a${NUL}b`, "refuse"],
+    ["DEL", `${P}/a${DEL}b`, "refuse"],
+    ["a space", `${P}/a b`, "refuse"],
+    ["#", `${P}/a#b`, "refuse"],
+    ["an empty segment", `/api/orgs//projects/${PROJECT}`, "refuse"],
+    ["a trailing slash", `${P}/`, "refuse"],
+    ["//", "//evil.example/api/orgs", "refuse"],
+    ["an absolute URL", "https://evil.example/api/auth/login", "refuse"],
+    ["a path outside /api", `/orgs/${ORG}`, "refuse"],
+  ])("%s: %#", async (_name, url, expected) => {
+    const sent: string[] = [];
+    server.use(
+      http.all("*", ({ request }) => {
+        sent.push(request.url);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const result = await apiFetch(url, { method: "GET" }).then(
+      () => "send",
+      (error: unknown) => error,
+    );
+    if (expected === "send") {
+      expect(result).toBe("send");
+      expect(sent).toHaveLength(1);
+    } else {
+      expect(result).toBeInstanceOf(UnsafeRequestUrl);
+      expect(sent).toEqual([]);
+    }
   });
 
   it("refuses a generated call whose parameter climbs out of its route", async () => {
@@ -890,12 +929,5 @@ describe("request URL guard", () => {
       expect(result).toBe("sent");
       expect(paths).toEqual([`/api/auth/sessions/${sent}`]);
     }
-  });
-
-  it("sends a plain path with a query string", async () => {
-    const handler = recorder([json({ items: [], total: 0 })]);
-    server.use(http.get(`/api/orgs/${ORG}/datasets/D/items`, handler.resolver));
-    await apiFetch(`/api/orgs/${ORG}/datasets/D/items?offset=0&limit=10`, { method: "GET" });
-    expect(handler.calls()).toBe(1);
   });
 });

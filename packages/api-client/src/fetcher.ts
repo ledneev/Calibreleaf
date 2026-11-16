@@ -234,6 +234,9 @@ function assertApiUrl(url: string): void {
     // Control characters and whitespace: URL strips or encodes them.
     !hasControlOrSpace(url) &&
     !/%(2f|5c)/i.test(rawPath) &&
+    // Empty segments: a proxy that merges slashes would route them elsewhere.
+    !rawPath.includes("//") &&
+    !rawPath.endsWith("/") &&
     pathOf(url) === rawPath;
   if (!safe) throw new UnsafeRequestUrl();
 }
