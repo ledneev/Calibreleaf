@@ -86,9 +86,31 @@ of the product is the model comparison table, so data density and readability dr
 - One Playwright smoke scenario at the end of stage 1: create-owner, sign in, invite, accept,
   create a project, upload a dataset.
 - Network mocking with MSW, installed with the first screen tests (step e). Handlers are typed
-  with the generated client's types so a contract change breaks typecheck. Compatible versions
-  and the Vitest setup are recorded here after a probe test. orval's generated MSW mocks are not
-  used by default.
+  with the generated client's types so a contract change breaks typecheck. orval's generated MSW
+  mocks are not used: orval 8.46.0 imports `http` and `HttpResponse` from the `msw` root, which
+  MSW 3 no longer exports.
+- MSW setup, recorded after a probe on 2026-11-16 (msw 3.0.4, Vitest 5.1.0, jsdom 31.0.0,
+  Node 24): `setupServer` from `msw/node`, `http` and `HttpResponse` from `msw/http`. The probe
+  confirmed that a relative `/api/...` request from the fetch wrapper is intercepted (jsdom
+  origin `http://localhost:3000`), and that `HttpResponse.error()` makes `fetch` reject with a
+  `TypeError`.
+- Unhandled requests: `onUnhandledFrame` gets a callback that records every unhandled frame
+  (`HttpNetworkFrame` from `msw/experimental` narrows it to `frame.data.request`), and
+  `afterEach` fails the test when the list is not empty. With a callback, an unhandled request
+  also rejects with a `TypeError`, the same as a simulated network failure, so without the
+  recorded list a wrong handler URL would pass a "network error" test.
+- Tests of the fetch wrapper (`packages/api-client/src/fetcher.ts`) live in
+  `apps/web/src/shared/api/`, where Vitest and MSW already are. `api-client` gets ESLint only.
+  Turborepo re-runs `web#test` when a file in `api-client` changes (checked: the dependency
+  hash feeds it through `dependsOn: ["^build"]`).
+- Why the wrapper may repeat a write after `403 csrf_invalid` or after re-authentication: the
+  server rejects such a request in a FastAPI dependency before the route handler runs, so the
+  first attempt changed nothing. Three things hold this: FastAPI resolves dependencies before
+  calling the handler; `apps/api/tests/test_routes.py` checks that every unsafe route depends
+  on `require_csrf_token` (except the three session-less routes in `CSRF_EXEMPT`, which never
+  answer `csrf_invalid`); `apps/api/tests/test_reauth_window.py` checks that a refused
+  sensitive request, and a dataset upload without a CSRF token, write nothing. Any other failure (`5xx`, `408`, `409`, `429`, network) is
+  not repeated by the wrapper.
 
 ## Open questions
 - Form library. Default until a form has non-trivial rules across fields: plain controlled forms
