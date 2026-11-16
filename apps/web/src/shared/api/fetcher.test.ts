@@ -355,6 +355,46 @@ describe("reauthentication_required", () => {
   });
 });
 
+describe("a repeat stays in the generation it started in", () => {
+  it("no repeat after re-authentication if a sign-in happened meanwhile", async () => {
+    await signIn("t1");
+    setReauthenticationHandler(async () => {
+      await signIn("t2");
+    });
+    const post = recorder([fail(403, "reauthentication_required"), json(project, 201)]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    const error = await caught(createProject(ORG, { name: "P" }));
+    expect((error as ApiError).code).toBe("reauthentication_required");
+    expect(post.calls()).toBe(1);
+  });
+
+  it("no repeat after a CSRF refresh if this tab signed out meanwhile", async () => {
+    await signIn("t1");
+    const gate = deferred();
+    let refreshStarted = false;
+    const post = recorder([fail(403, "csrf_invalid"), json(project, 201)]);
+    server.use(
+      http.post(getCreateProjectUrl(ORG), post.resolver),
+      http.get(getGetSessionUrl(), async () => {
+        refreshStarted = true;
+        await gate.promise;
+        return HttpResponse.json(sessionOut("t2"));
+      }),
+      http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })),
+    );
+    const pending = caught(createProject(ORG, { name: "P" }));
+    await vi.waitFor(() => {
+      expect(refreshStarted).toBe(true);
+    });
+    await logout();
+    gate.resolve();
+    const error = await pending;
+    expect((error as ApiError).code).toBe("csrf_invalid");
+    expect(post.calls()).toBe(1);
+    expect(await tokenSentNow()).toBeNull();
+  });
+});
+
 describe("another user behind the cookie", () => {
   // Another tab signed out and in as someone else: the shared cookie now belongs to user u2.
   it("does not repeat a write after csrf_invalid; reports identity_changed", async () => {

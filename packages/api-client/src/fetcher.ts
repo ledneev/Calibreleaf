@@ -271,6 +271,9 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
   const path = pathOf(url);
   let csrfRefreshed = false;
   let reauthenticated = false;
+  // A repeat runs only under the identity the request was built for: a sign-in, sign-out or
+  // expiry while it waited for a fresh token or for the dialog ends it with the original error.
+  const startGeneration = generation;
 
   for (;;) {
     const headers = new Headers(options.headers);
@@ -308,11 +311,13 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
         if (refreshError instanceof IdentityChanged) throw error;
         throw refreshError;
       }
+      if (generation !== startGeneration) throw error;
       continue;
     }
     if (response.status === 403 && error.code === "reauthentication_required" && !reauthenticated) {
       reauthenticated = true;
       await reauthenticate();
+      if (generation !== startGeneration) throw error;
       continue;
     }
     throw error;
