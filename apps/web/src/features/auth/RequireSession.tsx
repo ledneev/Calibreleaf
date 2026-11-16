@@ -4,6 +4,7 @@ import { errorMessage } from "@/shared/api/errors";
 import { Alert } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
+import { ReauthDialog } from "./ReauthDialog";
 import { signInTarget } from "./routes";
 import { useSessionEnd } from "./use-session-end";
 
@@ -37,7 +38,14 @@ export function RequireSession() {
     return <SessionLoading />;
   }
   // A failed background refetch keeps the last data: stay on the page rather than replace it.
-  if (session.data !== undefined) return <Outlet />;
+  if (session.data !== undefined) {
+    return (
+      <>
+        <Outlet />
+        <ReauthDialog />
+      </>
+    );
+  }
   return (
     <SessionError
       message={errorMessage(error)}

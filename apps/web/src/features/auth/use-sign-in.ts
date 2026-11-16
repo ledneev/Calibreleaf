@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { getGetSessionQueryKey, useLogin } from "api-client";
 import { useNavigate, useSearchParams } from "react-router";
+import { recordReauthWindow } from "@/shared/auth/reauth-deadline";
 import { safeNext } from "./routes";
 import { clearSessionEnd } from "./session-end";
 
@@ -19,6 +20,7 @@ export function useSignIn() {
         // the next page renders from the login response without asking again (F4).
         queryClient.clear();
         queryClient.setQueryData(getGetSessionQueryKey(), session);
+        recordReauthWindow(session.reauthentication_remaining_seconds);
         clearSessionEnd();
         void navigate(safeNext(searchParams.get("next"), window.location.origin), {
           replace: true,
