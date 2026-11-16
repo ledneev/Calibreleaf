@@ -118,10 +118,18 @@ export interface InvitedOrganization {
   name: string;
 }
 
+export interface PasswordPolicy {
+  /** Minimum length of a new password in Unicode code points, as typed (not normalized, not trimmed). Common passwords are refused by the server only. */
+  min_length: number;
+  /** Maximum length in Unicode code points, as typed. */
+  max_length: number;
+}
+
 export interface InvitationPreview {
   organization: InvitedOrganization;
   role: Role;
   email: string;
+  password_policy: PasswordPolicy;
 }
 
 export type ItemsPageItemsItem = { [key: string]: string | number | boolean | null };
@@ -145,13 +153,6 @@ export interface NameLimits {
   dataset_name: TextLimit;
   /** A key of a dataset item. Normalized to NFC first, then trimmed. */
   column_name: TextLimit;
-}
-
-export interface PasswordPolicy {
-  /** Minimum length of a new password in Unicode code points, as typed (not normalized, not trimmed). Common passwords are refused by the server only. */
-  min_length: number;
-  /** Maximum length in Unicode code points, as typed. */
-  max_length: number;
 }
 
 export interface LimitsOut {

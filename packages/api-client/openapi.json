@@ -1572,10 +1572,13 @@
           "email": {
             "type": "string",
             "title": "Email"
+          },
+          "password_policy": {
+            "$ref": "#/components/schemas/PasswordPolicy"
           }
         },
         "type": "object",
-        "required": ["organization", "role", "email"],
+        "required": ["organization", "role", "email", "password_policy"],
         "title": "InvitationPreview"
       },
       "InvitationStatus": {
