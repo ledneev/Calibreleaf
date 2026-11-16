@@ -19,6 +19,11 @@ If a rule is wrong or blocks you, say so and ask; do not work around it.
   patterns is not extended further. Review is the boundary; the fetch wrapper is the only
   network code.
 - Server state only in TanStack Query. Persist nothing sensitive in localStorage or sessionStorage.
+- The guards (`RequireSession`, `RequireMembership`) are the only components that fetch the
+  session and the current organization. Anything under them reads that data without fetching
+  (`useSessionData()`, or the generated hook with `enabled: false`); the organization's role
+  comes from `useOrg()`. Never remove a query a mounted component observes: it is rebuilt and
+  fetched again on the next render (ADR-0006, "The organization guard").
 - Callbacks given to `useMutation(...)` (hook level) still run after `queryClient.clear()`: the
   clear removes the mutation from the cache but does not cancel its request, so a response that
   arrives after a sign-in, sign-out, expiry or identity change would write the previous user's
