@@ -686,6 +686,22 @@ describe("the 401 rule", () => {
   });
 });
 
+describe("redirects", () => {
+  it.each([301, 302, 307, 308])("a %i is an error and is not followed", async (status) => {
+    await signIn("t1");
+    const target = recorder([json(project, 201)]);
+    server.use(
+      http.post(getCreateProjectUrl(ORG), () =>
+        HttpResponse.text(null, { status, headers: { Location: "/api/elsewhere" } }),
+      ),
+      http.post("/api/elsewhere", target.resolver),
+      http.get("/api/elsewhere", target.resolver),
+    );
+    expect(await caught(createProject(ORG, { name: "P" }))).toBeInstanceOf(TypeError);
+    expect(target.calls()).toBe(0);
+  });
+});
+
 describe("no repeat on other failures", () => {
   it.each([
     ["500", fail(500, "unknown")],

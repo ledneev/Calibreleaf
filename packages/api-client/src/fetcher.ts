@@ -327,6 +327,9 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
       headers,
       body,
       credentials: "same-origin",
+      // The API never redirects (no route answers 3xx, generated paths match the routes
+      // exactly). Following one would carry X-CSRF-Token to wherever it points.
+      redirect: "error",
     });
 
     if (response.ok) {
