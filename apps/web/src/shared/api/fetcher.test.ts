@@ -357,6 +357,7 @@ describe("reauthentication_required", () => {
 
 describe("a repeat stays in the generation it started in", () => {
   it("no repeat after re-authentication if a sign-in happened meanwhile", async () => {
+    // The sign-in cancels the open dialog (L2) before the generation check is even reached.
     await signIn("t1");
     setReauthenticationHandler(async () => {
       await signIn("t2");
@@ -364,7 +365,7 @@ describe("a repeat stays in the generation it started in", () => {
     const post = recorder([fail(403, "reauthentication_required"), json(project, 201)]);
     server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
     const error = await caught(createProject(ORG, { name: "P" }));
-    expect((error as ApiError).code).toBe("reauthentication_required");
+    expect(error).toBeInstanceOf(ReauthenticationCancelled);
     expect(post.calls()).toBe(1);
   });
 
@@ -392,6 +393,68 @@ describe("a repeat stays in the generation it started in", () => {
     expect((error as ApiError).code).toBe("csrf_invalid");
     expect(post.calls()).toBe(1);
     expect(await tokenSentNow()).toBeNull();
+  });
+});
+
+describe("a dialog that can no longer answer", () => {
+  /** One request waiting on a dialog that never settles by itself. */
+  async function waitingOnDialog() {
+    await signIn("t1");
+    const post = recorder([fail(403, "reauthentication_required"), json(project, 201)]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    let asked = 0;
+    const unregister = setReauthenticationHandler(() => {
+      asked += 1;
+      return new Promise<void>(() => undefined);
+    });
+    const controller = new AbortController();
+    const pending = caught(createProject(ORG, { name: "P" }, { signal: controller.signal }));
+    await vi.waitFor(() => {
+      expect(asked).toBe(1);
+    });
+    return { pending, post, unregister, controller };
+  }
+
+  it("rejects the waiting request when the dialog unregisters", async () => {
+    const { pending, post, unregister } = await waitingOnDialog();
+    unregister();
+    expect(await pending).toBeInstanceOf(ReauthenticationCancelled);
+    expect(post.calls()).toBe(1);
+  });
+
+  it("rejects it when another dialog replaces the first", async () => {
+    const { pending } = await waitingOnDialog();
+    setReauthenticationHandler(() => Promise.resolve());
+    expect(await pending).toBeInstanceOf(ReauthenticationCancelled);
+  });
+
+  it("rejects it when this tab signs out", async () => {
+    const { pending } = await waitingOnDialog();
+    server.use(http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })));
+    await logout();
+    expect(await pending).toBeInstanceOf(ReauthenticationCancelled);
+  });
+
+  it("an aborted request stops waiting", async () => {
+    const { pending, post, controller } = await waitingOnDialog();
+    controller.abort();
+    expect((await pending) as Error).toMatchObject({ name: "AbortError" });
+    expect(post.calls()).toBe(1);
+  });
+
+  it("the next request asks again instead of waiting on the dead promise", async () => {
+    const { pending, unregister } = await waitingOnDialog();
+    unregister();
+    await pending;
+    let asked = 0;
+    setReauthenticationHandler(() => {
+      asked += 1;
+      return Promise.resolve();
+    });
+    const post = recorder([fail(403, "reauthentication_required"), json(project, 201)]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    await expect(createProject(ORG, { name: "P" })).resolves.toEqual(project);
+    expect(asked).toBe(1);
   });
 });
 

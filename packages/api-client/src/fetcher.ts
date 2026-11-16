@@ -43,6 +43,7 @@ let currentSessionId: string | null = null;
 let currentUserId: string | null = null;
 
 function eraseToken(): void {
+  cancelPendingReauthentication(new ReauthenticationCancelled());
   csrfToken = null;
   currentSessionId = null;
   currentUserId = null;
@@ -81,10 +82,39 @@ let pendingReauthentication: {
  * password successfully and rejects (with `ReauthenticationCancelled`) when they cancel.
  */
 export function setReauthenticationHandler(handler: ReauthenticationHandler): () => void {
+  // A dialog that goes away (unmount, replaced) can no longer settle the promise it was given.
+  if (reauthenticationHandler !== handler) {
+    cancelPendingReauthentication(new ReauthenticationCancelled());
+  }
   reauthenticationHandler = handler;
   return () => {
-    if (reauthenticationHandler === handler) reauthenticationHandler = null;
+    if (reauthenticationHandler === handler) {
+      reauthenticationHandler = null;
+      cancelPendingReauthentication(new ReauthenticationCancelled());
+    }
   };
+}
+
+function cancelPendingReauthentication(error: unknown): void {
+  const pending = pendingReauthentication;
+  pendingReauthentication = null;
+  pending?.reject(error);
+}
+
+/** Waits for the shared dialog; an aborted request stops waiting without closing it for others. */
+function waitForReauthentication(signal: AbortSignal | null | undefined): Promise<void> {
+  const shared = reauthenticate();
+  if (!signal) return shared;
+  if (signal.aborted) return Promise.reject(signal.reason as Error);
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason as Error);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    shared.then(resolve, reject).finally(() => {
+      signal.removeEventListener("abort", onAbort);
+    });
+  });
 }
 
 /** One dialog for all requests that need it at the same time. */
@@ -108,10 +138,9 @@ function reauthenticate(): Promise<void> {
 }
 
 function sessionEnded(reason: UnauthenticatedReason): void {
+  // Before eraseToken, which would reject it as a cancellation instead.
+  cancelPendingReauthentication(new ApiError({ status: 401, code: "not_authenticated" }));
   eraseToken();
-  const pending = pendingReauthentication;
-  pendingReauthentication = null;
-  pending?.reject(new ApiError({ status: 401, code: "not_authenticated" }));
   for (const listener of [...unauthenticatedListeners]) listener(reason);
 }
 
@@ -210,6 +239,8 @@ function afterSuccess(method: string, path: string, sentGeneration: number, body
   ) {
     // This response carries the cookie the browser holds from now on, whatever was in flight.
     if (isSessionOut(body)) {
+      // A dialog opened for the previous identity has nothing left to confirm.
+      cancelPendingReauthentication(new ReauthenticationCancelled());
       csrfToken = body.csrf_token;
       currentSessionId = null;
       currentUserId = body.user.id;
@@ -316,7 +347,7 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
     }
     if (response.status === 403 && error.code === "reauthentication_required" && !reauthenticated) {
       reauthenticated = true;
-      await reauthenticate();
+      await waitForReauthentication(options.signal);
       if (generation !== startGeneration) throw error;
       continue;
     }
