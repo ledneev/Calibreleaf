@@ -1,6 +1,6 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { getGetSessionUrl, getSession } from "api-client";
+import { getGetSessionUrl, getListSessionsUrl, getSession, listSessions } from "api-client";
 import { http, HttpResponse } from "msw/http";
 import { routes, appRoutes } from "@/router";
 import { MESSAGES } from "@/shared/api/errors";
@@ -111,6 +111,47 @@ describe("session ends while a page is open", () => {
     // The notice only: no error screen of the guard.
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(cacheMentionsUserA(queryClient)).toEqual([]);
+  });
+
+  test("a 401 of another request re-renders the guard through the store alone", async () => {
+    // Not GET /session: the guard's own query gets no update, only the recorded reason can move
+    // it (the store's subscription, not a read of a snapshot at render time).
+    sessionEndpoint([ok(USER_A, "tok-a"), unauthenticated]);
+    server.use(http.get(getListSessionsUrl(), unauthenticated));
+    const { address } = renderRoutes("/projects");
+    expect(await screen.findByText(USER_A.email)).toBeInTheDocument();
+
+    await act(async () => {
+      await listSessions().catch(() => undefined);
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.not_authenticated);
+    expect(address()).toBe("/sign-in?next=%2Fprojects");
+  });
+
+  test("a failed background refetch with data keeps the page (decision Р7)", async () => {
+    // Load, the refetch on focus and its one retry.
+    const session = sessionEndpoint([
+      ok(USER_A, "tok-a"),
+      status(503, "unknown"),
+      status(503, "unknown"),
+    ]);
+    const { address, navigations } = renderRoutes("/projects");
+    expect(await screen.findByText(USER_A.email)).toBeInTheDocument();
+
+    returnToTabLater();
+
+    await waitFor(
+      () => {
+        expect(session.calls()).toBe(3);
+      },
+      { timeout: 3000 },
+    );
+    await settle();
+    expect(screen.getByText(USER_A.email)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(address()).toBe("/projects");
+    expect(navigations).toEqual([]);
   });
 });
 
