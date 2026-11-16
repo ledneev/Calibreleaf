@@ -1,0 +1,48 @@
+/*
+ * Design tokens (ADR-0006). The only place with raw color values in apps/web.
+ * Names follow shadcn/ui; primary-subtle, primary-text, highlight, highlight-foreground and
+ * destructive-subtle are additions. Every color is light-dark(<light>, <dark>): the theme
+ * follows the system, and data-theme="light" | "dark" on <html> overrides it.
+ * tokens.test.ts checks the contrast of every pair in both themes.
+ */
+:root {
+  color-scheme: light dark;
+
+  --background: light-dark(#faf6ec, #1b1814);
+  --card: light-dark(#fdfaf3, #211d18);
+  --muted: light-dark(#f1eada, #26221c);
+  --foreground: light-dark(#2b2620, #efe8da);
+  --muted-foreground: light-dark(#6b6254, #a89f90);
+  --border: light-dark(#e2d8c3, #36302a);
+  --input: light-dark(#968b74, #776d5e);
+  --primary: light-dark(#556b2f, #9db75a);
+  --primary-foreground: light-dark(#faf6ec, #1b1814);
+  --primary-subtle: light-dark(#e8edd3, #2a3016);
+  --primary-text: light-dark(#3f5120, #b8ce7e);
+  --ring: light-dark(#556b2f, #9db75a);
+  --highlight: light-dark(#e3b23c, #e3b23c);
+  --highlight-foreground: light-dark(#2b2620, #2b2620);
+  --destructive: light-dark(#b3361f, #f08a6e);
+  --destructive-foreground: light-dark(#faf6ec, #1b1814);
+  --destructive-subtle: light-dark(#f8e4dc, #33201a);
+  --skeleton: light-dark(#ece4d2, #2c2721);
+  --overlay: light-dark(rgba(43, 38, 32, 0.38), rgba(0, 0, 0, 0.6));
+
+  /* Best-value row of the comparison table: the only use of highlight besides its pill. */
+  --best-row: color-mix(in srgb, var(--highlight) 18%, var(--background));
+
+  --shadow-ambient: light-dark(rgba(43, 38, 32, 0.12), rgba(0, 0, 0, 0.5));
+  --shadow-key: light-dark(rgba(43, 38, 32, 0.08), rgba(0, 0, 0, 0.35));
+  --popover-shadow: 0 10px 30px var(--shadow-ambient), 0 2px 6px var(--shadow-key);
+
+  /* Compact density only (ADR-0006). */
+  --cell-py: 8px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

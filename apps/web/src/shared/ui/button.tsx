@@ -1,0 +1,75 @@
+import { cva, type VariantProps } from "class-variance-authority";
+import { Slot } from "radix-ui";
+import type { ComponentProps } from "react";
+import { cn } from "@/shared/lib/cn";
+import { Spinner } from "./spinner";
+
+const buttonVariants = cva(
+  [
+    "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-sm font-medium",
+    "cursor-pointer disabled:cursor-default",
+    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+  ],
+  {
+    variants: {
+      variant: {
+        primary: "bg-primary text-primary-foreground",
+        secondary: "border border-input bg-background text-foreground hover:bg-muted",
+        ghost: "bg-transparent text-foreground hover:bg-muted",
+        destructive: "bg-destructive text-destructive-foreground",
+      },
+      size: {
+        md: "h-9 px-3.5 text-body",
+        sm: "h-7 px-3 text-label",
+      },
+    },
+    defaultVariants: { variant: "primary", size: "md" },
+  },
+);
+
+// A disabled button looks inert whatever its variant. A busy one keeps its colors
+// (design: "Saving…" stays olive) and is only dimmed.
+const DISABLED = "disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground";
+const BUSY = "opacity-85";
+
+type ButtonProps = ComponentProps<"button"> &
+  VariantProps<typeof buttonVariants> & {
+    /** Renders the child element (for example a link) with button styles. */
+    asChild?: boolean;
+    /** Shows a spinner, sets aria-busy and disables the button. Keep the label meaningful. */
+    busy?: boolean;
+  };
+
+export function Button({
+  className,
+  variant,
+  size,
+  asChild = false,
+  busy = false,
+  disabled,
+  type,
+  children,
+  ...props
+}: ButtonProps) {
+  const classes = cn(buttonVariants({ variant, size }), busy ? BUSY : DISABLED, className);
+  if (asChild) {
+    return (
+      <Slot.Root data-slot="button" className={classes} {...props}>
+        {children}
+      </Slot.Root>
+    );
+  }
+  return (
+    <button
+      data-slot="button"
+      type={type ?? "button"}
+      className={classes}
+      disabled={disabled === true || busy}
+      aria-busy={busy || undefined}
+      {...props}
+    >
+      {busy && <Spinner />}
+      {children}
+    </button>
+  );
+}

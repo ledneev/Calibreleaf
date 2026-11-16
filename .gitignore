@@ -27,3 +27,5 @@ Thumbs.db
 # Claude Code: personal settings stay local; .claude/skills and .claude/agents are shared
 .claude/settings.local.json
 CLAUDE.local.md
+# Reports for the reviewer, attached by the user (CLAUDE.md)
+.claude/reports/

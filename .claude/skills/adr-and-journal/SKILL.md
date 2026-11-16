@@ -5,14 +5,15 @@ description: "Write an ADR or a development-journal entry in this repo: sourced,
 
 # ADRs and journal
 
-Follow the conventions already used in `docs/adr/` and `docs/journal.md`.
+Follow the conventions already used in `docs/adr/` and `docs/journal/`.
 Language (CLAUDE.md: docs in English, except docs/journal which may be Russian):
 - New ADRs (0005 onward) are written in English.
 - ADR-0001..0004 are still in Russian. Do not translate them piecemeal: edits to them
   (e.g. ADR-0004 revisions in step г) stay in Russian for now. All four are translated in
   one docs-only PR at the end of stage 1, before the repository is shown to anyone.
-- `docs/journal.md` stays in Russian: working notes. English text for the README or an
-  article is written from it later, not by translating it line by line.
+- The journal (`docs/journal/`, archive `docs/journal.md`) stays in Russian: working notes.
+  English text for the README or an article is written from it later, not by translating it
+  line by line.
 - Identifiers, commands and code stay as they are.
 
 ## ADR (`docs/adr/NNNN-slug.md`, next free number; 0001–0004 exist)
@@ -44,10 +45,10 @@ Rules:
 - Do not mark an ADR accepted yourself; the human accepts.
 
 ## Journal entry (after any session with something non-obvious)
-One shared file, `docs/journal.md`. Append a new entry at the end of `## Записи`
-(entries are chronological), heading `### YYYY-MM-DD — <что делали>`. Keep the template at
-the top of the file intact. With stacked PRs, add the entry in the branch that will be
-merged first, or expect a conflict.
+One file per entry: `docs/journal/YYYY-MM-DD-<topic>.md` (topic in English kebab-case),
+first line `# YYYY-MM-DD — <что делали>`. `docs/journal.md` is the archive up to
+2026-11-16 and keeps the template ("Шаблон записи"); do not append to it. Separate files
+mean parallel branches never conflict on the journal (docs/journal/README.md).
 
 3 to 5 bullets (CLAUDE.md, Definition of done), concrete, using the labels of the file's
 template ("Шаблон записи") that apply:

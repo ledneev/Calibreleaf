@@ -13,6 +13,11 @@ so they can pick the cheapest model that passes their tests.
 - If a requirement is ambiguous, ask. Do not invent product behaviour.
 - Do not add dependencies without asking. Prefer what is already in the stack below.
 - Do not touch: `.env*`, existing migrations (add new ones), CI secrets, lockfiles by hand.
+- Before changing apps/web, read docs/adr/0006-frontend-architecture.md and docs/frontend-rules.md.
+- Final reports for the reviewer (end of a task or PR) go to a file
+  `.claude/reports/YYYY-MM-DD-<topic>.md` (gitignored, Russian like the replies); the chat
+  reply gives a short summary and the file path, so the user attaches the file instead of
+  copying from the terminal.
 
 ## Stack (fixed, see docs/adr/)
 - Monorepo: pnpm workspaces + Turborepo (JS/TS), uv (Python)
@@ -31,7 +36,7 @@ apps/api        FastAPI app
 apps/worker     background workers
 packages/api-client   generated TS client (never edit by hand)
 docs/adr        architecture decision records
-docs/journal.md AI-assisted development log
+docs/journal/   AI-assisted development log, one file per entry (docs/journal.md: archive to 2026-11-16)
 ```
 
 ## Commands (fill in as the scaffolding is created)
@@ -47,7 +52,8 @@ docs/journal.md AI-assisted development log
   chars) and an `https://` `BENCHPRESS_ALLOWED_ORIGIN`.
   - First org + owner: `uv run benchpress create-owner --email <e-mail> --org-name <name>`
     (prompts for the password; `--password-stdin` for scripts; never pass it in argv).
-  - Web: `pnpm --filter web dev`
+  - Web: `pnpm --filter web dev`; dev-only styleguide at `/dev/styleguide` (tokens, type, every
+    `src/shared/ui` state; absent from production builds)
 - DB roles are created by `docker/postgres/init/` only on an empty volume; after changing
   it, run `docker compose down -v` (wipes local data).
 - Config: `BENCHPRESS_DATABASE_URL` (app role) and `BENCHPRESS_MIGRATIONS_DATABASE_URL`
@@ -84,4 +90,5 @@ docs/journal.md AI-assisted development log
 1. Tests for the new behaviour exist and pass.
 2. Lint and type checks pass in every touched app.
 3. The author can explain every changed part. If not, simplify it.
-4. A 3-5 line entry in `docs/journal.md` when something non-obvious happened with the AI agent.
+4. A 3-5 line entry in `docs/journal/YYYY-MM-DD-<topic>.md` when something non-obvious happened
+   with the AI agent (see docs/journal/README.md).

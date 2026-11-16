@@ -1,0 +1,63 @@
+# Frontend rules (apps/web)
+
+Read this and docs/adr/0006-frontend-architecture.md before changing `apps/web`.
+If a rule is wrong or blocks you, say so and ask; do not work around it.
+
+## Structure
+- Code goes to `src/features/<feature>/` or `src/shared/`. A feature never imports another
+  feature; shared code moves to `shared`. The lint rule enforces this.
+- Components render; logic lives in hooks and plain functions.
+- The organization comes from the URL (`/orgs/:orgId/...`), never from hidden global state.
+
+## Data and API
+- Use the generated hooks from `packages/api-client`. Never edit generated files. Never call
+  `fetch` directly in components.
+- Server state only in TanStack Query. Persist nothing sensitive in localStorage or sessionStorage.
+- Errors: map `error.code` to messages in the single error module. Do not show raw server text.
+- Do not hard-code server limits or windows (upload size, rows, re-authentication minutes) in UI
+  text; read them from the API or generated constants, or leave a TODO.
+
+## Every screen
+- Has designed loading, empty and error states, and a keyboard path.
+- Never conveys a state by color alone; always add a text label.
+- Destructive actions use a confirmation dialog; sensitive actions can trigger the
+  re-authentication dialog (handled by the fetch wrapper, not per screen).
+
+## Design system
+- Use tokens (CSS variables) only. No raw hex, no arbitrary colors.
+- Olive = primary action and pass; mustard (`highlight`) = best-value row and pill only; rust =
+  destructive and failed.
+- Fonts: Plex Sans for UI, Plex Mono (tabular figures) for data, small uppercase mono for
+  overlines and table headers, Fraunces only for headings of 24px and larger.
+- Radius 4px controls, 6px cards and dialogs. Shadows only on popovers, menus and dialogs.
+- Build new UI from `src/shared/ui` components. Add a component there (with its styleguide entry
+  and test) instead of styling one-offs inside a feature.
+- The shadcn CLI is not used. Write components by hand following shadcn/ui patterns.
+
+## Security
+- Render user data as text. Never use `dangerouslySetInnerHTML`.
+- An invitation token from the URL fragment is read, cleared with `history.replaceState`, and sent
+  only in a POST body.
+- No external scripts, fonts or runtime network calls besides the API. After a production build,
+  grep `dist/` for external URLs.
+- New dependencies only after approval. After every `pnpm add/install`, run
+  `git diff pnpm-workspace.yaml` and reject unexpected entries (for example
+  `minimumReleaseAgeExclude`).
+
+## Tests and checks
+- Component tests for variants and ARIA; interaction tests for dialogs and menus (focus trap,
+  Escape, focus return).
+- The contrast test must pass; do not weaken it to make a token fit. Change the token.
+- One Playwright smoke scenario at the end of stage 1.
+
+## Commands
+- Check everything: `pnpm --filter web lint && pnpm --filter web typecheck && pnpm --filter web test`
+- Styleguide: run the dev server and open `/dev/styleguide` (dev only).
+- Regenerate the API client: see CLAUDE.md.
+
+## Definition of done (frontend)
+1. Lint, typecheck and tests pass; the contrast test passes.
+2. All states of the new screen or component are visible in the styleguide or covered by tests.
+3. Checked in light and dark themes.
+4. The author can explain every changed part.
+5. A short journal entry if something non-obvious happened with the agent.

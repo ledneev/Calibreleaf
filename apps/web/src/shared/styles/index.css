@@ -1,0 +1,117 @@
+@import "tailwindcss";
+/* Self-hosted fonts (ADR-0006), never a CDN. Each file lists every subset with a
+   unicode-range, so the browser downloads only the subsets a page uses. */
+@import "@fontsource-variable/fraunces/full.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "./tokens.css";
+
+/*
+ * Tailwind theme: only design tokens. The default palette, radii and shadows are reset, so
+ * classes such as bg-red-500, rounded-lg or shadow-xl do not exist (no raw colors, ADR-0006).
+ */
+@theme inline {
+  --color-*: initial;
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-subtle: var(--primary-subtle);
+  --color-primary-text: var(--primary-text);
+  --color-ring: var(--ring);
+  --color-highlight: var(--highlight);
+  --color-highlight-foreground: var(--highlight-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-subtle: var(--destructive-subtle);
+  --color-skeleton: var(--skeleton);
+  --color-overlay: var(--overlay);
+  --color-best-row: var(--best-row);
+
+  --radius-*: initial;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+
+  --shadow-*: initial;
+  --shadow-popover: var(--popover-shadow);
+
+  --spacing-cell-y: var(--cell-py);
+
+  /* Fraunces has no Cyrillic: those characters fall back to Georgia. */
+  --font-*: initial;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Fraunces Variable", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* Type scale of design v2; no other font sizes exist. */
+  --text-*: initial;
+  --text-overline: 11px;
+  --text-overline--line-height: 16px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-label: 13px;
+  --text-label--line-height: 18px;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-title: 16px;
+  --text-title--line-height: 24px;
+  --text-headline: 24px;
+  --text-headline--line-height: 30px;
+  --text-display: 30px;
+  --text-display--line-height: 36px;
+}
+
+/* Fraunces only for headings of 24px and larger: use with text-headline or text-display. */
+@utility font-heading {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  font-variation-settings: "SOFT" 100;
+}
+
+/* Overlines and table headers: small uppercase mono. */
+@utility overline-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-overline);
+  line-height: var(--text-overline--line-height);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Numbers and identifiers in data views: mono with tabular figures. */
+@utility font-data {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::placeholder {
+    color: var(--muted-foreground);
+    opacity: 1;
+  }
+}
