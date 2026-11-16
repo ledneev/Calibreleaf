@@ -20,6 +20,9 @@ const features = existsSync(featuresDir)
 
 const local = { rules: { "feature-boundaries": featureBoundaries } };
 
+const NETWORK_MESSAGE =
+  "Direct network calls are forbidden: use the generated hooks from api-client (ADR-0006).";
+
 export default defineConfig([
   globalIgnores(["dist"]),
   {
@@ -50,6 +53,31 @@ export default defineConfig([
           selector: "Property[key.name='dangerouslySetInnerHTML']",
           message: "dangerouslySetInnerHTML is forbidden: render user data as text.",
         },
+        // `navigator.sendBeacon`, `window.navigator.sendBeacon`, `nav["sendBeacon"]`.
+        {
+          selector:
+            "MemberExpression[property.name='sendBeacon'], MemberExpression[property.value='sendBeacon']",
+          message: NETWORK_MESSAGE,
+        },
+        // `const { fetch } = window` and the like.
+        {
+          selector:
+            "VariableDeclarator[init.type='Identifier'][init.name=/^(window|globalThis|self)$/] > ObjectPattern > Property[key.name=/^(fetch|XMLHttpRequest|sendBeacon)$/]",
+          message: NETWORK_MESSAGE,
+        },
+      ],
+      // The generated client and its fetch wrapper are the only way to the network (ADR-0006).
+      "no-restricted-globals": [
+        "error",
+        { name: "fetch", message: NETWORK_MESSAGE },
+        { name: "XMLHttpRequest", message: NETWORK_MESSAGE },
+      ],
+      "no-restricted-properties": [
+        "error",
+        ...["window", "globalThis", "self"].flatMap((object) => [
+          { object, property: "fetch", message: NETWORK_MESSAGE },
+          { object, property: "XMLHttpRequest", message: NETWORK_MESSAGE },
+        ]),
       ],
     },
   },
