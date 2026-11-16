@@ -20,6 +20,7 @@ const features = existsSync(featuresDir)
 
 const local = { rules: { "feature-boundaries": featureBoundaries } };
 
+const NETWORK_NAMES = "/^(fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource)$/";
 const NETWORK_MESSAGE =
   "Direct network calls are forbidden: use the generated hooks from api-client (ADR-0006).";
 
@@ -53,16 +54,20 @@ export default defineConfig([
           selector: "Property[key.name='dangerouslySetInnerHTML']",
           message: "dangerouslySetInnerHTML is forbidden: render user data as text.",
         },
-        // `navigator.sendBeacon`, `window.navigator.sendBeacon`, `nav["sendBeacon"]`.
+        // A network API reached through any object: `globalThis.window.fetch`, `w.fetch`,
+        // `navigator.sendBeacon`, `x["fetch"]`. A lint rule is a guardrail, not a boundary.
         {
-          selector:
-            "MemberExpression[property.name='sendBeacon'], MemberExpression[property.value='sendBeacon']",
+          selector: `MemberExpression[property.name=${NETWORK_NAMES}], MemberExpression[property.value=${NETWORK_NAMES}]`,
           message: NETWORK_MESSAGE,
         },
-        // `const { fetch } = window` and the like.
+        // `const { fetch } = window`, `const { fetch: f } = globalThis as typeof window`.
         {
-          selector:
-            "VariableDeclarator[init.type='Identifier'][init.name=/^(window|globalThis|self)$/] > ObjectPattern > Property[key.name=/^(fetch|XMLHttpRequest|sendBeacon)$/]",
+          selector: `ObjectPattern > Property[key.name=${NETWORK_NAMES}]`,
+          message: NETWORK_MESSAGE,
+        },
+        // `Reflect.get(window, "fetch")`.
+        {
+          selector: `CallExpression[callee.object.name='Reflect'] > Literal[value=${NETWORK_NAMES}]`,
           message: NETWORK_MESSAGE,
         },
       ],
@@ -71,13 +76,9 @@ export default defineConfig([
         "error",
         { name: "fetch", message: NETWORK_MESSAGE },
         { name: "XMLHttpRequest", message: NETWORK_MESSAGE },
-      ],
-      "no-restricted-properties": [
-        "error",
-        ...["window", "globalThis", "self"].flatMap((object) => [
-          { object, property: "fetch", message: NETWORK_MESSAGE },
-          { object, property: "XMLHttpRequest", message: NETWORK_MESSAGE },
-        ]),
+        // Not used yet; real-time run progress (stage 2) decides by an ADR.
+        { name: "WebSocket", message: NETWORK_MESSAGE },
+        { name: "EventSource", message: NETWORK_MESSAGE },
       ],
     },
   },
