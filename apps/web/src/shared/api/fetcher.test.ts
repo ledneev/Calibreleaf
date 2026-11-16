@@ -52,6 +52,9 @@ const project: ProjectOut = {
 
 const errorBody = (code: string) => ({ error: { code } });
 
+/** No test expects more calls than this; beyond it a broken retry limit would loop forever. */
+const MAX_CALLS = 5;
+
 /** A handler that records the CSRF header of every call and answers from a list (last repeats). */
 function recorder(responses: (() => Response)[]) {
   const tokens: (string | null)[] = [];
@@ -59,6 +62,9 @@ function recorder(responses: (() => Response)[]) {
   const resolver = async ({ request }: { request: Request }) => {
     tokens.push(request.headers.get("X-CSRF-Token"));
     bodies.push(await request.text());
+    if (tokens.length > MAX_CALLS) {
+      return HttpResponse.json(errorBody("too_many_calls_in_test"), { status: 418 });
+    }
     const respond = responses[Math.min(tokens.length - 1, responses.length - 1)];
     if (!respond) throw new Error("recorder needs at least one response");
     return respond();
