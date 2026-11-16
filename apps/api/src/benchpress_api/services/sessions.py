@@ -19,6 +19,7 @@ from sqlalchemy import (
     ColumnElement,
     Integer,
     SQLColumnExpression,
+    case,
     delete,
     func,
     literal,
@@ -35,14 +36,25 @@ def hash_token(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
+# How far in the future a stamp may lie and still be trusted. A stamp is written with
+# statement_timestamp() and read against now() of a later transaction, so it is in the
+# past unless the transaction reading it started before the write (accept-new answers
+# from the transaction that waited on locks before inserting the session) or the
+# database clock stepped back. Beyond this, the stamp proves nothing: fail closed.
+STAMP_FUTURE_TOLERANCE = timedelta(seconds=10)
+
+
 def reauthentication_remaining(
     reauthenticated_at: SQLColumnExpression[datetime], window: timedelta
 ) -> ColumnElement[int]:
-    """Whole seconds left in the re-authentication window by database time, never
-    negative; 0 means a password entry is needed now, also for a NULL stamp."""
+    """Whole seconds left in the re-authentication window by database time: between 0
+    and the window; 0 means a password entry is needed now, also for a NULL stamp and
+    for a stamp more than STAMP_FUTURE_TOLERANCE in the future."""
     left = func.extract("epoch", reauthenticated_at + literal(window) - func.now())
-    # Postgres GREATEST ignores NULL arguments, so a NULL stamp gives 0 (tested).
-    return func.greatest(0, func.floor(left)).cast(Integer)
+    # Postgres GREATEST and LEAST ignore NULL arguments, so a NULL stamp gives 0 (tested).
+    shown = func.least(int(window.total_seconds()), func.greatest(0, func.floor(left)))
+    untrusted = reauthenticated_at > func.now() + literal(STAMP_FUTURE_TOLERANCE)
+    return case((untrusted, 0), else_=shown).cast(Integer)
 
 
 async def reauthentication_remaining_for(

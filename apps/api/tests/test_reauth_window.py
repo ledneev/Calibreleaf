@@ -301,3 +301,33 @@ async def test_time_left_goes_down_and_reauthenticate_restores_it(
     )
     assert reauth.status_code == 204
     assert await _remaining(client) in _about(window)
+
+
+async def test_a_stamp_far_in_the_future_proves_nothing(
+    alice: World, client: AsyncClient, app_sessions: Sessions
+) -> None:
+    # A database clock stepped back an hour: the window must not stay open for 1 h 15 min.
+    headers = await sign_in(client, "alice@example.com")
+    await _set_stamp(app_sessions, -timedelta(hours=1))
+
+    assert await _remaining(client) == 0
+    refused = await client.post(
+        "/api/auth/password", json={"new_password": NEW_PASSWORD}, headers=headers
+    )
+    assert refused.status_code == 403
+    assert refused.json() == {"error": {"code": "reauthentication_required"}}
+
+
+async def test_a_stamp_slightly_in_the_future_shows_at_most_the_window(
+    alice: World, client: AsyncClient, app_sessions: Sessions, settings: Settings
+) -> None:
+    # Within the tolerance, e.g. accept-new answering from a transaction that waited on
+    # locks before it inserted the session: trusted, but never more than the window.
+    headers = await sign_in(client, "alice@example.com")
+    await _set_stamp(app_sessions, -sessions.STAMP_FUTURE_TOLERANCE / 2)
+
+    assert await _remaining(client) == _window(settings)
+    allowed = await client.post(
+        "/api/auth/password", json={"new_password": NEW_PASSWORD}, headers=headers
+    )
+    assert allowed.status_code == 204
