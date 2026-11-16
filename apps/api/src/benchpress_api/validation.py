@@ -46,6 +46,16 @@ _JOINERS = frozenset(map(chr, (0x200C, 0x200D)))
 _RUN_TRANSPARENT = _JOINERS | frozenset(map(chr, range(0xE0020, 0xE0080)))
 _RUN_COUNTED = _COMBINING | {"Cn"}
 
+# Length limits, in Unicode code points and UTF-8 bytes, checked after NFC normalization
+# (`_bounded`). Names and descriptions are also capped at the same number of code points
+# before normalization, after surrounding whitespace is stripped (StringConstraints).
+NAME_MAX_CHARS = 200
+NAME_MAX_BYTES = 600
+DESCRIPTION_MAX_CHARS = 2000
+DESCRIPTION_MAX_BYTES = 6000
+COLUMN_NAME_MAX_CHARS = 100
+COLUMN_NAME_MAX_BYTES = 300
+
 
 def _visible(
     value: str,
@@ -78,7 +88,7 @@ def _visible_name(value: str) -> str:
 
 
 def _display_name(value: str) -> str:
-    return _bounded(_visible_name(value), max_chars=200, max_bytes=600)
+    return _bounded(_visible_name(value), max_chars=NAME_MAX_CHARS, max_bytes=NAME_MAX_BYTES)
 
 
 def _bounded(value: str, max_chars: int, max_bytes: int) -> str:
@@ -144,7 +154,7 @@ def _visible_text(value: str) -> str:
         raise ValueError("needs at least one visible character")
     if any(c in _TAG_SET for c in _FLAG.sub("", value)):
         raise ValueError("tag characters are allowed only inside a flag")
-    return _bounded(value, max_chars=2000, max_bytes=6000)
+    return _bounded(value, max_chars=DESCRIPTION_MAX_CHARS, max_bytes=DESCRIPTION_MAX_BYTES)
 
 
 def _no_invisible(value: str) -> str:
@@ -182,14 +192,14 @@ Email = Annotated[
 # A name shown to other users (organization, project and dataset names).
 DisplayName = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX_CHARS),
     AfterValidator(_display_name),
 ]
 
 # Free text shown to other users (project description). Line breaks and tabs allowed.
 Description = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, max_length=2000),
+    StringConstraints(strip_whitespace=True, max_length=DESCRIPTION_MAX_CHARS),
     AfterValidator(_visible_text),
 ]
 
@@ -197,15 +207,15 @@ Description = Annotated[
 def check_column_name(value: str) -> str:
     """Normalize a dataset column name (a key of an item) or raise ValueError.
 
-    NFC, surrounding whitespace removed, 1-100 characters, the rules of names. Returns
-    the name to store: two keys that normalize to the same name are the same column.
-    Dataset items are checked by hand, not by pydantic, so that a large invalid upload
-    fails at its first problem instead of collecting one error per value.
+    NFC, surrounding whitespace removed, 1 to COLUMN_NAME_MAX_CHARS characters, the rules
+    of names. Returns the name to store: two keys that normalize to the same name are the
+    same column. Dataset items are checked by hand, not by pydantic, so that a large
+    invalid upload fails at its first problem instead of collecting one error per value.
     """
     value = _visible_name(unicodedata.normalize("NFC", value).strip())
     if not value:
         raise ValueError("column name must not be empty")
-    return _bounded(value, max_chars=100, max_bytes=300)
+    return _bounded(value, max_chars=COLUMN_NAME_MAX_CHARS, max_bytes=COLUMN_NAME_MAX_BYTES)
 
 
 # The same rules as a pydantic type, for the documented request schema.
