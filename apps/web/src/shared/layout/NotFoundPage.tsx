@@ -1,0 +1,27 @@
+import { Link } from "react-router";
+import { MESSAGES } from "@/shared/api/errors";
+
+type Kind = "page" | "organization";
+
+const TEXT: Record<Kind, string> = {
+  page: MESSAGES.page_not_found,
+  organization: MESSAGES.organization_not_found,
+};
+
+/**
+ * Nothing to show at this address. Rendered inside the app shell, which owns `<main>`
+ * (plan review L5), so this is a section with its own heading.
+ */
+export function NotFoundPage({ kind = "page" }: { kind?: Kind }) {
+  return (
+    <section aria-labelledby="not-found-heading" className="flex max-w-170 flex-col gap-3 p-6">
+      <h1 id="not-found-heading" className="text-title">
+        Not found
+      </h1>
+      <p className="text-muted-foreground">{TEXT[kind]}</p>
+      <Link to="/" className="self-start text-primary-text underline underline-offset-2">
+        Go to your organizations
+      </Link>
+    </section>
+  );
+}

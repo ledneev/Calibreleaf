@@ -34,6 +34,11 @@ export const MESSAGES = {
   network: "Could not reach the server. Check your connection and try again.",
   reauthentication_cancelled: "The action was cancelled because the password was not confirmed.",
   identity_changed: "You signed in as another user in a different tab. Sign in again here.",
+  // Pages with nothing to show. An organization the user is not a member of looks the same as
+  // one that does not exist (the API answers 404 for both).
+  organization_not_found:
+    "This organization does not exist or you are not a member of it. Check the link or pick another organization.",
+  page_not_found: "This page does not exist. Check the link or go back to your organizations.",
 } as const satisfies Record<string, string>;
 
 /** Own keys only: a code such as "constructor" must not reach Object.prototype. */
