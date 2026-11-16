@@ -526,6 +526,25 @@ describe("the 401 rule", () => {
     expect(await tokenSentNow()).toBeNull();
   });
 
+  it("a throwing listener stops neither the others nor the request's own error", async () => {
+    await signIn("t1");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let second = 0;
+    onUnauthenticated(() => {
+      throw new Error("listener bug");
+    });
+    onUnauthenticated(() => {
+      second += 1;
+    });
+    server.use(http.get(getGetSessionUrl(), fail(401, "not_authenticated")));
+    const error = await caught(getSession());
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(401);
+    expect(second).toBe(1);
+    expect(logged).toHaveBeenCalledTimes(1);
+    logged.mockRestore();
+  });
+
   it("an unknown 401 code with a token is treated as an expired session", async () => {
     await signIn("t1");
     let ended = 0;

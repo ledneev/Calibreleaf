@@ -141,7 +141,15 @@ function sessionEnded(reason: UnauthenticatedReason): void {
   // Before eraseToken, which would reject it as a cancellation instead.
   cancelPendingReauthentication(new ApiError({ status: 401, code: "not_authenticated" }));
   eraseToken();
-  for (const listener of [...unauthenticatedListeners]) listener(reason);
+  for (const listener of [...unauthenticatedListeners]) {
+    // One broken listener must neither stop the others (the cache clear, the redirect) nor
+    // replace the error the request rejects with.
+    try {
+      listener(reason);
+    } catch (listenerError) {
+      console.error("An unauthenticated listener failed", listenerError);
+    }
+  }
 }
 
 // --- Responses --------------------------------------------------------------------------------
