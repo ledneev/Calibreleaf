@@ -54,10 +54,24 @@ class SessionOut(BaseModel):
     organizations: list[OrganizationOut]
     # A fresh token on every call; any token issued for this session stays valid.
     csrf_token: str
+    reauthentication_remaining_seconds: int = Field(
+        ge=0,
+        description="Whole seconds left before sensitive actions need the password again, "
+        "by database time; 0 means now. A hint for the web app: the server checks the same "
+        "number and answers 403 reauthentication_required whatever the client computed.",
+    )
+
+
+# Answers with a CSRF token are never stored by the browser or a proxy.
+NO_STORE = {"Cache-Control": "no-store"}
 
 
 async def _session_out(
-    db: AsyncSession, settings: Settings, session_id: uuid.UUID, user: UserContext
+    db: AsyncSession,
+    settings: Settings,
+    session_id: uuid.UUID,
+    user: UserContext,
+    reauthentication_remaining_seconds: int,
 ) -> SessionOut:
     account = await users.get(db, user.user_id)
     if account is None:  # deleted between the session lookup and now
@@ -67,6 +81,7 @@ async def _session_out(
         user=UserOut(id=account.id, email=account.email),
         organizations=[OrganizationOut(id=o.id, name=o.name, role=o.role) for o in orgs],
         csrf_token=new_csrf_token(settings, session_id),
+        reauthentication_remaining_seconds=reauthentication_remaining_seconds,
     )
 
 
@@ -91,8 +106,12 @@ async def start_session(
         ip=ip,
     )
     set_session_cookie(response, created.token, settings)
+    response.headers.update(NO_STORE)
     user_ctx = await enter_user_context(db, user_id)
-    return await _session_out(db, settings, created.session.id, user_ctx)
+    remaining = await sessions.reauthentication_remaining_for(
+        db, created.session.id, settings.reauthentication_window
+    )
+    return await _session_out(db, settings, created.session.id, user_ctx, remaining)
 
 
 @router.post("/login")
@@ -134,9 +153,12 @@ async def logout(
 
 @router.get("/session")
 async def get_session(
-    current: CurrentSessionDep, db: DbSession, settings: SettingsDep
+    current: CurrentSessionDep, db: DbSession, settings: SettingsDep, response: Response
 ) -> SessionOut:
-    return await _session_out(db, settings, current.id, current.user)
+    response.headers.update(NO_STORE)
+    return await _session_out(
+        db, settings, current.id, current.user, current.reauthentication_remaining_seconds
+    )
 
 
 class PasswordRequest(BaseModel):
@@ -167,7 +189,7 @@ async def reauthenticate(
         password=body.password,
         ip=client_ip(request),
     )
-    await sessions.mark_reauthenticated(db, current.id, utc_now())
+    await sessions.mark_reauthenticated(db, current.id)
 
 
 class ChangePasswordRequest(BaseModel):

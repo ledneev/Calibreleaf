@@ -23,6 +23,10 @@ Experiments (probes, scripts, containers) are allowed, within these rules:
   have finished before you report, and every container you start must be removed
   (`docker run --rm`, then check `docker ps -a`). Write scratch files only to the
   scratchpad directory, never into the repository.
+- Experiments on time semantics (`now()`, `statement_timestamp()`, transaction start),
+  ORM behaviour (flush, expiry, RETURNING) or RLS run only on Postgres, the way the test
+  suite does (Testcontainers via `uv run pytest`), never on SQLite. A conclusion reached on
+  SQLite is not evidence: say "not verified on Postgres" instead.
 - At the end of the report, list what you ran: each script or command, the input sizes,
   any containers (name, image) and confirmation that they are gone.
 

@@ -20,6 +20,7 @@ from benchpress_api.db import DbSession, ReadOnlySession
 from benchpress_api.models import Invitation
 from benchpress_api.org_access import AdminContext
 from benchpress_api.routers.auth import SessionOut, start_session
+from benchpress_api.routers.limits import PasswordPolicy, password_policy
 from benchpress_api.security.passwords import MAX_LENGTH, check_new_password
 from benchpress_api.services import invitations
 from benchpress_api.services.invitations import InvitationStatus
@@ -115,6 +116,9 @@ class InvitationPreview(BaseModel):
     organization: InvitedOrganization
     role: Role
     email: str
+    # The same for every invitee, so it does not tell whether an account exists (R8);
+    # the set-password form checks lengths before sending.
+    password_policy: PasswordPolicy
 
 
 @public_router.post("/preview")
@@ -125,6 +129,7 @@ async def preview_invitation(body: TokenIn, db: ReadOnlySession) -> InvitationPr
         organization=InvitedOrganization(id=found.organization.id, name=found.organization.name),
         role=Role(found.invitation.role),
         email=found.invitation.email,
+        password_policy=password_policy(),
     )
 
 

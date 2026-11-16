@@ -65,6 +65,17 @@ export interface CreatedInvitationOut {
   link: string;
 }
 
+export interface DatasetLimits {
+  /** Maximum size of the upload request body in bytes: the UTF-8 JSON text of {name, items} as sent, not the size of the source file. */
+  max_bytes: number;
+  /** Maximum number of items. */
+  max_rows: number;
+  /** Maximum number of distinct column names. */
+  max_columns: number;
+  /** Maximum length of a string value in Unicode code points, as sent (values are not normalized or trimmed). */
+  max_value_chars: number;
+}
+
 export interface DatasetOut {
   id: string;
   project_id: string;
@@ -107,10 +118,18 @@ export interface InvitedOrganization {
   name: string;
 }
 
+export interface PasswordPolicy {
+  /** Minimum length of a new password in Unicode code points, as typed (not normalized, not trimmed). Common passwords are refused by the server only. */
+  min_length: number;
+  /** Maximum length in Unicode code points, as typed. */
+  max_length: number;
+}
+
 export interface InvitationPreview {
   organization: InvitedOrganization;
   role: Role;
   email: string;
+  password_policy: PasswordPolicy;
 }
 
 export type ItemsPageItemsItem = { [key: string]: string | number | boolean | null };
@@ -119,6 +138,28 @@ export interface ItemsPage {
   dataset: DatasetOut;
   offset: number;
   items: ItemsPageItemsItem[];
+}
+
+export interface TextLimit {
+  /** Maximum length in Unicode code points (not UTF-16 units, not graphemes), counted after surrounding whitespace is stripped, both before and after NFC normalization: a client that sends the NFC-normalized, trimmed value only needs to count it once. */
+  max_chars: number;
+  /** Maximum size in UTF-8 bytes of the NFC-normalized, trimmed value. */
+  max_bytes: number;
+}
+
+export interface NameLimits {
+  project_name: TextLimit;
+  project_description: TextLimit;
+  dataset_name: TextLimit;
+  /** A key of a dataset item. Normalized to NFC first, then trimmed. */
+  column_name: TextLimit;
+}
+
+export interface LimitsOut {
+  dataset: DatasetLimits;
+  names: NameLimits;
+  /** Policy for a new password. */
+  password: PasswordPolicy;
 }
 
 export interface LoginRequest {
@@ -206,6 +247,11 @@ export interface SessionOut {
   user: UserOut;
   organizations: OrganizationOut[];
   csrf_token: string;
+  /**
+   * Whole seconds left before sensitive actions need the password again, by database time; 0 means now. A hint for the web app: the server checks the same number and answers 403 reauthentication_required whatever the client computed.
+   * @minimum 0
+   */
+  reauthentication_remaining_seconds: number;
 }
 
 export interface TokenIn {
@@ -623,6 +669,36 @@ export const revokeSession = async (
 
   const data: revokeSessionResponse["data"] = body ? JSON.parse(body) : undefined;
   return { data, status: res.status, headers: res.headers } as revokeSessionResponse;
+};
+
+export type getLimitsResponse200 = {
+  data: LimitsOut;
+  status: 200;
+};
+
+export type getLimitsResponseSuccess = getLimitsResponse200 & {
+  headers: Headers;
+};
+export type getLimitsResponse = getLimitsResponseSuccess;
+
+export const getGetLimitsUrl = () => {
+  return `/api/limits`;
+};
+
+/**
+ * For signed-in users only (decision e-R4, docs/journal/2026-11-16-step-e-decisions.md).
+ * @summary Get Limits
+ */
+export const getLimits = async (options?: RequestInit): Promise<getLimitsResponse> => {
+  const res = await fetch(getGetLimitsUrl(), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getLimitsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as getLimitsResponse;
 };
 
 export type listMyOrganizationsResponse200 = {

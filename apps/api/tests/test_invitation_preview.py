@@ -21,6 +21,7 @@ from benchpress_api.clock import utc_now
 from benchpress_api.db import ReadOnlySession, get_read_only_session
 from benchpress_api.main import create_app
 from benchpress_api.models import Invitation
+from benchpress_api.security.passwords import MAX_LENGTH, MIN_LENGTH
 from benchpress_api.settings import Settings
 
 from world import World, invite, sign_in, token_of
@@ -47,7 +48,21 @@ async def test_preview_shows_organization_role_and_email_without_a_session(
         "organization": {"id": str(everyone.org_a), "name": "A"},
         "role": "admin",
         "email": "new@example.com",
+        "password_policy": {"min_length": MIN_LENGTH, "max_length": MAX_LENGTH},
     }
+
+
+async def test_preview_looks_the_same_for_a_new_and_an_existing_account(
+    everyone: World, client: AsyncClient, other_client: AsyncClient
+) -> None:
+    """R8: nothing in the answer tells whether the invited e-mail has an account (bob has)."""
+    new = (await other_client.post(PREVIEW, json={"token": await _token(client, everyone)})).json()
+    existing_token = await _token(client, everyone, email="bob@example.com")
+    existing = (await other_client.post(PREVIEW, json={"token": existing_token})).json()
+
+    assert existing.pop("email") == "bob@example.com"
+    assert new.pop("email") == "new@example.com"
+    assert existing == new  # same keys, same types, same password policy
 
 
 async def _set_on_all(

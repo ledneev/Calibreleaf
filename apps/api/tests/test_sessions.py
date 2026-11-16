@@ -5,7 +5,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import select, text, update
+from sqlalchemy import inspect, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.auth import CurrentSessionDep
@@ -33,7 +33,8 @@ async def _resolve(
     db: Sessions, token: str, settings: Settings, shift: timedelta = timedelta()
 ) -> UserSession | None:
     async with db() as s, s.begin():
-        return await sessions.resolve(s, token, now=utc_now() + shift, settings=settings)
+        found = await sessions.resolve(s, token, now=utc_now() + shift, settings=settings)
+        return found.session if found else None
 
 
 async def test_only_the_token_hash_is_stored(
@@ -192,3 +193,19 @@ def test_cookie_is_strict_in_prod_and_plain_in_dev() -> None:
     dev = Settings(environment="dev")
     assert (prod.session_cookie_name, prod.session_cookie_secure) == ("__Host-session", True)
     assert (dev.session_cookie_name, dev.session_cookie_secure) == ("session", False)
+
+
+async def test_the_created_session_does_not_hold_the_stamp(
+    world: World, app_sessions: Sessions, settings: Settings
+) -> None:
+    """The trap CreatedSession warns about, checked on Postgres: the stamp is a SQL
+    expression, so the ORM expires it on flush. If SQLAlchemy ever fetches it, this
+    fails and the warning can go (security review of PR #15, finding 4)."""
+    async with app_sessions() as s, s.begin():
+        created = await sessions.create(
+            s, world.alice, now=utc_now(), settings=settings, user_agent=None, ip=None
+        )
+        assert "reauthenticated_at" in inspect(created.session).unloaded
+        window = settings.reauthentication_window
+        remaining = await sessions.reauthentication_remaining_for(s, created.session.id, window)
+        assert remaining == int(window.total_seconds())

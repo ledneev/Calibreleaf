@@ -4,10 +4,9 @@ from typing import cast
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient, Response
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from benchpress_api.clock import utc_now
 from benchpress_api.models import UserSession
 from benchpress_api.security.passwords import PasswordHasher
 
@@ -22,7 +21,7 @@ NEW_PASSWORD = "a much better passphrase 42"
 async def _age_reauthentication(db: Sessions, minutes: int = 16) -> None:
     async with db() as s, s.begin():
         await s.execute(
-            update(UserSession).values(reauthenticated_at=utc_now() - timedelta(minutes=minutes))
+            update(UserSession).values(reauthenticated_at=func.now() - timedelta(minutes=minutes))
         )
 
 
