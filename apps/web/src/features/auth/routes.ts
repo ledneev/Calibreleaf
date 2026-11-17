@@ -2,8 +2,11 @@ import type { UnauthenticatedReason } from "api-client";
 import { matchRoutes, type RouteObject } from "react-router";
 import { SIGN_IN_PATH } from "@/shared/auth/paths";
 
+/** The invitation page: its token comes in the URL fragment, never in the path (re-review I2). */
+export const INVITE_PATH = "/invite";
+
 /** Routes reachable without a session (decision Д3: one list). */
-export const PUBLIC_ROUTES: readonly string[] = [SIGN_IN_PATH];
+export const PUBLIC_ROUTES: readonly string[] = [SIGN_IN_PATH, INVITE_PATH];
 
 // Which page a path opens is decided by react-router's own matching, not by comparing strings:
 // matchRoutes decodes each segment (so /%73ign-in is /sign-in), ignores case and a trailing

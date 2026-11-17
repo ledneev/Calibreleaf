@@ -39,6 +39,9 @@ export const MESSAGES = {
   organization_not_found:
     "This organization does not exist or you are not a member of it. Check the link or pick another organization.",
   page_not_found: "This page does not exist. Check the link or go back to your organizations.",
+  // An unknown, used, revoked or expired token look the same (the API answers 404 for all).
+  invitation_invalid:
+    "This invitation link is not valid any more. Open the original link again, or ask for a new invitation.",
 } as const satisfies Record<string, string>;
 
 /**
