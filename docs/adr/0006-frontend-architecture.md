@@ -236,7 +236,11 @@ Rules that came with it:
   no history entry; the preview is a direct call kept in component state, not a mutation, so the
   token is in no cache while the page is open; the mutations that carry the token or a password
   have `gcTime: 0` and are reset in their `mutate()` callbacks. The token never goes into a path
-  segment: react-router prints a malformed path in a warning.
+  segment: react-router prints a malformed path in a warning. The removal cleans the address bar and
+  this tab's history entry only: the browser's global history (and its sync) has already
+  recorded the link with its fragment when it was opened. That is accepted: the token is single
+  use and expires, and only a token of the shape the API issues is sent (security review INFO-5
+  and LOW-2 of PR-2b-2a).
 - No third-party scripts or network requests at runtime besides the API. The production build must
   contain no external URLs (checked in CI or at review).
 
