@@ -258,3 +258,18 @@ describe("removed from an organization (PR-2b-1 security review L2)", () => {
     expect(await within(screen.getByRole("main")).findByText("Beta")).toBeInTheDocument();
   });
 });
+
+describe("an answer for another organization (PR-2b-1 security review I4)", () => {
+  test("is not found, and nothing of it reaches the page", async () => {
+    sessionEndpoint([withOrgs(ACME, BETA)]);
+    // The API answers for Acme's id with Beta.
+    orgEndpoint({ [ACME.id]: [found(BETA)] });
+    renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+
+    expect(await screen.findByText(MESSAGES.organization_not_found)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
+    expect(within(screen.getByRole("main")).queryByText("Beta")).toBeNull();
+    // The shell does not offer the navigation of an organization it could not confirm.
+    expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+  });
+});

@@ -50,6 +50,10 @@ function Membership({ orgId }: { orgId: string }) {
     return <OrgLoading />;
   }
   if (org.data !== undefined) {
+    // The pages get only the organization the URL names: an answer for another id (a cache entry
+    // under the wrong key, a proxy mix-up) is not found, never shown under this address
+    // (PR-2b-1 security review I4).
+    if (org.data.id !== orgId) return <NotFoundPage kind="organization" />;
     return (
       <OrgContext value={org.data}>
         <Outlet />

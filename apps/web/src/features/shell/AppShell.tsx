@@ -48,7 +48,7 @@ function OrgNavigation() {
   const org = useGetOrganization(orgId ?? "", { query: { enabled: false } });
   // Hidden on 404 as the guard shows not found then; a failed 5xx refetch keeps the page (Р7).
   const notFound = org.error instanceof ApiError && org.error.status === 404;
-  if (!valid || org.data === undefined || notFound) return null;
+  if (!valid || org.data === undefined || org.data.id !== orgId || notFound) return null;
   return (
     <nav aria-label="Main" className="flex flex-col gap-0.5">
       <ShellLink to={`/orgs/${orgId}/projects`}>Projects</ShellLink>
