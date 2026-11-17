@@ -145,6 +145,18 @@ describe("the preview", () => {
   });
 
   test.each([
+    ["far too long", "a".repeat(2000)],
+    ["not the API's alphabet", "abc%3Cscript%3E"],
+  ])("a token of another shape (%s): not valid, nothing sent (LOW-2)", async (_name, token) => {
+    sessionEndpoint([unauthenticated]);
+    const preview = endpoint(getPreviewInvitationUrl(), [previewOk]);
+    renderRoutes(`/invite#token=${token}`, routes);
+    expect(await screen.findByText(MESSAGES.invitation_invalid)).toBeInTheDocument();
+    await settle();
+    expect(preview.calls()).toBe(0);
+  });
+
+  test.each([
     ["404 (unknown, used, revoked, expired)", status(404, "not_found")],
     ["422 (a token the API cannot take)", status(422, "validation_error")],
   ])("%s: not valid", async (_name, answer) => {
