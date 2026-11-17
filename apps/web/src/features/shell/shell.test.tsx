@@ -274,3 +274,21 @@ describe("sign-out answered 401 without an event, on a page of an organization",
     expect(queryClient.getQueryData([`/api/orgs/${ACME.id}`])).toBeUndefined();
   });
 });
+
+describe("sign-out from /account (PR-2b-1 security review L2)", () => {
+  test("asks GET /session no more than the guard and the sign-in page do", async () => {
+    const session = sessionEndpoint([
+      () => HttpResponse.json<SessionOut>({ ...sessionOf(USER_A, "tok-a"), organizations: [ACME] }),
+      unauthenticated,
+    ]);
+    server.use(http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })));
+    renderRoutes("/account", routes);
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+
+    await signOutFromMenu();
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    await settle();
+    expect(session.calls()).toBe(2);
+  });
+});

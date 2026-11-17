@@ -144,7 +144,8 @@ pages through `useOrg()` (`src/shared/org`), the one source of the role. In orde
 1. An id that is not a lower-case UUID (the form the API writes): not found, no request. Another
    spelling of the same id would make a second cache entry.
 2. `404`: not found, also when older data is cached (the user was removed meanwhile). A missing
-   organization and a foreign one look the same, as in the API.
+   organization and a foreign one look the same, as in the API. The session is invalidated, so
+   its list of organizations (used by `/` and the switcher) stops naming this one.
 3. `401` or another user: wait for the session guard.
 4. Data: the pages. A failed background refetch (5xx, network) keeps them, as in Р7.
 5. No data yet: loading; an error without data: an error with a retry.
@@ -161,7 +162,7 @@ Rules that came with it:
   query and asked once more.
 - `/` opens the first organization of `SessionOut.organizations` (the API sorts by name), but
   only when the session is not being fetched again, so a list from before leaving an organization
-  does not lead back into it. The switcher shows the same list.
+  or a 404 of one does not lead back into it. The switcher shows the same list.
 
 ### Code structure
 - Feature folders: `src/features/<feature>/{components,hooks,...}` plus `src/shared/` (ui kit,

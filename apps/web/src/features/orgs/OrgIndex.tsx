@@ -4,11 +4,14 @@ import { Spinner } from "@/shared/ui/spinner";
 
 /**
  * `/`: the first organization of the session (the API lists them by name), or an empty state.
- * Waits while the session is being fetched again, so a list from before leaving an organization
- * does not send the user back into it (plan review M6).
+ *
+ * Reads the session guard's query without fetching it (docs/frontend-rules.md) and waits while
+ * that query is being fetched again: after a 404 of an organization the membership guard asks
+ * for a fresh session, so a list that still names an organization the user was removed from
+ * does not lead straight back into it (plan review M6, PR-2b-1 security review L2).
  */
 export function OrgIndex() {
-  const session = useGetSession();
+  const session = useGetSession({ query: { enabled: false } });
   if (session.data === undefined || session.isFetching) {
     return (
       <div

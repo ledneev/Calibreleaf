@@ -233,3 +233,28 @@ describe("an unknown address", () => {
     },
   );
 });
+
+describe("removed from an organization (PR-2b-1 security review L2)", () => {
+  test("'Go to your organizations' does not lead back into it", async () => {
+    // Removed from Acme while its page was open. The session is less than 30 s old, so it is
+    // not stale; the server's list no longer has Acme.
+    sessionEndpoint([withOrgs(ACME, BETA), withOrgs(BETA)]);
+    orgEndpoint({
+      [ACME.id]: [found(ACME), status(404, "not_found")],
+      [BETA.id]: [found(BETA)],
+    });
+    const { address, queryClient } = renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: [`/api/orgs/${ACME.id}`] });
+    });
+    expect(await screen.findByText(MESSAGES.organization_not_found)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Go to your organizations" }));
+
+    await waitFor(() => {
+      expect(address()).toBe(`/orgs/${BETA.id}/projects`);
+    });
+    expect(await within(screen.getByRole("main")).findByText("Beta")).toBeInTheDocument();
+  });
+});

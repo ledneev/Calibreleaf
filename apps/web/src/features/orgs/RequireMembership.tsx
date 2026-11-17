@@ -1,4 +1,6 @@
-import { ApiError, IdentityChanged, useGetOrganization } from "api-client";
+import { useQueryClient } from "@tanstack/react-query";
+import { ApiError, getGetSessionQueryKey, IdentityChanged, useGetOrganization } from "api-client";
+import { useEffect } from "react";
 import { Outlet, useParams } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
 import { NotFoundPage } from "@/shared/layout/NotFoundPage";
@@ -31,8 +33,17 @@ function Membership({ orgId }: { orgId: string }) {
   // No placeholderData: the role of the previous organization must never show under this one.
   const org = useGetOrganization(orgId);
   const { error } = org;
+  const notFound = error instanceof ApiError && error.status === 404;
 
-  if (error instanceof ApiError && error.status === 404) {
+  // A 404 means the session's list of organizations may be out of date (the user was removed or
+  // left): ask for a fresh session, so "/" and the switcher stop naming this one (PR-2b-1
+  // security review L2). Invalidating removes nothing, so no observer rebuilds a query.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (notFound) void queryClient.invalidateQueries({ queryKey: getGetSessionQueryKey() });
+  }, [notFound, orgId, queryClient]);
+
+  if (notFound) {
     return <NotFoundPage kind="organization" />;
   }
   if ((error instanceof ApiError && error.status === 401) || error instanceof IdentityChanged) {
