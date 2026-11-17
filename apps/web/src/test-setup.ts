@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { focusManager } from "@tanstack/react-query";
 import { resetFetcherForTests } from "api-client/testing";
-import { clearSessionEnd } from "@/features/auth/session-end";
+import { clearSessionEnd } from "@/shared/auth/session-end";
 import { clearReauthWindow } from "@/shared/auth/reauth-deadline";
 import { server, startServer, takeUnhandledRequests } from "@/test/msw-server";
 

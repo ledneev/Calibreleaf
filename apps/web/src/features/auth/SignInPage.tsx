@@ -8,7 +8,7 @@ import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { sessionEndNotice } from "./notice";
 import { safeNext } from "./routes";
-import { clearSessionEnd, peekSessionEnd } from "./session-end";
+import { clearSessionEnd, peekSessionEnd } from "@/shared/auth/session-end";
 import { useSignIn } from "./use-sign-in";
 
 /** `/sign-in`, public. */

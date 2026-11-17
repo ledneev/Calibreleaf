@@ -10,7 +10,7 @@ import { server } from "@/test/msw-server";
 import { RequireSession } from "./RequireSession";
 import { SignInPage } from "./SignInPage";
 import { HomePage, ProjectsPage } from "./test-pages";
-import { peekSessionEnd, recordSessionEnd } from "./session-end";
+import { peekSessionEnd, recordSessionEnd } from "@/shared/auth/session-end";
 import {
   cacheMentionsUserA,
   ok,

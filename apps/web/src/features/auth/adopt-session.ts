@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { getGetSessionQueryKey, type SessionOut } from "api-client";
 import { recordReauthWindow } from "@/shared/auth/reauth-deadline";
-import { clearSessionEnd } from "./session-end";
+import { clearSessionEnd } from "@/shared/auth/session-end";
 
 /**
  * A new session from a sign-in response (`POST /api/auth/login`, and `accept-new` of an

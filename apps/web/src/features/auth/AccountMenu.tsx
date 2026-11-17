@@ -1,5 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
+import { SIGN_IN_PATH } from "@/shared/auth/paths";
+import { isSessionAlreadyGone } from "@/shared/auth/session-gone";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { cn } from "@/shared/lib/cn";
 import { ThemeMenuItems } from "@/shared/theme/ThemeSwitch";
@@ -12,7 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
-import { isSessionAlreadyGone, useSignOut } from "./use-sign-out";
+import { useSignOut } from "./use-sign-out";
 
 /**
  * The user at the foot of the sidebar: initials and e-mail (the e-mail is the accessible name,
@@ -22,7 +25,12 @@ import { isSessionAlreadyGone, useSignOut } from "./use-sign-out";
 export function AccountMenu() {
   const session = useSessionData();
   const navigate = useNavigate();
-  const { signOut, isPending, isError, error } = useSignOut();
+  const queryClient = useQueryClient();
+  // The user chose to leave: nothing of theirs stays, sign-in without a notice.
+  const { signOut, isPending, isError, error } = useSignOut(() => {
+    queryClient.clear();
+    void navigate(SIGN_IN_PATH, { replace: true });
+  });
   const email = session?.user.email ?? "";
   const showError = isError && !isSessionAlreadyGone(error);
 

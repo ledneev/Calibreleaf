@@ -1,7 +1,6 @@
 import type { UnauthenticatedReason } from "api-client";
 import { matchRoutes, type RouteObject } from "react-router";
-
-export const SIGN_IN_PATH = "/sign-in";
+import { SIGN_IN_PATH } from "@/shared/auth/paths";
 
 /** Routes reachable without a session (decision Д3: one list). */
 export const PUBLIC_ROUTES: readonly string[] = [SIGN_IN_PATH];
