@@ -1,6 +1,6 @@
 # ADR-0006: Frontend architecture
 
-Status: proposed (the human accepts)
+Status: accepted (2026-11-17)
 Date: 2026-11-15
 
 ## Context
@@ -175,8 +175,8 @@ Rules that came with it:
 - `src/router.tsx` composes the features. The app shell (`src/features/shell`) gets the controls
   of other features (organization switcher, account menu) as props from there, so no feature
   imports another (decision Р-2b-5). The shell is a layout above the membership guard: `full`
-  under `/orgs/:orgId` (navigation only once the membership is confirmed), `reduced` on `/`,
-  `/account` and unknown addresses. It owns `<main>`; pages render sections.
+  under `/orgs/:orgId` (navigation only once the membership is confirmed, decision Р-2b-9),
+  `reduced` on `/`, `/account` and unknown addresses. It owns `<main>`; pages render sections.
 
 ### Design system
 - Tokens are CSS variables with shadcn/ui names plus `primary-subtle`, `primary-text`,
@@ -260,6 +260,14 @@ Rules that came with it:
 - Real-time updates for run progress: polling or SSE (open, stage 2).
 
 Resolved on 2026-11-16: the user-facing theme switch lives in the app shell (step e, PR-2b).
+
+Accepted by the human on 2026-11-17, with two decisions the agent had taken in PR-2b-1 on its own
+recommendation and the human confirmed:
+- Р-2b-9: the shell shows the navigation of an organization only once the membership guard has
+  confirmed the membership (the same `GET /api/orgs/{orgId}`, no request of its own).
+- Р-2b-10: a sign-out `401` the wrapper did not report is left to the session guard: the cache
+  is emptied without removing observed queries and the session query is reset, so the guard asks
+  `GET /session` and goes to sign-in with `next` ("The route guard").
 
 ## Options considered
 - Redux Toolkit or Zustand as the main store: rejected, server state dominates and the cache
