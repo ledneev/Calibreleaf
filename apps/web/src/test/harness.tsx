@@ -2,8 +2,12 @@ import { focusManager, type QueryClient, QueryClientProvider } from "@tanstack/r
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  getGetLimitsUrl,
   getGetSessionUrl,
+  getListSessionsUrl,
+  type LimitsOut,
   onUnauthenticated,
+  type SessionInfo,
   type SessionOut,
   type UnauthenticatedReason,
 } from "api-client";
@@ -132,4 +136,31 @@ export async function settle(): Promise<void> {
 export async function signOutFromMenu(): Promise<void> {
   await userEvent.click(await screen.findByRole("button", { name: /^Account: / }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+}
+
+/**
+ * `GET /api/limits` as the account page reads it: only the password policy (the server's
+ * numbers, security/passwords.py). Other fields are not read by the pages that use this.
+ */
+export const LIMITS = {
+  password: { min_length: 12, max_length: 128 },
+} as unknown as LimitsOut;
+
+/** The account page's own requests: this tab's one session, and the limits. */
+export function accountPageEndpoints() {
+  server.use(
+    http.get(getGetLimitsUrl(), () => HttpResponse.json(LIMITS)),
+    http.get(getListSessionsUrl(), () =>
+      HttpResponse.json<SessionInfo[]>([
+        {
+          id: "5e550000-0000-4000-8000-000000000001",
+          created_at: "2026-11-17T00:00:00Z",
+          last_seen_at: "2026-11-17T00:00:00Z",
+          user_agent: "Firefox",
+          ip: "192.0.2.1",
+          current: true,
+        },
+      ]),
+    ),
+  );
 }

@@ -158,3 +158,47 @@ export function invitationErrorMessage(action: "create" | "revoke", error: unkno
 export function invitationOriginWarning(origin: string): string {
   return `This link points to ${origin}, not to this site. It may not open for the invitee: ask whoever runs BenchPress to check BENCHPRESS_ALLOWED_ORIGIN.`;
 }
+
+/**
+ * Codes the account requests can answer (routers/auth.py: change_password, revoke_session,
+ * revoke_other_sessions; services/auth.py change_password; the session, CSRF and re-authentication
+ * dependencies; the Fetch Metadata middleware). None of them answers `forbidden`.
+ */
+export const PASSWORD_CHANGE_CODES = [
+  "weak_password",
+  "validation_error",
+  "reauthentication_required",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+  "hashing_busy",
+] as const;
+export const SESSION_REVOKE_CODES = [
+  "not_found",
+  "validation_error",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+export const SESSION_REVOKE_OTHERS_CODES = [
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+
+export const ACCOUNT_MESSAGES = {
+  // A session of someone else is a 404 too, but the page lists only the user's own.
+  session_not_found: "This session has already ended.",
+  passwords_differ: "The passwords do not match.",
+  password_changed: "Password changed. Your other sessions were signed out.",
+} as const satisfies Record<string, string>;
+
+export function accountErrorMessage(
+  action: "password" | "revoke" | "revoke_others",
+  error: unknown,
+): string {
+  if (action === "revoke" && error instanceof ApiError && error.code === "not_found") {
+    return ACCOUNT_MESSAGES.session_not_found;
+  }
+  return errorMessage(error);
+}

@@ -15,6 +15,7 @@ import { routes } from "@/router";
 import { MESSAGES } from "@/shared/api/errors";
 import { THEME_STORAGE_KEY } from "@/shared/theme/theme";
 import {
+  accountPageEndpoints,
   renderRoutes,
   sessionEndpoint,
   sessionOf,
@@ -36,6 +37,11 @@ const BETA: MyOrganization = {
   name: "Beta",
   role: "member",
 };
+
+beforeEach(() => {
+  // The account page (/account) asks for its sessions and the limits.
+  accountPageEndpoints();
+});
 
 function signedIn(...organizations: MyOrganization[]) {
   sessionEndpoint([
