@@ -9,7 +9,8 @@ export const PUBLIC_ROUTES: readonly string[] = [SIGN_IN_PATH];
 // Which page a path opens is decided by react-router's own matching, not by comparing strings:
 // matchRoutes decodes each segment (so /%73ign-in is /sign-in), ignores case and a trailing
 // slash, and leaves a malformed encoding as it is with a warning instead of throwing. The router
-// renders the page with the same function, so the two cannot disagree (security review F2).
+// renders the page with the same function (security review F2); src/router.test.tsx checks
+// that both helpers agree with the real route tree (re-review L1).
 const PUBLIC_ROUTE_TABLE: RouteObject[] = PUBLIC_ROUTES.map((path) => ({ path }));
 const SIGN_IN_ROUTE_TABLE: RouteObject[] = [{ path: SIGN_IN_PATH }];
 
@@ -17,7 +18,7 @@ export function isPublicPath(pathname: string): boolean {
   return matchRoutes(PUBLIC_ROUTE_TABLE, pathname) !== null;
 }
 
-function isSignInPath(pathname: string): boolean {
+export function isSignInPath(pathname: string): boolean {
   return matchRoutes(SIGN_IN_ROUTE_TABLE, pathname) !== null;
 }
 
@@ -27,6 +28,7 @@ function isSignInPath(pathname: string): boolean {
  * `//evil.example`, `/\evil.example`, `/.//evil.example` and `javascript:` all end at `/`.
  * The result is the normalized `pathname + search`, never the raw string; the hash is dropped.
  * Any form of `/sign-in` the router would open also ends at `/`.
+ * Never decode the result: `%2F` and `%5C` stay encoded, and decoding them may yield `//host`.
  */
 export function safeNext(next: string | null, origin: string): string {
   if (!next) return "/";

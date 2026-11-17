@@ -1,5 +1,6 @@
 import { focusManager, type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {
   getGetSessionUrl,
   onUnauthenticated,
@@ -9,13 +10,11 @@ import {
 import { http, HttpResponse } from "msw/http";
 import { StrictMode } from "react";
 import { createMemoryRouter, type RouteObject, RouterProvider } from "react-router";
-import { appRoutes } from "@/router";
 import { createQueryClient } from "@/shared/api/query-client";
 import { server } from "@/test/msw-server";
-import { HomePage, ProjectsPage } from "./test-pages";
 
-// The real route tree (root layout with SessionEvents, /sign-in, RequireSession) with test pages
-// that read the session through the generated hook, as real pages will (Д1).
+// Helpers for tests that render a route tree with the real query client and MSW: sessions,
+// users, navigation records and cache inspection. Feature harnesses add their own pages.
 
 export const USER_A = { id: "aaaaaaaa-0000-0000-0000-000000000001", email: "alice@example.com" };
 export const USER_B = { id: "bbbbbbbb-0000-0000-0000-000000000002", email: "bob@example.com" };
@@ -47,14 +46,9 @@ export function sessionEndpoint(responses: (() => Response)[]) {
   return { calls: () => calls };
 }
 
-export const testPages: RouteObject[] = [
-  { path: "/", Component: HomePage },
-  { path: "/projects", Component: ProjectsPage },
-];
-
 export function renderRoutes(
   path: string,
-  tree: RouteObject[] = appRoutes(testPages),
+  tree: RouteObject[],
   { strict = false }: { strict?: boolean } = {},
 ) {
   const queryClient = createQueryClient();
@@ -132,4 +126,10 @@ export function returnToTabLater(): void {
 /** Lets pending requests and renders settle, to check that nothing else happens. */
 export async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
+/** Signs out the way a user does: the account menu at the foot of the sidebar, then Sign out. */
+export async function signOutFromMenu(): Promise<void> {
+  await userEvent.click(await screen.findByRole("button", { name: /^Account: / }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
 }

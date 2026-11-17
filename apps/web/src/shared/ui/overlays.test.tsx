@@ -15,6 +15,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./dropdown-menu";
@@ -190,6 +193,83 @@ describe("DropdownMenu", () => {
     );
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+});
+
+function ChoiceMenu() {
+  const [choice, setChoice] = useState("system");
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="secondary">Account</Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>Account settings</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>Theme</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={choice} onValueChange={setChoice}>
+            <DropdownMenuRadioItem value="system">System</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <p>choice: {choice}</p>
+    </>
+  );
+}
+
+describe("DropdownMenu radio items", () => {
+  test("the group's value is the one checked item, marked by a glyph", async () => {
+    const user = userEvent.setup();
+    render(<ChoiceMenu />);
+    await user.click(screen.getByRole("button", { name: "Account" }));
+
+    const system = screen.getByRole("menuitemradio", { name: "System" });
+    expect(system).toHaveAttribute("aria-checked", "true");
+    expect(system).toHaveTextContent("✓");
+    for (const name of ["Light", "Dark"]) {
+      const item = screen.getByRole("menuitemradio", { name });
+      expect(item).toHaveAttribute("aria-checked", "false");
+      expect(item).not.toHaveTextContent("✓");
+    }
+    expect(screen.getByText("Theme")).toBeInTheDocument();
+  });
+
+  test("arrows reach radio items after plain ones; Enter selects, closes, returns focus", async () => {
+    const user = userEvent.setup();
+    render(<ChoiceMenu />);
+    const trigger = screen.getByRole("button", { name: "Account" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.getByRole("menuitem", { name: "Account settings" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(screen.getByRole("menuitemradio", { name: "Dark" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByText("choice: dark")).toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    expect(screen.getByRole("menuitemradio", { name: "Dark" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  });
+
+  test("Escape closes without changing the choice", async () => {
+    const user = userEvent.setup();
+    render(<ChoiceMenu />);
+    const trigger = screen.getByRole("button", { name: "Account" });
+    await user.click(trigger);
+    await user.keyboard("{ArrowDown}");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByText("choice: system")).toBeInTheDocument();
     expect(trigger).toHaveFocus();
   });
 });

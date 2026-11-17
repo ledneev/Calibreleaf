@@ -15,6 +15,11 @@ describe("safeNext", () => {
     ["/.//evil.example", "/"],
     ["/..//evil.example", "/"],
     ["/%2e//evil.example", "/"],
+    // Encoded dots are dot segments for URL too (re-review I3).
+    ["/%2E//evil.example", "/"],
+    ["/%2e%2e//evil.example", "/"],
+    // ".%2F" is one segment, not a dot segment: an ordinary path on this origin.
+    ["/.%2F/evil.example", "/.%2F/evil.example"],
     ["/x/..//evil.example", "/"],
     [`/.${BACKSLASH}/evil.example`, "/"],
     // An encoded backslash stays encoded: a path on this origin, like %2F above.
@@ -66,11 +71,12 @@ describe("isPublicPath", () => {
   });
 
   it("a malformed encoding is not public and throws nothing", () => {
-    // react-router warns and matches the raw path.
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // react-router matches the raw path. Whether it also warns is its own business (re-review
+    // I3): the warning is only silenced here, not expected. It prints the path, so no secret may
+    // ever sit in a path segment (re-review I2; /invite takes its token from the fragment).
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect(isPublicPath("/%E0%A4%A")).toBe(false);
     expect(safeNext("/%E0%A4%A", ORIGIN)).toBe("/%E0%A4%A");
-    expect(warn).toHaveBeenCalled();
   });
 });
 

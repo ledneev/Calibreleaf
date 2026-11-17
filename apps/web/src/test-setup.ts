@@ -16,6 +16,9 @@ afterEach(() => {
   clearSessionEnd();
   clearReauthWindow();
   focusManager.setFocused(undefined);
+  // The theme choice lives in localStorage and on <html>, both shared by every test of a file.
+  localStorage.clear();
+  delete document.documentElement.dataset.theme;
   const unhandled = takeUnhandledRequests();
   if (unhandled.length > 0) {
     throw new Error(`Requests without an MSW handler: ${unhandled.join(", ")}`);

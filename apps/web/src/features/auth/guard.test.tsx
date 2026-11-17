@@ -161,22 +161,26 @@ describe("session ends while a page is open", () => {
 });
 
 describe("events on a public route", () => {
-  test("clear the cache but record no reason", async () => {
-    // A token is held (A signed in), then the sign-in page's own request finds the session gone.
-    sessionEndpoint([ok(USER_A, "tok-a"), unauthenticated]);
-    await getSession();
-    const events = recordEvents();
-    const { address, queryClient } = renderRoutes("/sign-in");
-    seedForeignQuery(queryClient);
+  // "/%73ign-in" is the sign-in page for the router too (re-review I3 of PR-2a-2).
+  test.each(["/sign-in", "/%73ign-in"])(
+    "on %s: clear the cache but record no reason",
+    async (path) => {
+      // A token is held (A signed in), then the sign-in page's own request finds the session gone.
+      sessionEndpoint([ok(USER_A, "tok-a"), unauthenticated]);
+      await getSession();
+      const events = recordEvents();
+      const { address, queryClient } = renderRoutes(path);
+      seedForeignQuery(queryClient);
 
-    await waitFor(() => {
-      expect(events).toEqual(["session_expired"]);
-    });
-    expect(cacheMentionsUserA(queryClient)).toEqual([]);
-    expect(peekSessionEnd()).toBeNull();
-    await settle();
-    expect(address()).toBe("/sign-in");
-  });
+      await waitFor(() => {
+        expect(events).toEqual(["session_expired"]);
+      });
+      expect(cacheMentionsUserA(queryClient)).toEqual([]);
+      expect(peekSessionEnd()).toBeNull();
+      await settle();
+      expect(address()).toBe(path);
+    },
+  );
 });
 
 describe("session errors", () => {

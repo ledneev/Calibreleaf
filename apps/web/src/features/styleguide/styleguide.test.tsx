@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { routes } from "@/router";
+import { THEME_STORAGE_KEY } from "@/shared/theme/theme";
 import { COVERED_UI } from "./coverage";
 import { StyleguidePage } from "./StyleguidePage";
 
@@ -38,7 +39,7 @@ test("it shows every section and every contrast pair passes", () => {
   expect(within(contrast).getAllByText("Pass").length).toBeGreaterThan(60);
 });
 
-test("the theme switch sets data-theme and leaving restores the system theme", async () => {
+test("the theme switch sets data-theme, stores the choice and keeps it after leaving", async () => {
   const user = userEvent.setup();
   const { unmount } = render(<StyleguidePage />);
   const themes = screen.getByRole("radiogroup", { name: "Theme" });
@@ -48,7 +49,9 @@ test("the theme switch sets data-theme and leaving restores the system theme", a
   expect(document.documentElement.dataset.theme).toBeUndefined();
   await user.click(within(themes).getByRole("radio", { name: "Light" }));
   unmount();
-  expect(document.documentElement.dataset.theme).toBeUndefined();
+  // Same choice as the account menu: leaving the page must not drop it (plan review L8).
+  expect(document.documentElement.dataset.theme).toBe("light");
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
 });
 
 test("the delete button stays disabled until the slug is typed", async () => {

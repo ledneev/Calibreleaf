@@ -20,6 +20,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
@@ -47,6 +50,7 @@ function StatePicker({ value, onChange }: { value: State; onChange: (s: State) =
 }
 
 export function Menus() {
+  const [choice, setChoice] = useState("system");
   return (
     <Section title="Menu">
       <DropdownMenu>
@@ -60,6 +64,23 @@ export function Menus() {
           <DropdownMenuItem>Export CSV</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem destructive>Delete project…</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="secondary" className="self-start">
+            With a choice ▾
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuItem>Account</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>Theme</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={choice} onValueChange={setChoice}>
+            <DropdownMenuRadioItem value="system">System</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
     </Section>

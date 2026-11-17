@@ -123,6 +123,48 @@ until then), otherwise the current location (decision Р9). In order:
 `next` is resolved with `URL` against the page origin; only a same-origin path other than
 `/sign-in` is kept, as `pathname + search` without the hash.
 
+Sign-out goes to `/sign-in` itself after a `204` (the user chose to leave, no notice). A `401`
+the wrapper reported is left to the guard. A `401` it did not report (no token held, as after
+this tab revoked its own session, or an older generation) empties the cache without removing
+anything a mounted page observes: unobserved queries are removed, observed ones are reset
+(their data is gone, nothing is fetched, the cache drops them after the page unmounts). Then the
+session query is reset: that notifies the guard, which asks `GET /session`, gets `401` and goes
+to sign-in with `next` (decision Р-2b-10). `clear()` alone notifies no observer, so the guard
+would not render again. The sign-out callbacks are given to `mutate()`, so a
+screen that must stay (the invitation page) can sign out without leaving.
+
+An unknown address is a `*` route under `RequireSession`: a guest goes to sign-in with `next`,
+a signed-in user sees "not found" in the shell (decision Р-2b-7).
+
+### The organization guard
+`apps/web/src/features/orgs/RequireMembership.tsx`, a layout route over every page of
+`/orgs/:orgId`; `src/router.test.tsx` checks that every page with `:orgId` is under it. The
+organization and the user's role come from `GET /api/orgs/{orgId}` (decision Р-2b-2) and reach the
+pages through `useOrg()` (`src/shared/org`), the one source of the role. In order:
+1. An id that is not a lower-case UUID (the form the API writes): not found, no request. Another
+   spelling of the same id would make a second cache entry.
+2. `404`: not found, also when older data is cached (the user was removed meanwhile). A missing
+   organization and a foreign one look the same, as in the API. The session is invalidated, so
+   its list of organizations (used by `/` and the switcher) stops naming this one.
+3. `401` or another user: wait for the session guard.
+4. Data: the pages. A failed background refetch (5xx, network) keeps them, as in Р7.
+5. No data yet: loading; an error without data: an error with a retry.
+No `placeholderData`: the previous organization's role never shows under the next one's URL.
+
+Rules that came with it:
+- Nothing removes a query that a mounted component observes: the observer is not notified, and
+  its next render rebuilds the query and asks again (with a 404 that is a loop). Queries of an
+  organization are removed only after its pages are gone.
+- The shell's controls (the organization switcher, the navigation, the account menu) read the
+  guards' data with `enabled: false` (`src/shared/auth/use-session-data.ts`): they stay on screen
+  during a sign-out, and a fetching observer that re-renders after `clear()`, while the old page
+  is still on screen during the transition, rebuilt the session query and asked once more.
+- `/` opens the first organization of `SessionOut.organizations` (the API sorts by name). It
+  subscribes to the session query, so the library fetches it again on mount when it is older
+  than its stale time, and follows nothing while a fetch runs: a list from before leaving an
+  organization, or from before a removal, does not lead back into it. A fresh session is used as
+  it is (no request). The switcher shows the same list.
+
 ### Code structure
 - Feature folders: `src/features/<feature>/{components,hooks,...}` plus `src/shared/` (ui kit,
   lib, layout). A feature never imports another feature directly; shared code goes to `shared`.
@@ -130,6 +172,11 @@ until then), otherwise the current location (decision Р9). In order:
 - Business logic lives in hooks and plain functions; components mostly render.
 - Routing with react-router. Route guards for authentication and organization membership; error
   boundaries per route; code splitting per route when bundles grow.
+- `src/router.tsx` composes the features. The app shell (`src/features/shell`) gets the controls
+  of other features (organization switcher, account menu) as props from there, so no feature
+  imports another (decision Р-2b-5). The shell is a layout above the membership guard: `full`
+  under `/orgs/:orgId` (navigation only once the membership is confirmed), `reduced` on `/`,
+  `/account` and unknown addresses. It owns `<main>`; pages render sections.
 
 ### Design system
 - Tokens are CSS variables with shadcn/ui names plus `primary-subtle`, `primary-text`,
@@ -144,7 +191,14 @@ until then), otherwise the current location (decision Р9). In order:
 - Radius 4px for controls, 6px for cards and dialogs, 1px hairline borders, shadows only on
   popovers, menus and dialogs. Compact density (8px cell padding) only for now.
 - Theme: follows the system preference by default; `data-theme` on `<html>` overrides it. No
-  inline scripts (CSP). The user-facing theme switch lives in the app shell (step e, PR-2b).
+  inline scripts (CSP). The user-facing theme switch is in the account menu of the app shell.
+  The choice (System, Light, Dark) is kept in `localStorage` as a convenience of one browser
+  (`src/shared/theme`). System sets no attribute: `color-scheme: light dark` and `light-dark()`
+  follow a change of the OS theme without JS. `public/theme-init.js`, a classic blocking script
+  in `<head>` before any stylesheet, applies the stored choice before the first paint; its key
+  and values repeat `theme.ts` and a test checks that they agree. The web `build` runs
+  `scripts/check-dist-head.mjs`, which fails unless `dist/index.html` still loads it that way.
+  The file is served without a content hash: its caching is for the deployment ADR.
 - Components are written by hand following shadcn/ui patterns on top of Radix primitives. The
   shadcn CLI is not used: it downloads and runs code and rewrites configuration.
 - A contrast test parses `tokens.css` and checks every text pair at 4.5:1 and non-text pairs

@@ -48,7 +48,8 @@ product decision, the product decision wins.
 | Re-authentication "You won't be asked again for 10 min" | Window comes from the API; today 15 minutes (`reauthentication_window`). TODO until exposed | ADR-0006 |
 | User's full name on the invitation form and in the sidebar | Users are identified by e-mail; avatars use initials of the e-mail local part | ADR-0006 |
 | Density switch (compact / comfortable) | Compact only | ADR-0006 |
-| Theme switch in the page header | Follows the system; `data-theme` on `<html>` overrides; the user-facing switch lives in the app shell (step e, PR-2b) | ADR-0006 |
+| Theme switch in the page header | Follows the system; `data-theme` on `<html>` overrides; the switch (System, Light, Dark) is in the account menu at the foot of the sidebar | ADR-0006 |
+| Sidebar: Projects, Datasets, Models and keys, Members, Settings; the user's full name and role at the foot | Projects and Members only; the foot shows initials and e-mail and opens the account menu | ADR-0006, step e plan |
 | `--canvas` (backdrop behind the artboards) | Not a product token; pages use `--background` | design tool only |
 | Dark popover shadow `0 12px 32px`, `0 2px 6px` | One geometry for both themes (`0 10px 30px`, `0 2px 6px`), only the shadow colors differ per theme, so every token is a single `light-dark()` | `tokens.css` |
 
