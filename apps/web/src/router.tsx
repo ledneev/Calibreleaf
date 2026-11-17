@@ -1,9 +1,8 @@
 import { Navigate, type RouteObject } from "react-router";
 import { AccountPage } from "@/features/account/AccountPage";
 import { RequireSession } from "@/features/auth/RequireSession";
-import { SIGN_IN_PATH } from "@/shared/auth/paths";
+import { INVITE_PATH, SIGN_IN_PATH } from "@/shared/auth/paths";
 import { InvitePage } from "@/features/auth/invite/InvitePage";
-import { INVITE_PATH } from "@/features/auth/routes";
 import { SignInPage } from "@/features/auth/SignInPage";
 import { AccountMenu } from "@/features/auth/AccountMenu";
 import { OrgIndex } from "@/features/orgs/OrgIndex";

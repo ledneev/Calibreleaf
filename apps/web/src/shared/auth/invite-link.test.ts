@@ -1,4 +1,4 @@
-import { tokenFromHash } from "./invite-token";
+import { tokenFromHash } from "./invite-link";
 
 const longest = "a".repeat(128);
 
