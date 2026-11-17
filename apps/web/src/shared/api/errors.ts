@@ -95,3 +95,57 @@ export function errorMessage(error: unknown): string {
   if (error instanceof TypeError) return MESSAGES.network;
   return MESSAGES.unknown;
 }
+
+/**
+ * Codes each invitation request can answer (routers/invitations.py, services/invitations.py,
+ * the auth and CSRF dependencies, the Fetch Metadata middleware). `reauthentication_required`
+ * is handled by the fetch wrapper (the dialog, then a repeat); its cancellation is
+ * ReauthenticationCancelled.
+ */
+export const INVITATION_CREATE_CODES = [
+  "already_member",
+  "forbidden",
+  "not_found",
+  "validation_error",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+  "reauthentication_required",
+] as const;
+export const INVITATION_REVOKE_CODES = [
+  "forbidden",
+  "not_found",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+
+/** Texts where the general one would mislead in the invitation context. */
+export const INVITATION_MESSAGES = {
+  create_forbidden:
+    "Your role cannot invite with this role, or replace a pending invitation with a higher role.",
+  revoke_forbidden: "Your role cannot revoke this invitation.",
+  revoke_not_found:
+    "This invitation is no longer pending: it was accepted, revoked or has expired.",
+  // No answer at all: the server may have created the invitation, but its link is unknown.
+  unconfirmed:
+    "We could not confirm that the invitation was created. Check the list below; if it is there, revoke it and invite again.",
+  // The answer came, but its link is not a link the invitation page would accept.
+  unreadable_link:
+    "The invitation was created, but its link could not be read. Revoke it in the list below and invite again.",
+} as const satisfies Record<string, string>;
+
+export function invitationErrorMessage(action: "create" | "revoke", error: unknown): string {
+  if (error instanceof TypeError) {
+    return action === "create" ? INVITATION_MESSAGES.unconfirmed : MESSAGES.network;
+  }
+  if (error instanceof ApiError) {
+    if (action === "create" && error.code === "forbidden")
+      return INVITATION_MESSAGES.create_forbidden;
+    if (action === "revoke" && error.code === "forbidden")
+      return INVITATION_MESSAGES.revoke_forbidden;
+    if (action === "revoke" && error.code === "not_found")
+      return INVITATION_MESSAGES.revoke_not_found;
+  }
+  return errorMessage(error);
+}

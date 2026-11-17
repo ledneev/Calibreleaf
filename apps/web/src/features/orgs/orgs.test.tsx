@@ -45,6 +45,7 @@ function orgEndpoint(answers: Record<string, (() => Response)[]>) {
   server.use(
     // The members page lists the members of the organization it opens.
     http.get("/api/orgs/:orgId/members", () => HttpResponse.json([])),
+    http.get("/api/orgs/:orgId/invitations", () => HttpResponse.json([])),
     http.get("/api/orgs/:orgId", ({ params }) => {
       const id = String(params.orgId);
       calls.push(id);

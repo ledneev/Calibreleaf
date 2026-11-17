@@ -26,6 +26,16 @@ export function rowActions(actor: Role, target: Role, isSelf: boolean): RowActio
   };
 }
 
+/** Roles one may invite with: none above one's own (services/invitations.py _check_can_grant). */
+export function invitableRoles(actor: Role): Role[] {
+  return RANK[actor] < RANK.admin ? [] : ROLES.filter((role) => RANK[role] <= RANK[actor]);
+}
+
+/** A pending invitation one may revoke: its role is not above one's own (invitations.py revoke). */
+export function canRevoke(actor: Role, invited: Role): boolean {
+  return RANK[actor] >= RANK.admin && RANK[invited] <= RANK[actor];
+}
+
 export const ROLE_LABEL: Record<Role, string> = {
   owner: "Owner",
   admin: "Admin",

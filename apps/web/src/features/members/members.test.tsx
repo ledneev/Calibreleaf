@@ -86,6 +86,7 @@ function setup({
     http.get("/api/auth/session", ({ request }) => session.next(request)),
     http.get(`/api/orgs/${ORG_ID}`, ({ request }) => org.next(request)),
     http.get(`/api/orgs/${ORG_ID}/members`, ({ request }) => list.next(request)),
+    http.get(`/api/orgs/${ORG_ID}/invitations`, () => HttpResponse.json([])),
     http.patch(`/api/orgs/${ORG_ID}/members/:userId`, ({ request }) => changes.next(request)),
     http.delete(`/api/orgs/${ORG_ID}/members/:userId`, ({ request }) => removals.next(request)),
     http.post(`/api/orgs/${ORG_ID}/leave`, ({ request }) => leaves.next(request)),

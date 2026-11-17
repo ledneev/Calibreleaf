@@ -2,6 +2,10 @@ import { ApiError, IdentityChanged, ReauthenticationCancelled } from "api-client
 import codesFile from "../../../../../packages/api-client/error-codes.json?raw";
 import {
   errorMessage,
+  INVITATION_CREATE_CODES,
+  INVITATION_MESSAGES,
+  INVITATION_REVOKE_CODES,
+  invitationErrorMessage,
   MESSAGES,
   messageForCode,
   retryAfterText,
@@ -98,5 +102,43 @@ describe("weak_password by reason", () => {
   it("a reason on another code changes nothing", () => {
     const other = new ApiError({ status: 422, code: "invalid_dataset", reason: "too_short" });
     expect(errorMessage(other)).toBe(MESSAGES.invalid_dataset);
+  });
+});
+
+describe("invitation errors (none falls through to the generic text)", () => {
+  it.each(INVITATION_CREATE_CODES)("create: %s", (code) => {
+    const text = invitationErrorMessage("create", apiError(403, code));
+    expect(text).not.toBe(MESSAGES.unknown);
+    expect(text).not.toMatch(/\d/);
+  });
+
+  it.each(INVITATION_REVOKE_CODES)("revoke: %s", (code) => {
+    const text = invitationErrorMessage("revoke", apiError(403, code));
+    expect(text).not.toBe(MESSAGES.unknown);
+  });
+
+  it("the context texts where the general one would mislead", () => {
+    expect(invitationErrorMessage("create", apiError(403, "forbidden"))).toBe(
+      INVITATION_MESSAGES.create_forbidden,
+    );
+    expect(invitationErrorMessage("revoke", apiError(403, "forbidden"))).toBe(
+      INVITATION_MESSAGES.revoke_forbidden,
+    );
+    expect(invitationErrorMessage("revoke", apiError(404, "not_found"))).toBe(
+      INVITATION_MESSAGES.revoke_not_found,
+    );
+    expect(invitationErrorMessage("create", new TypeError("Failed to fetch"))).toBe(
+      INVITATION_MESSAGES.unconfirmed,
+    );
+    expect(invitationErrorMessage("create", new ReauthenticationCancelled())).toBe(
+      MESSAGES.reauthentication_cancelled,
+    );
+  });
+
+  it("the code lists only hold codes the API knows (error-codes.json) or the client's own", () => {
+    const known = new Set([...codes, "validation_error"]);
+    for (const code of [...INVITATION_CREATE_CODES, ...INVITATION_REVOKE_CODES]) {
+      expect(known.has(code)).toBe(true);
+    }
   });
 });

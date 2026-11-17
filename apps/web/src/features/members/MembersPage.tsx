@@ -40,6 +40,7 @@ import {
 import { blockOpeningWhile } from "@/shared/ui/menu-trigger";
 import { Spinner } from "@/shared/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
+import { InvitationsSection } from "./InvitationsSection";
 import { ROLE_LABEL, rowActions } from "./permissions";
 
 /** The server refused because what the page showed is out of date (Р-2b-13, I2, M2, M3). */
@@ -66,6 +67,8 @@ export function MembersPage() {
   const leave = useLeaveOrganization<unknown>({ mutation: { gcTime: 0 } });
 
   const [pageError, setPageError] = useState<unknown>(null);
+  // A refused invitation action: kept here, the invitations section may vanish with the role.
+  const [invitationNotice, setInvitationNotice] = useState<string | null>(null);
   const [removing, setRemoving] = useState<MemberOut | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [dialogError, setDialogError] = useState<unknown>(null);
@@ -175,6 +178,7 @@ export function MembersPage() {
         </Button>
       </div>
       {pageError !== null && <Alert variant="destructive">{errorMessage(pageError)}</Alert>}
+      {invitationNotice !== null && <Alert variant="destructive">{invitationNotice}</Alert>}
       <MembersTable
         state={members}
         actorRole={org.role}
@@ -186,6 +190,8 @@ export function MembersPage() {
           setRemoving(member);
         }}
       />
+
+      <InvitationsSection onRefused={setInvitationNotice} />
 
       <AlertDialog
         open={removing !== null || leaving}

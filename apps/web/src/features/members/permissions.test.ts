@@ -1,5 +1,5 @@
 import type { Role } from "api-client";
-import { rowActions } from "./permissions";
+import { canRevoke, invitableRoles, rowActions } from "./permissions";
 
 // The server's matrix (services/members.py), row by row.
 test.each<[Role, Role, boolean, Role[], boolean]>([
@@ -17,4 +17,22 @@ test.each<[Role, Role, boolean, Role[], boolean]>([
   ["admin", "admin", true, [], false],
 ])("%s acting on %s (self: %s)", (actor, target, self, roles, canRemove) => {
   expect(rowActions(actor, target, self)).toEqual({ roles, canRemove });
+});
+
+test.each<[Role, Role[]]>([
+  ["owner", ["owner", "admin", "member"]],
+  ["admin", ["admin", "member"]],
+  ["member", []],
+])("%s may invite as %j", (actor, roles) => {
+  expect(invitableRoles(actor)).toEqual(roles);
+});
+
+test.each<[Role, Role, boolean]>([
+  ["owner", "owner", true],
+  ["admin", "owner", false],
+  ["admin", "admin", true],
+  ["admin", "member", true],
+  ["member", "member", false],
+])("%s may revoke a %s invitation: %s", (actor, invited, ok) => {
+  expect(canRevoke(actor, invited)).toBe(ok);
 });
