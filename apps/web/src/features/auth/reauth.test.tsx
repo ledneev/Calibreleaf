@@ -2,13 +2,20 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  createProject,
   getCreateProjectUrl,
   getGetSessionQueryKey,
   getListSessionsUrl,
   getLoginUrl,
+  getLogoutUrl,
   getReauthenticateUrl,
+  getRevokeSessionUrl,
   getSession,
   listSessions,
+  login,
+  logout,
+  revokeSession,
+  type SessionInfo,
   setReauthenticationHandler,
 } from "api-client";
 import { http, HttpResponse } from "msw/http";
@@ -448,5 +455,147 @@ describe("the dialog's own subscription (Р2), without the guard", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Run" })).toHaveFocus();
     });
+  });
+});
+
+describe("the wrapper gives up the wait without an event (F4), without the guard", () => {
+  // Under the guard these ends also unmount the dialog; here it stays mounted, so only the
+  // wrapper's cancel signal can close it. Before F4 the dialog stayed open and a confirm would
+  // have sent the password for a wait that no longer existed.
+  const OWN = "5e550000-0000-4000-8000-000000000001";
+
+  function renderPageWithDialog() {
+    const outcomes: string[] = [];
+    const routes: RouteObject[] = [
+      {
+        path: "/",
+        element: (
+          <>
+            <SensitivePage
+              onOutcome={(outcome) => {
+                outcomes.push(outcome);
+              }}
+            />
+            <ReauthDialog />
+          </>
+        ),
+      },
+    ];
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <RouterProvider router={createMemoryRouter(routes)} />
+      </QueryClientProvider>,
+    );
+    return outcomes;
+  }
+
+  test.each([
+    [
+      "a sign-in in this tab",
+      async () => {
+        server.use(http.post(getLoginUrl(), ok(USER_B, "tok-b")));
+        await login({ email: USER_B.email, password: PASSWORD });
+      },
+    ],
+    [
+      "a sign-out (204)",
+      async () => {
+        server.use(http.post(getLogoutUrl(), noContent));
+        await logout();
+      },
+    ],
+    [
+      "revoking this tab's own session",
+      async () => {
+        server.use(
+          http.get(getListSessionsUrl(), () =>
+            HttpResponse.json<SessionInfo[]>([
+              {
+                id: OWN,
+                created_at: "2026-11-17T00:00:00Z",
+                last_seen_at: "2026-11-17T00:00:00Z",
+                user_agent: null,
+                ip: null,
+                current: true,
+              },
+            ]),
+          ),
+          http.delete(getRevokeSessionUrl(OWN), noContent),
+        );
+        await listSessions();
+        await revokeSession(OWN);
+      },
+    ],
+    [
+      "another handler taking over",
+      () => {
+        setReauthenticationHandler(() => new Promise<void>(() => undefined));
+        return Promise.resolve();
+      },
+    ],
+  ])("%s closes the open dialog without sending the password", async (_name, end) => {
+    sessionEndpoint([ok(USER_A, "tok-a")]);
+    await getSession();
+    const confirm = endpoint("post", getReauthenticateUrl(), [noContent]);
+    endpoint("post", getCreateProjectUrl(TEST_ORG), [reauthRequired, project]);
+    const outcomes = renderPageWithDialog();
+    await openDialog();
+    await userEvent.type(screen.getByLabelText("Password"), PASSWORD);
+
+    await act(async () => {
+      await end();
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(outcomes).toEqual(["ReauthenticationCancelled"]);
+    expect(confirm.calls()).toBe(0);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run" })).toHaveFocus();
+    });
+  });
+
+  test("one aborted request stops waiting; the dialog stays open for the others", async () => {
+    sessionEndpoint([ok(USER_A, "tok-a")]);
+    await getSession();
+    const confirm = endpoint("post", getReauthenticateUrl(), [noContent]);
+    const create = endpoint("post", getCreateProjectUrl(TEST_ORG), [
+      reauthRequired,
+      reauthRequired,
+      project,
+    ]);
+    renderPageWithDialog();
+    const first = new AbortController();
+    const settled: string[] = [];
+    let a: Promise<unknown> = Promise.resolve();
+    let b: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      a = createProject(TEST_ORG, { name: "A" }, { signal: first.signal }).then(
+        () => settled.push("a done"),
+        (error: unknown) => settled.push(`a ${(error as Error).name}`),
+      );
+      b = createProject(TEST_ORG, { name: "B" }).then(
+        () => settled.push("b done"),
+        (error: unknown) => settled.push(`b ${(error as Error).name}`),
+      );
+      await Promise.resolve();
+    });
+    const dialog = await screen.findByRole("dialog", { name: "Confirm your password" });
+
+    await act(async () => {
+      first.abort();
+      await a;
+    });
+    expect(settled).toEqual(["a AbortError"]);
+    expect(dialog).toBeInTheDocument();
+
+    await submitPassword(PASSWORD);
+    await act(async () => {
+      await b;
+    });
+    expect(settled).toEqual(["a AbortError", "b done"]);
+    expect(confirm.calls()).toBe(1);
+    expect(create.calls()).toBe(3);
   });
 });

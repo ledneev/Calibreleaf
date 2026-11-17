@@ -101,8 +101,12 @@ the function that unregisters it; the handler resolves after a successful
 handler is registered from an effect with a stable reference (register once, state through
 refs): registering a different function, or the cleanup of the previous one, cancels the
 pending dialog, so a handler recreated on every render would cancel its own wait when the dialog
-opens. `resetFetcherForTests` is exported only from
-`api-client/testing`.
+opens. The handler gets an `AbortSignal` of its own, not tied to any request's signal: the
+wrapper aborts it whenever it gives the wait up (sign-in, an erased token after sign-out or
+revoking this tab's session, another handler, a session end), so the dialog closes without
+sending the password; aborting one waiting request does not abort it (invariant 5). A late
+confirm for a wait the wrapper gave up must not settle the next one (security review F4 of
+PR-2a-2). `resetFetcherForTests` is exported only from `api-client/testing`.
 
 ### The route guard
 `apps/web/src/features/auth/`. `RequireSession` is a layout route over every page that needs a

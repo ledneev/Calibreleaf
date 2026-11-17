@@ -468,8 +468,11 @@ describe("a dialog that can no longer answer", () => {
     const post = recorder([fail(403, "reauthentication_required"), json(project, 201)]);
     server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
     let asked = 0;
-    const unregister = setReauthenticationHandler(() => {
+    // The signal the wrapper hands the dialog (F4).
+    let dialogSignal: AbortSignal | null = null;
+    const unregister = setReauthenticationHandler((signal) => {
       asked += 1;
+      dialogSignal = signal;
       return new Promise<void>(() => undefined);
     });
     const controller = new AbortController();
@@ -477,34 +480,45 @@ describe("a dialog that can no longer answer", () => {
     await vi.waitFor(() => {
       expect(asked).toBe(1);
     });
-    return { pending, post, unregister, controller };
+    const signal = (): AbortSignal => {
+      if (dialogSignal === null) throw new Error("the handler got no signal");
+      return dialogSignal;
+    };
+    return { pending, post, unregister, controller, signal };
   }
 
   it("rejects the waiting request when the dialog unregisters", async () => {
-    const { pending, post, unregister } = await waitingOnDialog();
+    const { pending, post, unregister, signal } = await waitingOnDialog();
     unregister();
     expect(await pending).toBeInstanceOf(ReauthenticationCancelled);
+    expect(signal().aborted).toBe(true);
     expect(post.calls()).toBe(1);
   });
 
   it("rejects it when another dialog replaces the first", async () => {
-    const { pending } = await waitingOnDialog();
+    const { pending, signal } = await waitingOnDialog();
     setReauthenticationHandler(() => Promise.resolve());
     expect(await pending).toBeInstanceOf(ReauthenticationCancelled);
+    expect(signal().aborted).toBe(true);
   });
 
   it("rejects it when this tab signs out", async () => {
-    const { pending } = await waitingOnDialog();
+    const { pending, signal } = await waitingOnDialog();
     server.use(http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })));
     await logout();
     expect(await pending).toBeInstanceOf(ReauthenticationCancelled);
+    // The dialog is told to close, with the same reason (F4).
+    expect(signal().aborted).toBe(true);
+    expect(signal().reason).toBeInstanceOf(ReauthenticationCancelled);
   });
 
   it("an aborted request stops waiting", async () => {
-    const { pending, post, controller } = await waitingOnDialog();
+    const { pending, post, controller, signal } = await waitingOnDialog();
     controller.abort();
     expect((await pending) as Error).toMatchObject({ name: "AbortError" });
     expect(post.calls()).toBe(1);
+    // The dialog stays for the others (invariant 5).
+    expect(signal().aborted).toBe(false);
   });
 
   it("the next request asks again instead of waiting on the dead promise", async () => {

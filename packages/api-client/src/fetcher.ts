@@ -73,12 +73,19 @@ export function onUnauthenticated(listener: (reason: UnauthenticatedReason) => v
 
 // --- Re-authentication ------------------------------------------------------------------------
 
-type ReauthenticationHandler = () => Promise<void>;
+/**
+ * Opens the dialog and settles when it is done. `signal` aborts when the wrapper gives this wait
+ * up on its own (a sign-in, an erased token, another handler, a session end): the dialog closes
+ * then without sending the password (security review F4 of PR-2a-2). It does not abort when one
+ * of the waiting requests is aborted; the others still need the dialog.
+ */
+type ReauthenticationHandler = (signal: AbortSignal) => Promise<void>;
 
 let reauthenticationHandler: ReauthenticationHandler | null = null;
 let pendingReauthentication: {
   promise: Promise<void>;
   reject: (error: unknown) => void;
+  controller: AbortController;
 } | null = null;
 
 /**
@@ -108,6 +115,8 @@ export function setReauthenticationHandler(handler: ReauthenticationHandler): ()
 function cancelPendingReauthentication(error: unknown): void {
   const pending = pendingReauthentication;
   pendingReauthentication = null;
+  // The dialog first, so it closes before anyone reacts to the rejection.
+  pending?.controller.abort(error);
   pending?.reject(error);
 }
 
@@ -134,11 +143,15 @@ function reauthenticate(): Promise<void> {
   if (!handler) return Promise.reject(new ReauthenticationCancelled());
 
   let reject: (error: unknown) => void = () => undefined;
+  // Not tied to any request's signal: aborting one request must not close the dialog.
+  const controller = new AbortController();
   const promise = new Promise<void>((resolvePromise, rejectPromise) => {
     reject = rejectPromise;
-    Promise.resolve().then(handler).then(resolvePromise, rejectPromise);
+    Promise.resolve()
+      .then(() => handler(controller.signal))
+      .then(resolvePromise, rejectPromise);
   });
-  const pending = { promise, reject };
+  const pending = { promise, reject, controller };
   pendingReauthentication = pending;
   const settle = () => {
     if (pendingReauthentication === pending) pendingReauthentication = null;

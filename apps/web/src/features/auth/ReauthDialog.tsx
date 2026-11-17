@@ -26,8 +26,15 @@ interface Pending {
  *
  * Every way out settles the wait: success resolves it (the wrapper repeats the request); ×,
  * Cancel and Escape reject it with `ReauthenticationCancelled`; a session end of any kind
- * closes the dialog without sending the password. A click outside does nothing (Р3).
+ * closes the dialog without sending the password, and so does the wrapper's cancel signal when it
+ * gives the wait up without an event (a sign-in, a sign-out, revoking this tab's session, another
+ * handler: F4). A click outside does nothing (Р3).
  */
+/** Why the wrapper gave the wait up; an Error either way. */
+function cancelReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new ReauthenticationCancelled();
+}
+
 export function ReauthDialog() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -44,8 +51,13 @@ export function ReauthDialog() {
   useEffect(
     () =>
       setReauthenticationHandler(
-        () =>
+        (signal) =>
           new Promise<void>((resolve, reject) => {
+            // Given up before the dialog opened: nothing to show.
+            if (signal.aborted) {
+              reject(cancelReason(signal));
+              return;
+            }
             // The wrapper calls again while the dialog is open only after it gave up the first
             // wait (a sign-in, an erased token). That wait ends here, so no promise of this
             // dialog is ever left pending; the focus to return to stays the one from before the
@@ -53,7 +65,22 @@ export function ReauthDialog() {
             const previous = pending.current;
             if (previous === null) previousFocus.current = document.activeElement;
             else previous.reject(new ReauthenticationCancelled());
-            pending.current = { resolve, reject };
+            const wait = { resolve, reject };
+            pending.current = wait;
+            signal.addEventListener(
+              "abort",
+              () => {
+                // The wrapper has rejected its side already; close only if this wait is still
+                // the one on screen. Refs and state setters only: the handler is registered once.
+                if (pending.current !== wait) return;
+                pending.current = null;
+                setOpen(false);
+                setPassword("");
+                setError(null);
+                wait.reject(cancelReason(signal));
+              },
+              { once: true },
+            );
             setPassword("");
             setError(null);
             setOpen(true);
@@ -110,12 +137,15 @@ export function ReauthDialog() {
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
+            // The wait this password is for. If the wrapper gives it up while the request runs
+            // and a new one opens, a late success must not confirm the new one (F4).
+            const wait = pending.current;
             confirm.mutate(
               { data: { password } },
               {
                 onSuccess: () => {
                   confirm.reset();
-                  finish(null);
+                  if (pending.current === wait) finish(null);
                   void queryClient.invalidateQueries({ queryKey: getGetSessionQueryKey() });
                 },
                 onError: (failure) => {
