@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { getListSessionsQueryKey, useChangePassword, useGetLimits } from "api-client";
-import { type SyntheticEvent, useState } from "react";
+import { type SyntheticEvent, useRef, useState } from "react";
 import { ACCOUNT_MESSAGES, accountErrorMessage, WEAK_PASSWORD_MESSAGES } from "@/shared/api/errors";
 import { lengthProblem, passwordHint } from "@/shared/lib/password";
 import { Alert } from "@/shared/ui/alert";
@@ -26,6 +26,7 @@ export function ChangePasswordSection() {
   const [repeatProblem, setRepeatProblem] = useState<string | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const policy = limits.data?.password;
+  const repeatInput = useRef<HTMLInputElement>(null);
 
   const forget = () => {
     setPassword("");
@@ -40,6 +41,9 @@ export function ChangePasswordSection() {
     // Exactly as typed: no trimming, the server takes the password as it is.
     const differ = password !== repeat;
     setRepeatProblem(differ ? ACCOUNT_MESSAGES.passwords_differ : null);
+    // A mismatch keeps both fields (decision 2026-11-18): the text is tied to the repeat field
+    // (aria-invalid, aria-describedby, role=alert in Field), and focus goes there.
+    if (problem === null && differ) repeatInput.current?.focus();
     if (problem !== null || differ) return;
     change.mutate(
       { data: { new_password: password } },
@@ -89,6 +93,7 @@ export function ChangePasswordSection() {
             <Input
               {...control}
               type="password"
+              ref={repeatInput}
               name="repeat-new-password"
               autoComplete="new-password"
               required

@@ -231,6 +231,21 @@ describe("changing the password", () => {
     expect(changes.calls).toHaveLength(0);
   });
 
+  test("a mismatch: the fields keep their values, the text is tied to the repeat field, focus goes there", async () => {
+    const { changes } = setup();
+    const user = await typePasswords(NEW_PASSWORD, REPEATED_TYPO);
+    await user.click(submitButton());
+
+    const text = await screen.findByText(ACCOUNT_MESSAGES.passwords_differ);
+    expect(text).toHaveAttribute("role", "alert");
+    expect(repeatField()).toHaveAttribute("aria-invalid", "true");
+    expect(repeatField()).toHaveAccessibleDescription(ACCOUNT_MESSAGES.passwords_differ);
+    expect(repeatField()).toHaveFocus();
+    expect(newField().value).toBe(NEW_PASSWORD);
+    expect(repeatField().value).toBe(REPEATED_TYPO);
+    expect(changes.calls).toHaveLength(0);
+  });
+
   test.each([
     [
       "11 code points, 22 UTF-16 units: too short",
