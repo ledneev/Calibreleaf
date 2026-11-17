@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   createProject,
@@ -597,5 +597,42 @@ describe("the wrapper gives up the wait without an event (F4), without the guard
     expect(settled).toEqual(["a AbortError", "b done"]);
     expect(confirm.calls()).toBe(1);
     expect(create.calls()).toBe(3);
+  });
+});
+
+describe("double submit (a second password POST would burn a rate-limit attempt)", () => {
+  test("a second click and Enter while the password is checked send nothing more", async () => {
+    let release: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let confirms = 0;
+    const { create } = setup();
+    server.use(
+      http.post(getReauthenticateUrl(), async () => {
+        confirms += 1;
+        await answered;
+        return noContent();
+      }),
+    );
+    const user = userEvent.setup();
+    const dialog = await openDialog();
+    await user.type(within(dialog).getByLabelText("Password"), PASSWORD);
+    const confirm = within(dialog).getByRole("button", { name: "Confirm" });
+    await user.click(confirm);
+    await waitFor(() => {
+      expect(confirm).toHaveAttribute("aria-busy", "true");
+    });
+
+    await user.click(confirm);
+    await user.type(within(dialog).getByLabelText("Password"), "{Enter}");
+    await settle();
+    expect(confirms).toBe(1);
+
+    release();
+    await waitFor(() => {
+      expect(create.calls()).toBe(2);
+    });
+    expect(confirms).toBe(1);
   });
 });
