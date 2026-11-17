@@ -101,8 +101,12 @@ the function that unregisters it; the handler resolves after a successful
 handler is registered from an effect with a stable reference (register once, state through
 refs): registering a different function, or the cleanup of the previous one, cancels the
 pending dialog, so a handler recreated on every render would cancel its own wait when the dialog
-opens. `resetFetcherForTests` is exported only from
-`api-client/testing`.
+opens. The handler gets an `AbortSignal` of its own, not tied to any request's signal: the
+wrapper aborts it whenever it gives the wait up (sign-in, an erased token after sign-out or
+revoking this tab's session, another handler, a session end), so the dialog closes without
+sending the password; aborting one waiting request does not abort it (invariant 5). A late
+confirm for a wait the wrapper gave up must not settle the next one (security review F4 of
+PR-2a-2). `resetFetcherForTests` is exported only from `api-client/testing`.
 
 ### The route guard
 `apps/web/src/features/auth/`. `RequireSession` is a layout route over every page that needs a
@@ -130,8 +134,18 @@ anything a mounted page observes: unobserved queries are removed, observed ones 
 (their data is gone, nothing is fetched, the cache drops them after the page unmounts). Then the
 session query is reset: that notifies the guard, which asks `GET /session`, gets `401` and goes
 to sign-in with `next` (decision Р-2b-10). `clear()` alone notifies no observer, so the guard
-would not render again. The sign-out callbacks are given to `mutate()`, so a
-screen that must stay (the invitation page) can sign out without leaving.
+would not render again. What follows a `204` is the caller's (`useSignOut(onSignedOut)`, run from
+the callback given to `mutate()`): the account menu clears the cache and goes to sign-in, the
+invitation page stays and shows its guest forms with the same token. The building blocks a page
+outside the auth feature needs for this live in `src/shared/auth`: `SIGN_IN_PATH`, the
+session-end reason store, `isSessionAlreadyGone` and `emptyCache` (remove what nobody observes,
+reset the rest).
+
+A public page that shows the session (the invitation page) has no guard above it. A wrapper event
+makes `SessionEvents` call `clear()`, which removes the session query that page observes without
+telling it, so the page listens to `onUnauthenticated` itself and renders again: its observer
+rebuilds the query and asks `GET /session`, and the page shows whoever is signed in now, or a
+guest.
 
 An unknown address is a `*` route under `RequireSession`: a guest goes to sign-in with `next`,
 a signed-in user sees "not found" in the shell (decision Р-2b-7).
@@ -216,7 +230,17 @@ Rules that came with it:
 - User data (dataset previews, names, descriptions) is rendered as text. `dangerouslySetInnerHTML`
   is forbidden.
 - An invitation token is read from the URL fragment, removed with `history.replaceState` right away,
-  and sent only in a POST body.
+  and sent only in a POST body. In practice (`src/features/auth/invite`): read in the first render
+  (the router was created with the fragment); removed with
+  `navigate({ pathname, search, hash: "" }, { replace: true })`, which keeps path and query and adds
+  no history entry; the preview is a direct call kept in component state, not a mutation, so the
+  token is in no cache while the page is open; the mutations that carry the token or a password
+  have `gcTime: 0` and are reset in their `mutate()` callbacks. The token never goes into a path
+  segment: react-router prints a malformed path in a warning. The removal cleans the address bar and
+  this tab's history entry only: the browser's global history (and its sync) has already
+  recorded the link with its fragment when it was opened. That is accepted: the token is single
+  use and expires, and only a token of the shape the API issues is sent (security review INFO-5
+  and LOW-2 of PR-2b-2a).
 - No third-party scripts or network requests at runtime besides the API. The production build must
   contain no external URLs (checked in CI or at review).
 

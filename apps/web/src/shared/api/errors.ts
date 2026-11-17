@@ -34,11 +34,28 @@ export const MESSAGES = {
   network: "Could not reach the server. Check your connection and try again.",
   reauthentication_cancelled: "The action was cancelled because the password was not confirmed.",
   identity_changed: "You signed in as another user in a different tab. Sign in again here.",
+  // A page that must not be reloaded (the invitation page loses its token): no reload advice.
+  session_changed:
+    "The account signed in here changed in another tab. Check the account shown on this page and try again.",
   // Pages with nothing to show. An organization the user is not a member of looks the same as
   // one that does not exist (the API answers 404 for both).
   organization_not_found:
     "This organization does not exist or you are not a member of it. Check the link or pick another organization.",
   page_not_found: "This page does not exist. Check the link or go back to your organizations.",
+  // An unknown, used, revoked or expired token look the same (the API answers 404 for all).
+  invitation_invalid:
+    "This invitation link is not valid any more. Open the original link again, or ask for a new invitation.",
+} as const satisfies Record<string, string>;
+
+/**
+ * `422 weak_password` with its `reason` (security/passwords.py). No numbers: the limits come from
+ * the API and are shown in the field's hint (shared/lib/password.ts). An unknown reason falls back
+ * to the code's own text.
+ */
+export const WEAK_PASSWORD_MESSAGES = {
+  too_short: "This password is too short. Use a longer one.",
+  too_long: "This password is too long. Use a shorter one.",
+  too_common: "This password is too common. Choose one that is harder to guess.",
 } as const satisfies Record<string, string>;
 
 /** Own keys only: a code such as "constructor" must not reach Object.prototype. */
@@ -61,6 +78,11 @@ export function errorMessage(error: unknown): string {
   if (error instanceof ReauthenticationCancelled) return MESSAGES.reauthentication_cancelled;
   if (error instanceof IdentityChanged) return MESSAGES.identity_changed;
   if (error instanceof ApiError) {
+    if (error.code === "weak_password" && error.reason !== undefined) {
+      if (Object.hasOwn(WEAK_PASSWORD_MESSAGES, error.reason)) {
+        return WEAK_PASSWORD_MESSAGES[error.reason as keyof typeof WEAK_PASSWORD_MESSAGES];
+      }
+    }
     if (RETRY_LATER_CODES.has(error.code)) {
       return `${messageForCode(error.code)} ${retryAfterText(error.retryAfterSeconds)}`;
     }

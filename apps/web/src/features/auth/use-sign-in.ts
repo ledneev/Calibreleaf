@@ -1,31 +1,32 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { getGetSessionQueryKey, useLogin } from "api-client";
+import { type LoginRequest, useLogin } from "api-client";
 import { useNavigate, useSearchParams } from "react-router";
-import { recordReauthWindow } from "@/shared/auth/reauth-deadline";
+import { adoptSession } from "./adopt-session";
 import { safeNext } from "./routes";
-import { clearSessionEnd } from "./session-end";
 
-/** `POST /api/auth/login`, then the new user's session in a cache with nothing of anyone else. */
+/**
+ * `POST /api/auth/login`, then the new user's session (adoptSession) and `next`. The success
+ * callback goes to `mutate()`, not to the hook (F3): it must not run once the page is gone.
+ */
 export function useSignIn() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  return useLogin<unknown>({
-    mutation: {
-      // The variables hold the password; with gcTime 0 they leave the cache once settled.
-      gcTime: 0,
-      onSuccess: (session) => {
-        // The cache may still hold another user's data: an expiry nobody noticed, a sign-in on
-        // top of a guest page that read something. clear() first, then the fresh session, so
-        // the next page renders from the login response without asking again (F4).
-        queryClient.clear();
-        queryClient.setQueryData(getGetSessionQueryKey(), session);
-        recordReauthWindow(session.reauthentication_remaining_seconds);
-        clearSessionEnd();
-        void navigate(safeNext(searchParams.get("next"), window.location.origin), {
-          replace: true,
-        });
+  // The variables hold the password; with gcTime 0 they leave the cache once settled.
+  const login = useLogin<unknown>({ mutation: { gcTime: 0 } });
+  const submit = (data: LoginRequest, onError: (failure: unknown) => void) => {
+    login.mutate(
+      { data },
+      {
+        onSuccess: (session) => {
+          adoptSession(queryClient, session);
+          void navigate(safeNext(searchParams.get("next"), window.location.origin), {
+            replace: true,
+          });
+        },
+        onError,
       },
-    },
-  });
+    );
+  };
+  return { submit, isIdle: login.isIdle, isPending: login.isPending, reset: login.reset };
 }

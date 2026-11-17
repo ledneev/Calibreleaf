@@ -27,6 +27,12 @@ If a rule is wrong or blocks you, say so and ask; do not work around it.
   data on mount (`/` does). The organization's role comes from `useOrg()`. Never remove a query
   a mounted component observes: it is rebuilt and fetched again on the next render (ADR-0006,
   "The organization guard").
+- A public page that shows the session subscribes to `onUnauthenticated` and renders again on an
+  event: no guard is above it, and the event's `clear()` removes its session query silently
+  (ADR-0006, "The route guard").
+- Secrets (an invitation token, a password, an invitation link) never sit in a mutation's state
+  while the page is mounted: `gcTime: 0` plus `reset()` in the `mutate()` callbacks, or a direct
+  call kept in component state.
 - Callbacks given to `useMutation(...)` (hook level) still run after `queryClient.clear()`: the
   clear removes the mutation from the cache but does not cancel its request, so a response that
   arrives after a sign-in, sign-out, expiry or identity change would write the previous user's

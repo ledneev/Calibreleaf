@@ -468,8 +468,11 @@ describe("a dialog that can no longer answer", () => {
     const post = recorder([fail(403, "reauthentication_required"), json(project, 201)]);
     server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
     let asked = 0;
-    const unregister = setReauthenticationHandler(() => {
+    // The signal the wrapper hands the dialog (F4).
+    let dialogSignal: AbortSignal | null = null;
+    const unregister = setReauthenticationHandler((signal) => {
       asked += 1;
+      dialogSignal = signal;
       return new Promise<void>(() => undefined);
     });
     const controller = new AbortController();
@@ -477,34 +480,77 @@ describe("a dialog that can no longer answer", () => {
     await vi.waitFor(() => {
       expect(asked).toBe(1);
     });
-    return { pending, post, unregister, controller };
+    const signal = (): AbortSignal => {
+      if (dialogSignal === null) throw new Error("the handler got no signal");
+      return dialogSignal;
+    };
+    return { pending, post, unregister, controller, signal };
   }
 
   it("rejects the waiting request when the dialog unregisters", async () => {
-    const { pending, post, unregister } = await waitingOnDialog();
+    const { pending, post, unregister, signal } = await waitingOnDialog();
     unregister();
     expect(await pending).toBeInstanceOf(ReauthenticationCancelled);
+    expect(signal().aborted).toBe(true);
     expect(post.calls()).toBe(1);
   });
 
   it("rejects it when another dialog replaces the first", async () => {
-    const { pending } = await waitingOnDialog();
+    const { pending, signal } = await waitingOnDialog();
     setReauthenticationHandler(() => Promise.resolve());
     expect(await pending).toBeInstanceOf(ReauthenticationCancelled);
+    expect(signal().aborted).toBe(true);
   });
 
   it("rejects it when this tab signs out", async () => {
-    const { pending } = await waitingOnDialog();
+    const { pending, signal } = await waitingOnDialog();
     server.use(http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })));
     await logout();
     expect(await pending).toBeInstanceOf(ReauthenticationCancelled);
+    // The dialog is told to close, with the same reason (F4).
+    expect(signal().aborted).toBe(true);
+    expect(signal().reason).toBeInstanceOf(ReauthenticationCancelled);
   });
 
   it("an aborted request stops waiting", async () => {
-    const { pending, post, controller } = await waitingOnDialog();
+    const { pending, post, controller, signal } = await waitingOnDialog();
     controller.abort();
     expect((await pending) as Error).toMatchObject({ name: "AbortError" });
     expect(post.calls()).toBe(1);
+    // The dialog stays for the others (invariant 5).
+    expect(signal().aborted).toBe(false);
+  });
+
+  it("a request aborted before it would wait opens no dialog (security review LOW-3)", async () => {
+    await signIn("t1");
+    const post = recorder([fail(403, "reauthentication_required"), json(project, 201)]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    let asked = 0;
+    setReauthenticationHandler(() => {
+      asked += 1;
+      return new Promise<void>(() => undefined);
+    });
+    const controller = new AbortController();
+    // The abort lands after the 403 body is read and before the wrapper would wait: the window
+    // between the answer and the dialog.
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called below with .call(this)
+    const readJson = Response.prototype.json;
+    const spy = vi.spyOn(Response.prototype, "json").mockImplementationOnce(async function (
+      this: Response,
+    ) {
+      const body: unknown = await readJson.call(this);
+      controller.abort();
+      return body;
+    });
+    try {
+      const result = await caught(createProject(ORG, { name: "P" }, { signal: controller.signal }));
+      expect(result as Error).toMatchObject({ name: "AbortError" });
+      await Promise.resolve();
+      expect(asked).toBe(0);
+      expect(post.calls()).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("the next request asks again instead of waiting on the dead promise", async () => {

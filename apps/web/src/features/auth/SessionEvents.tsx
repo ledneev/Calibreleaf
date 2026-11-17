@@ -3,7 +3,7 @@ import { onUnauthenticated } from "api-client";
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigation } from "react-router";
 import { isPublicPath } from "./routes";
-import { recordSessionEnd } from "./session-end";
+import { recordSessionEnd } from "@/shared/auth/session-end";
 
 /**
  * Listens to the wrapper's `unauthenticated` event for the whole app (mounted in the root layout).

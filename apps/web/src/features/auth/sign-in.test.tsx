@@ -16,7 +16,7 @@ import { http, HttpResponse } from "msw/http";
 import { routes } from "@/router";
 import { MESSAGES } from "@/shared/api/errors";
 import { server } from "@/test/msw-server";
-import { peekSessionEnd, recordSessionEnd } from "./session-end";
+import { peekSessionEnd, recordSessionEnd } from "@/shared/auth/session-end";
 import {
   cacheEntries,
   cacheMentions,
