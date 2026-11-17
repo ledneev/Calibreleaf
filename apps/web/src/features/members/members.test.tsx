@@ -396,3 +396,64 @@ describe("the password is asked again and the request repeated (M5)", () => {
     },
   );
 });
+
+describe("the row menu while its change is on its way (busy trigger)", () => {
+  /** Owner page; Mia's PATCH waits until released. */
+  async function changeOnItsWay() {
+    let release: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const rendered = setup({
+      role: "owner",
+      patch: [
+        async () => {
+          await pending;
+          return new HttpResponse(null, { status: 204 });
+        },
+      ],
+    });
+    await loaded();
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole("button", { name: `Actions for ${MIA.email}` });
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitemradio", { name: "Admin" }));
+    await waitFor(() => {
+      expect(trigger).toHaveAttribute("aria-busy", "true");
+    });
+    return { ...rendered, user, trigger, release };
+  }
+
+  test("pointerdown and the opening keys do not open it; one PATCH", async () => {
+    const { user, trigger, changes, release } = await changeOnItsWay();
+
+    // The real Radix open path is pointerdown, not click.
+    await user.pointer({ keys: "[MouseLeft>]", target: trigger });
+    await user.pointer({ keys: "[/MouseLeft]", target: trigger });
+    expect(screen.queryByRole("menu")).toBeNull();
+    trigger.focus();
+    for (const key of ["{Enter}", " ", "{ArrowDown}", "{ArrowUp}"]) {
+      await user.keyboard(key);
+      expect(screen.queryByRole("menu")).toBeNull();
+    }
+    expect(changes.calls).toHaveLength(1);
+
+    release();
+    await waitFor(() => {
+      expect(trigger).not.toHaveAttribute("aria-busy");
+    });
+    await user.pointer({ keys: "[MouseLeft>]", target: trigger });
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+  });
+
+  test("Tab still moves focus away from the busy trigger", async () => {
+    const { user, trigger, release } = await changeOnItsWay();
+    trigger.focus();
+    // Mia's row is the last focusable control, so go back: Shift+Tab must reach Adam's menu.
+    await user.tab({ shift: true });
+    expect(screen.getByRole("button", { name: `Actions for ${ADAM.email}` })).toHaveFocus();
+    await user.tab();
+    expect(trigger).toHaveFocus();
+    release();
+  });
+});

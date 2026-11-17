@@ -49,6 +49,11 @@ If a rule is wrong or blocks you, say so and ask; do not work around it.
 - Never conveys a state by color alone; always add a text label.
 - Destructive actions use a confirmation dialog; sensitive actions can trigger the
   re-authentication dialog (handled by the fetch wrapper, not per screen).
+- A busy button keeps focus and is not disabled: `busy` sets `aria-disabled` and ignores clicks
+  and the implicit submit of its form. A control that opens something on `pointerdown` or on
+  keys (a menu trigger) needs `blockOpeningWhile(busy)` (`shared/ui/menu-trigger.ts`) too; a new
+  menu trigger with busy needs a reopen test (pointerdown, Enter, Space, arrows) and a test that
+  Tab still leaves it.
 
 ## Design system
 - Use tokens (CSS variables) only. No raw hex, no arbitrary colors.

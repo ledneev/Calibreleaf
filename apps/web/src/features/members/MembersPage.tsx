@@ -37,6 +37,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
+import { blockOpeningWhile } from "@/shared/ui/menu-trigger";
 import { Spinner } from "@/shared/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
 import { ROLE_LABEL, rowActions } from "./permissions";
@@ -307,7 +308,10 @@ function MembersTable({
               <TableCell className="text-right">
                 {offered && (
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
+                    <DropdownMenuTrigger
+                      asChild
+                      {...blockOpeningWhile(busyUserId === member.user_id)}
+                    >
                       <Button
                         variant="ghost"
                         size="sm"

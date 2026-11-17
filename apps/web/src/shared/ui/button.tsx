@@ -33,17 +33,25 @@ const DISABLED = "disabled:border-transparent disabled:bg-muted disabled:text-mu
 const BUSY = "opacity-85";
 
 type ButtonProps = ComponentProps<"button"> &
-  VariantProps<typeof buttonVariants> & {
-    /** Renders the child element (for example a link) with button styles. */
-    asChild?: boolean;
-    /**
-     * Shows a spinner and sets aria-busy and aria-disabled; clicks (and the implicit submit of a
-     * form) do nothing. Not the disabled attribute: a disabled button loses focus, and a dialog
-     * opened on top of a busy action (re-authentication) would return focus to <body>
-     * (fact check 2 of the PR-2b-2 plan, 2c). Keep the label meaningful.
-     */
-    busy?: boolean;
-  };
+  VariantProps<typeof buttonVariants> &
+  (
+    | {
+        /** Renders the child element (for example a link) with button styles. */
+        asChild?: false;
+        /**
+         * Shows a spinner and sets aria-busy and aria-disabled; clicks (and the implicit submit of
+         * a form) do nothing. Not the disabled attribute: a disabled button loses focus, and a
+         * dialog opened on top of a busy action (re-authentication) would return focus to <body>
+         * (fact check 2 of the PR-2b-2 plan, 2c). Keep the label meaningful.
+         */
+        busy?: boolean;
+      }
+    | {
+        asChild: true;
+        /** The child decides what it renders: busy (spinner, swallowed clicks) does not apply. */
+        busy?: never;
+      }
+  );
 
 export function Button({
   className,

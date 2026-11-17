@@ -71,3 +71,13 @@ test("asChild renders the child element with button styles", () => {
   expect(link).toHaveClass("border-input");
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+test("the types forbid busy on asChild, which would ignore it", () => {
+  render(
+    // @ts-expect-error busy has no effect on asChild: the child renders, nothing is swallowed.
+    <Button asChild busy>
+      <a href="/x">Go</a>
+    </Button>,
+  );
+  expect(screen.getByRole("link", { name: "Go" })).toBeInTheDocument();
+});
