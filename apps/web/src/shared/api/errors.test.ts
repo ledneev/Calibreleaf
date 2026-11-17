@@ -1,6 +1,12 @@
 import { ApiError, IdentityChanged, ReauthenticationCancelled } from "api-client";
 import codesFile from "../../../../../packages/api-client/error-codes.json?raw";
-import { errorMessage, MESSAGES, messageForCode, retryAfterText } from "./errors";
+import {
+  errorMessage,
+  MESSAGES,
+  messageForCode,
+  retryAfterText,
+  WEAK_PASSWORD_MESSAGES,
+} from "./errors";
 
 const { codes } = JSON.parse(codesFile) as { codes: string[] };
 const apiError = (status: number, code: string, retryAfterSeconds?: number) =>
@@ -60,5 +66,37 @@ describe("error messages", () => {
     [601, "Try again later."],
   ])("retry after %s seconds reads %s", (seconds, text) => {
     expect(retryAfterText(seconds)).toBe(text);
+  });
+});
+
+describe("weak_password by reason", () => {
+  const weak = (reason?: string) => new ApiError({ status: 422, code: "weak_password", reason });
+
+  it.each(Object.entries(WEAK_PASSWORD_MESSAGES))("%s has its own text", (reason, text) => {
+    expect(errorMessage(weak(reason))).toBe(text);
+  });
+
+  it("covers every reason the server sends (security/passwords.py)", () => {
+    expect(Object.keys(WEAK_PASSWORD_MESSAGES).sort()).toEqual([
+      "too_common",
+      "too_long",
+      "too_short",
+    ]);
+  });
+
+  it.each([undefined, "too_weird", "constructor", "__proto__"])(
+    "reason %j falls back to the code's text",
+    (reason) => {
+      expect(errorMessage(weak(reason))).toBe(MESSAGES.weak_password);
+    },
+  );
+
+  it("has no numbers in any reason text", () => {
+    for (const text of Object.values(WEAK_PASSWORD_MESSAGES)) expect(text).not.toMatch(/\d/);
+  });
+
+  it("a reason on another code changes nothing", () => {
+    const other = new ApiError({ status: 422, code: "invalid_dataset", reason: "too_short" });
+    expect(errorMessage(other)).toBe(MESSAGES.invalid_dataset);
   });
 });
