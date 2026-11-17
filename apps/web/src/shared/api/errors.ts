@@ -149,3 +149,12 @@ export function invitationErrorMessage(action: "create" | "revoke", error: unkno
   }
   return errorMessage(error);
 }
+
+/**
+ * The invitation link points to another origin than this page: the server builds it from
+ * BENCHPRESS_ALLOWED_ORIGIN, which must be the public origin of the web app. The link is still
+ * shown (the invitation exists and its link cannot be shown again). The origin is shown as text.
+ */
+export function invitationOriginWarning(origin: string): string {
+  return `This link points to ${origin}, not to this site. It may not open for the invitee: ask whoever runs BenchPress to check BENCHPRESS_ALLOWED_ORIGIN.`;
+}

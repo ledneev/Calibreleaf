@@ -9,7 +9,7 @@ import {
 } from "api-client";
 import { http, HttpResponse } from "msw/http";
 import { routes } from "@/router";
-import { INVITATION_MESSAGES, MESSAGES } from "@/shared/api/errors";
+import { INVITATION_MESSAGES, invitationOriginWarning, MESSAGES } from "@/shared/api/errors";
 import { tokenFromHash } from "@/shared/auth/invite-link";
 import { cacheEntries, renderRoutes, sessionOf, settle, status, USER_A } from "@/test/harness";
 import { server } from "@/test/msw-server";
@@ -459,5 +459,31 @@ test("the list answering 403 in the background makes the guard ask the organizat
   });
   await waitFor(() => {
     expect(screen.queryByRole("heading", { name: "Invitations" })).toBeNull();
+  });
+});
+
+describe("a link that points elsewhere (decision 2026-11-17, option 3)", () => {
+  test("same origin as this page: the link, no warning", async () => {
+    const here = `${window.location.origin}/invite#token=${TOKEN}`;
+    setup({ role: "owner", create: [created(here)] });
+    const { dialog, user } = await openInvite();
+    await user.click(within(dialog).getByRole("button", { name: "Create invitation" }));
+    expect(await screen.findByRole("textbox", { name: "Invitation link" })).toHaveValue(here);
+    expect(screen.queryByText(/BENCHPRESS_ALLOWED_ORIGIN/)).toBeNull();
+  });
+
+  test("another origin: the link anyway, a warning naming it as text, Copy still works", async () => {
+    expect(new URL(LINK).origin).not.toBe(window.location.origin);
+    setup({ role: "owner", create: [created(LINK)] });
+    const { dialog, user } = await openInvite();
+    await user.click(within(dialog).getByRole("button", { name: "Create invitation" }));
+
+    expect(await screen.findByRole("textbox", { name: "Invitation link" })).toHaveValue(LINK);
+    const warning = screen.getByText(invitationOriginWarning("http://localhost:5173"));
+    expect(warning).toBeInTheDocument();
+    expect(within(warning).queryByRole("link")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+    expect(await screen.findByText("Copied.")).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(LINK);
   });
 });

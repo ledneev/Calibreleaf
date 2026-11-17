@@ -10,7 +10,12 @@ import {
   useRevokeInvitation,
 } from "api-client";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
-import { errorMessage, INVITATION_MESSAGES, invitationErrorMessage } from "@/shared/api/errors";
+import {
+  errorMessage,
+  INVITATION_MESSAGES,
+  invitationErrorMessage,
+  invitationOriginWarning,
+} from "@/shared/api/errors";
 import { checkedInviteLink } from "@/shared/auth/invite-link";
 import { useOrg } from "@/shared/org/org-context";
 import { Alert } from "@/shared/ui/alert";
@@ -283,6 +288,8 @@ function InviteDialog({
   const [link, setLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copy, setCopy] = useState<CopyState>("idle");
+  // The link's origin when it is not this page's (a misconfigured allowed_origin).
+  const [elsewhere, setElsewhere] = useState<string | null>(null);
   const busy = create.isPending;
 
   const close = () => {
@@ -301,8 +308,14 @@ function InviteDialog({
           create.reset();
           onCreatedOrUnknown();
           const checked = checkedInviteLink(created.link);
-          if (checked === null) setError(INVITATION_MESSAGES.unreadable_link);
-          else setLink(checked);
+          if (checked === null) {
+            setError(INVITATION_MESSAGES.unreadable_link);
+            return;
+          }
+          // Shown anyway (it exists and cannot be shown again), with a warning (decision 2026-11-17).
+          const origin = new URL(checked).origin;
+          setElsewhere(origin === window.location.origin ? null : origin);
+          setLink(checked);
         },
         onError: (failure) => {
           create.reset();
@@ -402,6 +415,7 @@ function InviteDialog({
                 />
               )}
             </Field>
+            {elsewhere !== null && <Alert>{invitationOriginWarning(elsewhere)}</Alert>}
             {copy === "copied" && <p role="status">Copied.</p>}
             {copy === "failed" && (
               <Alert variant="destructive">
