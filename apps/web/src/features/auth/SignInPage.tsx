@@ -45,15 +45,10 @@ export function SignInPage() {
         onSubmit={(event) => {
           event.preventDefault();
           setError(null);
-          signIn.mutate(
-            { data: { email, password } },
-            {
-              onError: (failure) => {
-                setError(failure);
-                signIn.reset();
-              },
-            },
-          );
+          signIn.submit({ email, password }, (failure) => {
+            setError(failure);
+            signIn.reset();
+          });
         }}
       >
         <Field label="E-mail">
