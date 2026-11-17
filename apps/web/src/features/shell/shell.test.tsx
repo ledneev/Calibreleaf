@@ -47,6 +47,8 @@ function signedIn(...organizations: MyOrganization[]) {
 function orgEndpoint(...orgs: MyOrganization[]) {
   const calls: string[] = [];
   server.use(
+    // The members page lists the members of the organization it opens.
+    http.get("/api/orgs/:orgId/members", () => HttpResponse.json([])),
     http.get("/api/orgs/:orgId", ({ params }) => {
       const org = orgs.find((o) => o.id === params.orgId);
       calls.push(String(params.orgId));

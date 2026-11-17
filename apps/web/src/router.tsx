@@ -8,7 +8,8 @@ import { SignInPage } from "@/features/auth/SignInPage";
 import { AccountMenu } from "@/features/auth/AccountMenu";
 import { OrgIndex } from "@/features/orgs/OrgIndex";
 import { OrgSwitcher } from "@/features/orgs/OrgSwitcher";
-import { MembersPlaceholder, ProjectsPlaceholder } from "@/features/orgs/PlaceholderPages";
+import { MembersPage } from "@/features/members/MembersPage";
+import { ProjectsPlaceholder } from "@/features/orgs/PlaceholderPages";
 import { RequireMembership } from "@/features/orgs/RequireMembership";
 import { AppShell } from "@/features/shell/AppShell";
 import { NotFoundPage } from "@/shared/layout/NotFoundPage";
@@ -77,7 +78,7 @@ const signedInPages: RouteObject[] = [
         children: [
           { index: true, element: <Navigate to="projects" replace /> },
           { path: "projects", Component: ProjectsPlaceholder },
-          { path: "members", Component: MembersPlaceholder },
+          { path: "members", Component: MembersPage },
         ],
       },
     ],
