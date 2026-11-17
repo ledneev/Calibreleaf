@@ -34,6 +34,9 @@ export const MESSAGES = {
   network: "Could not reach the server. Check your connection and try again.",
   reauthentication_cancelled: "The action was cancelled because the password was not confirmed.",
   identity_changed: "You signed in as another user in a different tab. Sign in again here.",
+  // A page that must not be reloaded (the invitation page loses its token): no reload advice.
+  session_changed:
+    "The account signed in here changed in another tab. Check the account shown on this page and try again.",
   // Pages with nothing to show. An organization the user is not a member of looks the same as
   // one that does not exist (the API answers 404 for both).
   organization_not_found:

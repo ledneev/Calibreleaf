@@ -219,7 +219,14 @@ function Invitation({
       <span className="text-foreground">{preview.email}</span> to join as {ROLE[preview.role]}.
     </p>
   );
-  const errorAlert = error !== null && <Alert variant="destructive">{errorMessage(error)}</Alert>;
+  // On this page csrf_invalid means the cookie changed hands in another tab (the wrapper's refresh
+  // found another user, and the page now shows them). The usual advice to reload would lose the
+  // token: the fragment is gone (security review INFO-6 of PR-2b-2a).
+  const errorText =
+    error instanceof ApiError && error.code === "csrf_invalid"
+      ? MESSAGES.session_changed
+      : errorMessage(error);
+  const errorAlert = error !== null && <Alert variant="destructive">{errorText}</Alert>;
 
   if (session.data !== undefined) {
     return (

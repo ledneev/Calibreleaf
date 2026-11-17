@@ -283,6 +283,22 @@ describe("signed in", () => {
     expect(screen.getByText(MESSAGES.not_authenticated)).toBeInTheDocument();
   });
 
+  test("another user signed in from another tab: the page shows them, no advice to reload (INFO-6)", async () => {
+    // Accept is refused with csrf_invalid; the wrapper's refresh finds user B behind the cookie.
+    // Reloading would lose the token: the fragment is gone.
+    sessionEndpoint([ok(USER_A, "tok-a"), ok(USER_B, "tok-b")]);
+    endpoint(getPreviewInvitationUrl(), [previewOk]);
+    const accept = endpoint(getAcceptInvitationUrl(), [status(403, "csrf_invalid")]);
+    renderRoutes(`/invite#token=${TOKEN}`, routes);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Accept invitation" }));
+
+    expect(await screen.findByText(MESSAGES.session_changed)).toBeInTheDocument();
+    expect(await screen.findByText(USER_B.email)).toBeInTheDocument();
+    expect(screen.queryByText(/reload/i)).toBeNull();
+    expect(accept.calls()).toBe(1);
+  });
+
   test("accept answers 404 (used or revoked meanwhile): not valid", async () => {
     sessionEndpoint([ok(USER_A, "tok-a")]);
     endpoint(getPreviewInvitationUrl(), [previewOk]);
