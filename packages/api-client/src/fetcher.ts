@@ -122,9 +122,11 @@ function cancelPendingReauthentication(error: unknown): void {
 
 /** Waits for the shared dialog; an aborted request stops waiting without closing it for others. */
 function waitForReauthentication(signal: AbortSignal | null | undefined): Promise<void> {
+  // Checked before the dialog opens: a request given up already must not ask for the password
+  // (security review LOW-3 of PR-2a/2b-2a).
+  if (signal?.aborted) return Promise.reject(signal.reason as Error);
   const shared = reauthenticate();
   if (!signal) return shared;
-  if (signal.aborted) return Promise.reject(signal.reason as Error);
   return new Promise<void>((resolve, reject) => {
     const onAbort = () => {
       reject(signal.reason as Error);

@@ -521,6 +521,38 @@ describe("a dialog that can no longer answer", () => {
     expect(signal().aborted).toBe(false);
   });
 
+  it("a request aborted before it would wait opens no dialog (security review LOW-3)", async () => {
+    await signIn("t1");
+    const post = recorder([fail(403, "reauthentication_required"), json(project, 201)]);
+    server.use(http.post(getCreateProjectUrl(ORG), post.resolver));
+    let asked = 0;
+    setReauthenticationHandler(() => {
+      asked += 1;
+      return new Promise<void>(() => undefined);
+    });
+    const controller = new AbortController();
+    // The abort lands after the 403 body is read and before the wrapper would wait: the window
+    // between the answer and the dialog.
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called below with .call(this)
+    const readJson = Response.prototype.json;
+    const spy = vi.spyOn(Response.prototype, "json").mockImplementationOnce(async function (
+      this: Response,
+    ) {
+      const body: unknown = await readJson.call(this);
+      controller.abort();
+      return body;
+    });
+    try {
+      const result = await caught(createProject(ORG, { name: "P" }, { signal: controller.signal }));
+      expect(result as Error).toMatchObject({ name: "AbortError" });
+      await Promise.resolve();
+      expect(asked).toBe(0);
+      expect(post.calls()).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("the next request asks again instead of waiting on the dead promise", async () => {
     const { pending, unregister } = await waitingOnDialog();
     unregister();
