@@ -17,11 +17,19 @@ const EXCEPTIONS: ReadonlyMap<string, string> = new Map([
   ["/dev/styleguide", "dev only, absent from production builds"],
 ]);
 
+// Layouts with their own path that may sit above RequireMembership: they render no data of an
+// organization themselves. Today only the shell of /orgs/:orgId (decision Р-2b-7).
+const ABOVE_MEMBERSHIP: ReadonlyMap<string, string> = new Map([
+  ["/orgs/:orgId", "the app shell; its navigation waits for the guard's answer (Р-2b-9)"],
+]);
+
 interface Page {
   /** Full path; an index or pathless leaf has its parent's. */
   path: string;
-  /** For test names: the path, marked when the leaf has no path of its own. */
+  /** For test names: the path, marked when the route has no path of its own or is a layout. */
   name: string;
+  /** A route with children and its own path: react-router opens it on its own too. */
+  layout: boolean;
   guarded: boolean;
   member: boolean;
 }
@@ -35,10 +43,12 @@ function renders(route: RouteObject, component: ComponentType): boolean {
 }
 
 /**
- * Every leaf of the tree (a route without children: a page, an index route or a pathless route)
- * with its full path and the guards in its chain of ancestors. Leaves, not routes with a path:
- * an index or pathless page next to a guard instead of under it would otherwise be skipped
- * (security review L1 of PR-2b-1).
+ * Everything react-router can open, with its full path and the guards in its chain of ancestors
+ * (the route itself included):
+ * - every leaf (a page, an index route or a pathless route): an index or pathless page next to a
+ *   guard instead of under it is caught (security review L1 of PR-2b-1);
+ * - every route with its own path and children: react-router matches such a layout on its own
+ *   address too, so a layout above a guard would render without it (re-review N1).
  */
 function pages(tree: RouteObject[], prefix = "", ancestors: RouteObject[] = []): Page[] {
   return tree.flatMap((route) => {
@@ -49,18 +59,26 @@ function pages(tree: RouteObject[], prefix = "", ancestors: RouteObject[] = []):
           ? route.path
           : `${prefix.replace(/\/$/, "")}/${route.path}`;
     const chain = [...ancestors, route];
+    const entry = (layout: boolean): Page => ({
+      path,
+      name:
+        path +
+        (layout
+          ? " (layout)"
+          : route.index
+            ? " (index)"
+            : route.path === undefined
+              ? " (no path)"
+              : ""),
+      layout,
+      guarded: chain.some((r) => renders(r, RequireSession)),
+      member: chain.some((r) => renders(r, RequireMembership)),
+    });
     if (route.children !== undefined && route.children.length > 0) {
-      return pages(route.children, path, chain);
+      const own = route.path === undefined ? [] : [entry(true)];
+      return [...own, ...pages(route.children, path, chain)];
     }
-    const kind = route.index ? " (index)" : route.path === undefined ? " (no path)" : "";
-    return [
-      {
-        path,
-        name: path + kind,
-        guarded: chain.some((r) => renders(r, RequireSession)),
-        member: chain.some((r) => renders(r, RequireMembership)),
-      },
-    ];
+    return [entry(false)];
   });
 }
 
@@ -103,11 +121,17 @@ describe("pages of an organization", () => {
   test.each(PAGES.map((page) => [page.name, page] as const))(
     "%s is under RequireMembership exactly when its path has :orgId",
     (_name, page) => {
-      // Layouts are not leaves: the shell of /orgs/:orgId sits above the guard (Р-2b-7), but
-      // every page, index route or pathless route below it must have the guard in its chain.
-      expect(page.member).toBe(page.path.includes(":orgId"));
+      // Every page, index or pathless route and layout with :orgId has the guard in its chain;
+      // only the layouts listed in ABOVE_MEMBERSHIP may sit above it.
+      const allowedAbove = page.layout && ABOVE_MEMBERSHIP.has(page.path);
+      expect(page.member).toBe(page.path.includes(":orgId") && !allowedAbove);
     },
   );
+
+  test("every layout allowed above RequireMembership exists in the tree as a layout", () => {
+    const layouts = PAGES.filter((page) => page.layout).map((page) => page.path);
+    expect(layouts).toEqual(expect.arrayContaining([...ABOVE_MEMBERSHIP.keys()]));
+  });
 
   test("the organization's index is checked as a leaf", () => {
     expect(PAGES.map((page) => page.name)).toContain("/orgs/:orgId (index)");
