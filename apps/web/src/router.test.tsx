@@ -18,7 +18,10 @@ const EXCEPTIONS: ReadonlyMap<string, string> = new Map([
 ]);
 
 interface Page {
+  /** Full path; an index or pathless leaf has its parent's. */
   path: string;
+  /** For test names: the path, marked when the leaf has no path of its own. */
+  name: string;
   guarded: boolean;
   member: boolean;
 }
@@ -31,20 +34,33 @@ function renders(route: RouteObject, component: ComponentType): boolean {
   );
 }
 
-/** Every route with a path, its full path and which guards are above it. */
-function pages(tree: RouteObject[], prefix = "", guarded = false, member = false): Page[] {
+/**
+ * Every leaf of the tree (a route without children: a page, an index route or a pathless route)
+ * with its full path and the guards in its chain of ancestors. Leaves, not routes with a path:
+ * an index or pathless page next to a guard instead of under it would otherwise be skipped
+ * (security review L1 of PR-2b-1).
+ */
+function pages(tree: RouteObject[], prefix = "", ancestors: RouteObject[] = []): Page[] {
   return tree.flatMap((route) => {
-    const underGuard = guarded || renders(route, RequireSession);
-    const underMember = member || renders(route, RequireMembership);
     const path =
       route.path === undefined
         ? prefix
         : route.path.startsWith("/")
           ? route.path
           : `${prefix.replace(/\/$/, "")}/${route.path}`;
-    const own =
-      route.path === undefined ? [] : [{ path, guarded: underGuard, member: underMember }];
-    return [...own, ...pages(route.children ?? [], path, underGuard, underMember)];
+    const chain = [...ancestors, route];
+    if (route.children !== undefined && route.children.length > 0) {
+      return pages(route.children, path, chain);
+    }
+    const kind = route.index ? " (index)" : route.path === undefined ? " (no path)" : "";
+    return [
+      {
+        path,
+        name: path + kind,
+        guarded: chain.some((r) => renders(r, RequireSession)),
+        member: chain.some((r) => renders(r, RequireMembership)),
+      },
+    ];
   });
 }
 
@@ -65,7 +81,7 @@ describe("(a) every route is public, guarded or an explicit exception", () => {
     );
   });
 
-  test.each(PAGES.map((page) => [page.path, page] as const))(
+  test.each(PAGES.map((page) => [page.name, page] as const))(
     "%s is exactly one of public, guarded, exception",
     (_path, page) => {
       const kinds = [
@@ -84,14 +100,18 @@ describe("(a) every route is public, guarded or an explicit exception", () => {
 });
 
 describe("pages of an organization", () => {
-  test.each(PAGES.map((page) => [page.path, page] as const))(
+  test.each(PAGES.map((page) => [page.name, page] as const))(
     "%s is under RequireMembership exactly when its path has :orgId",
-    (path, page) => {
-      // The /orgs/:orgId layout itself sits above the guard (the shell, decision Р-2b-7).
-      const expected = path.includes(":orgId") && path !== "/orgs/:orgId";
-      expect(page.member).toBe(expected);
+    (_name, page) => {
+      // Layouts are not leaves: the shell of /orgs/:orgId sits above the guard (Р-2b-7), but
+      // every page, index route or pathless route below it must have the guard in its chain.
+      expect(page.member).toBe(page.path.includes(":orgId"));
     },
   );
+
+  test("the organization's index is checked as a leaf", () => {
+    expect(PAGES.map((page) => page.name)).toContain("/orgs/:orgId (index)");
+  });
 });
 
 describe("(b) the helpers agree with the router's matching on the real tree", () => {
