@@ -1,6 +1,15 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { getLogoutUrl, type MyOrganization, type SessionOut } from "api-client";
+import {
+  getListSessionsUrl,
+  getLogoutUrl,
+  getRevokeSessionUrl,
+  listSessions,
+  type MyOrganization,
+  revokeSession,
+  type SessionInfo,
+  type SessionOut,
+} from "api-client";
 import { http, HttpResponse } from "msw/http";
 import { routes } from "@/router";
 import { MESSAGES } from "@/shared/api/errors";
@@ -204,5 +213,64 @@ describe("the account menu", () => {
       MESSAGES.hashing_busy,
     );
     expect(address()).toBe(`/orgs/${ACME.id}/projects`);
+  });
+});
+
+describe("sign-out answered 401 without an event, on a page of an organization", () => {
+  test("goes to sign-in with next; the organization is not asked again", async () => {
+    // This tab revoked its own session elsewhere: the wrapper erased the token without an event,
+    // so the sign-out gets a 401 nobody reports (F6). The organization's query is observed by the
+    // mounted guard while the cache is emptied (PR-2b-1 security review L3).
+    const own = "5e550000-0000-4000-8000-000000000001";
+    const session = sessionEndpoint([
+      () => HttpResponse.json<SessionOut>({ ...sessionOf(USER_A, "tok-a"), organizations: [ACME] }),
+      unauthenticated,
+    ]);
+    const orgs = orgEndpoint(ACME);
+    server.use(
+      http.get(getListSessionsUrl(), () =>
+        HttpResponse.json<SessionInfo[]>([
+          {
+            id: own,
+            created_at: "2026-11-17T00:00:00Z",
+            last_seen_at: "2026-11-17T00:00:00Z",
+            user_agent: null,
+            ip: null,
+            current: true,
+          },
+        ]),
+      ),
+      http.delete(getRevokeSessionUrl(own), () => new HttpResponse(null, { status: 204 })),
+      http.post(getLogoutUrl(), unauthenticated),
+    );
+    const { address, queryClient } = renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+    await screen.findByRole("navigation", { name: "Main" });
+    await act(async () => {
+      await listSessions();
+      await revokeSession(own);
+    });
+    // Every query removed from now on, with how many components still observed it then.
+    const removed: { key: string; observers: number }[] = [];
+    queryClient.getQueryCache().subscribe((event) => {
+      if (event.type === "removed") {
+        removed.push({
+          key: JSON.stringify(event.query.queryKey),
+          observers: event.query.getObserversCount(),
+        });
+      }
+    });
+
+    await signOutFromMenu();
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(address()).toBe(`/sign-in?next=${encodeURIComponent(`/orgs/${ACME.id}/projects`)}`);
+    await settle();
+    expect(orgs.calls(ACME.id)).toBe(1);
+    // Load, the guard after the reset, the sign-in page.
+    expect(session.calls()).toBe(3);
+    // Nothing a mounted page observed was removed (it would be rebuilt and asked again); the
+    // organization's data is gone all the same.
+    expect(removed.filter((r) => r.observers > 0)).toEqual([]);
+    expect(queryClient.getQueryData([`/api/orgs/${ACME.id}`])).toBeUndefined();
   });
 });

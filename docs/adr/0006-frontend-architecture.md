@@ -125,10 +125,12 @@ until then), otherwise the current location (decision Р9). In order:
 
 Sign-out goes to `/sign-in` itself after a `204` (the user chose to leave, no notice). A `401`
 the wrapper reported is left to the guard. A `401` it did not report (no token held, as after
-this tab revoked its own session, or an older generation) removes every cached query but the
-session's and resets that one: the reset notifies the guard, which asks `GET /session`, gets
-`401` and goes to sign-in with `next` (decision Р-2b-10). `clear()` alone notifies no observer,
-so the guard would not render again. The sign-out callbacks are given to `mutate()`, so a
+this tab revoked its own session, or an older generation) empties the cache without removing
+anything a mounted page observes: unobserved queries are removed, observed ones are reset
+(their data is gone, nothing is fetched, the cache drops them after the page unmounts). Then the
+session query is reset: that notifies the guard, which asks `GET /session`, gets `401` and goes
+to sign-in with `next` (decision Р-2b-10). `clear()` alone notifies no observer, so the guard
+would not render again. The sign-out callbacks are given to `mutate()`, so a
 screen that must stay (the invitation page) can sign out without leaving.
 
 An unknown address is a `*` route under `RequireSession`: a guest goes to sign-in with `next`,

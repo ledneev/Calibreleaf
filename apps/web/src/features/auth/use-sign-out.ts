@@ -45,7 +45,16 @@ export function useSignOut() {
  */
 function forgetSessionAndAskAgain(queryClient: QueryClient): void {
   const sessionHash = hashKey(getGetSessionQueryKey());
-  queryClient.removeQueries({ predicate: (query) => query.queryHash !== sessionHash });
+  const cache = queryClient.getQueryCache();
+  for (const query of cache.getAll()) {
+    if (query.queryHash === sessionHash) continue;
+    // A query a mounted page observes is never removed (ADR-0006, "The organization guard";
+    // PR-2b-1 security review L3): its observer would rebuild it on the next render and ask
+    // again. It is reset instead: the data is gone at once, the observer is notified, nothing is
+    // fetched, and the cache drops it after the page unmounts. Unobserved queries go now.
+    if (query.getObserversCount() === 0) cache.remove(query);
+    else query.reset();
+  }
   void queryClient.resetQueries({ queryKey: getGetSessionQueryKey(), exact: true });
 }
 
