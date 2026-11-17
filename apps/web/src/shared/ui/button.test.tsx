@@ -17,20 +17,40 @@ test.each([
   expect(screen.getByRole("button")).toHaveClass(cls);
 });
 
-test("busy disables the button, sets aria-busy and keeps the variant colors", () => {
+test("busy: aria-busy and aria-disabled, the variant colors, no click, focus kept", () => {
   const onClick = vi.fn();
-  render(
+  const { rerender } = render(<Button onClick={onClick}>Save</Button>);
+  const button = screen.getByRole("button", { name: "Save" });
+  button.focus();
+  rerender(
     <Button busy onClick={onClick}>
-      Saving…
+      Save
     </Button>,
   );
-  const button = screen.getByRole("button", { name: "Saving…" });
-  expect(button).toBeDisabled();
+  // Not the disabled attribute: a disabled button drops focus (fact check 2 of PR-2b-2, 2c).
+  expect(button).not.toBeDisabled();
+  expect(button).toHaveFocus();
   expect(button).toHaveAttribute("aria-busy", "true");
+  expect(button).toHaveAttribute("aria-disabled", "true");
   expect(button).toHaveClass("bg-primary");
   expect(button).not.toHaveClass("disabled:bg-muted");
   fireEvent.click(button);
   expect(onClick).not.toHaveBeenCalled();
+});
+
+test("a busy submit button does not submit its form", () => {
+  const onSubmit = vi.fn((event: React.SyntheticEvent) => {
+    event.preventDefault();
+  });
+  render(
+    <form onSubmit={onSubmit}>
+      <Button type="submit" busy>
+        Save
+      </Button>
+    </form>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(onSubmit).not.toHaveBeenCalled();
 });
 
 test("disabled uses the inert colors and no aria-busy", () => {

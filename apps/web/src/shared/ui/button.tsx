@@ -36,7 +36,12 @@ type ButtonProps = ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     /** Renders the child element (for example a link) with button styles. */
     asChild?: boolean;
-    /** Shows a spinner, sets aria-busy and disables the button. Keep the label meaningful. */
+    /**
+     * Shows a spinner and sets aria-busy and aria-disabled; clicks (and the implicit submit of a
+     * form) do nothing. Not the disabled attribute: a disabled button loses focus, and a dialog
+     * opened on top of a busy action (re-authentication) would return focus to <body>
+     * (fact check 2 of the PR-2b-2 plan, 2c). Keep the label meaningful.
+     */
     busy?: boolean;
   };
 
@@ -49,12 +54,13 @@ export function Button({
   disabled,
   type,
   children,
+  onClick,
   ...props
 }: ButtonProps) {
   const classes = cn(buttonVariants({ variant, size }), busy ? BUSY : DISABLED, className);
   if (asChild) {
     return (
-      <Slot.Root data-slot="button" className={classes} {...props}>
+      <Slot.Root data-slot="button" className={classes} onClick={onClick} {...props}>
         {children}
       </Slot.Root>
     );
@@ -64,8 +70,16 @@ export function Button({
       data-slot="button"
       type={type ?? "button"}
       className={classes}
-      disabled={disabled === true || busy}
+      disabled={disabled}
       aria-busy={busy || undefined}
+      aria-disabled={busy || undefined}
+      onClick={(event) => {
+        if (busy) {
+          event.preventDefault();
+          return;
+        }
+        onClick?.(event);
+      }}
       {...props}
     >
       {busy && <Spinner />}

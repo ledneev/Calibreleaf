@@ -133,13 +133,13 @@ describe("sign-in form", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.network);
   });
 
-  test("the button is busy while the request runs", async () => {
+  test("the button is busy while the request runs; a second submit sends nothing", async () => {
     sessionEndpoint([unauthenticated]);
     let release: () => void = () => undefined;
     const released = new Promise<void>((resolve) => {
       release = resolve;
     });
-    loginEndpoint([
+    const login = loginEndpoint([
       async () => {
         await released;
         return HttpResponse.json(sessionOf(USER_B, "tok-b"));
@@ -152,7 +152,12 @@ describe("sign-in form", () => {
     await waitFor(() => {
       expect(button).toHaveAttribute("aria-busy", "true");
     });
-    expect(button).toBeDisabled();
+    // Busy, not disabled: it keeps focus (shared/ui/button). Clicking or pressing Enter again
+    // sends nothing.
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(button);
+    await userEvent.type(screen.getByLabelText("Password"), "{Enter}");
+    expect(login.bodies).toHaveLength(1);
     release();
     expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
   });
