@@ -304,7 +304,7 @@ describe("leaving the organization", () => {
 });
 
 describe("the password is asked again and the request repeated (M5)", () => {
-  test("PATCH: the same body twice, one re-authentication, one reload of the list", async () => {
+  test("PATCH: the same body twice, one re-authentication, one network request for the list", async () => {
     const { changes, reauth, list } = setup({ role: "owner", patch: [reauthRequired, noContent] });
     await loaded();
     const menu = await openActions(MIA.email);
@@ -321,6 +321,9 @@ describe("the password is asked again and the request repeated (M5)", () => {
       expect(list.calls).toHaveLength(2);
     });
     await settle();
+    // One more network request for the list, not "one success callback": invalidating the same
+    // key twice reaches the network once, so a doubled callback is an equivalent mutant here
+    // (journal 2026-11-17-pr2b2b-members).
     expect(list.calls).toHaveLength(2);
     expect(screen.queryByRole("alert")).toBeNull();
   });
