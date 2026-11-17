@@ -50,7 +50,14 @@ export function InvitePage() {
   const location = useLocation();
   const navigate = useNavigate();
   // The router was created with the fragment, so the first render still sees it (fact check B4).
-  const [token] = useState(() => tokenFromHash(location.hash));
+  // A second link pasted into this tab is a fragment-only navigation: same page, no reload. A
+  // token in the fragment that differs from the current one replaces it (state adjusted during
+  // render, the React docs' pattern for a value derived from a changed input), and the key below
+  // mounts the invitation afresh, preview included. An empty fragment after our own removal,
+  // `#foo` or `#token=` keep the current token and the page.
+  const tokenInUrl = tokenFromHash(location.hash);
+  const [token, setToken] = useState(tokenInUrl);
+  if (tokenInUrl !== null && tokenInUrl !== token) setToken(tokenInUrl);
   useEffect(() => {
     // Keep path and query, drop only the fragment: replaceState on this entry (fact check B1).
     // The check makes StrictMode's second run a no-op (B3).
@@ -62,6 +69,11 @@ export function InvitePage() {
     }
   }, [location, navigate]);
 
+  return <InvitationByToken key={token ?? ""} token={token} />;
+}
+
+/** One invitation: its preview, then the forms. Mounted afresh for every new token. */
+function InvitationByToken({ token }: { token: string | null }) {
   const { state, retry, markInvalid } = useInvitationPreview(token);
 
   if (state.status === "invalid" || token === null) return <InvalidInvitation />;

@@ -445,3 +445,193 @@ describe("a guest signs in and accepts", () => {
     expect(screen.getByRole("button", { name: "Sign out to use another account" })).toBeVisible();
   });
 });
+
+describe("a new invitation link in the same tab", () => {
+  // Pasting a second link into the address bar of an open /invite page is a fragment-only
+  // navigation: no reload, the same page component (found on the dev stack, not by jsdom tests).
+  const TOKEN_B = "second-invitation-tok3n";
+  const PREVIEW_B: InvitationPreview = {
+    ...PREVIEW,
+    organization: { id: "0b000000-0000-4000-8000-00000000000b", name: "Beta" },
+    email: "other@example.com",
+  };
+
+  /** Answers the preview by the token in the body; records the tokens asked. */
+  function previewByToken() {
+    const asked: string[] = [];
+    server.use(
+      http.post(getPreviewInvitationUrl(), async ({ request }) => {
+        const { token } = (await request.json()) as { token: string };
+        asked.push(token);
+        if (token === TOKEN) return previewOk();
+        if (token === TOKEN_B) return HttpResponse.json<InvitationPreview>(PREVIEW_B);
+        return status(404, "not_found")();
+      }),
+    );
+    return asked;
+  }
+
+  test("#token=B while A is open: B is shown, asked with B, the fragment is gone", async () => {
+    sessionEndpoint([unauthenticated]);
+    const asked = previewByToken();
+    const { router } = renderRoutes(`/invite#token=${TOKEN}`, routes);
+    expect(await screen.findByText(PREVIEW.email, { exact: false })).toBeInTheDocument();
+
+    await act(async () => {
+      await router.navigate(`/invite#token=${TOKEN_B}`);
+    });
+
+    expect(await screen.findByText(PREVIEW_B.email, { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText(PREVIEW.email, { exact: false })).toBeNull();
+    expect(asked).toEqual([TOKEN, TOKEN_B]);
+    await waitFor(() => {
+      expect(router.state.location.hash).toBe("");
+    });
+  });
+
+  test.each(["", "#foo", "#token="])(
+    "%j keeps the current token and the page (nothing asked, typed text stays)",
+    async (hash) => {
+      sessionEndpoint([unauthenticated]);
+      const asked = previewByToken();
+      const { router } = renderRoutes(`/invite#token=${TOKEN}`, routes);
+      await userEvent.type(await screen.findByLabelText("E-mail"), "typed@example.com");
+
+      await act(async () => {
+        await router.navigate(`/invite${hash}`);
+      });
+      await settle();
+
+      expect(screen.getByText(PREVIEW.email, { exact: false })).toBeInTheDocument();
+      expect(screen.getByLabelText("E-mail")).toHaveValue("typed@example.com");
+      expect(asked).toEqual([TOKEN]);
+      expect(router.state.location.hash).toBe("");
+    },
+  );
+
+  test("the same link again: the page stays, the fragment is removed", async () => {
+    sessionEndpoint([unauthenticated]);
+    const asked = previewByToken();
+    const { router } = renderRoutes(`/invite#token=${TOKEN}`, routes);
+    await userEvent.type(await screen.findByLabelText("E-mail"), "typed@example.com");
+
+    await act(async () => {
+      await router.navigate(`/invite#token=${TOKEN}`);
+    });
+    await settle();
+
+    expect(screen.getByLabelText("E-mail")).toHaveValue("typed@example.com");
+    expect(asked).toEqual([TOKEN]);
+    expect(router.state.location.hash).toBe("");
+  });
+
+  test("a request of A still on its way when B opens: B's page, no trace of A cached", async () => {
+    sessionEndpoint([unauthenticated, unauthenticated]);
+    previewByToken();
+    let releaseA: () => void = () => undefined;
+    const aAnswered = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const bodies: string[] = [];
+    const userB = { id: "dddddddd-0000-0000-0000-000000000004", email: PREVIEW_B.email };
+    server.use(
+      http.post(getAcceptInvitationNewAccountUrl(), async ({ request }) => {
+        const body = await request.text();
+        bodies.push(body);
+        if (body.includes(`"${TOKEN}"`)) {
+          await aAnswered;
+          return sessionWithOrg(INVITEE, "tok-a-new")();
+        }
+        return HttpResponse.json<SessionOut>({
+          ...sessionOf(userB, "tok-b-new"),
+          organizations: [],
+        });
+      }),
+      http.get(`/api/orgs/${PREVIEW_B.organization.id}`, () =>
+        HttpResponse.json<MyOrganization>({ ...ORG, ...PREVIEW_B.organization }),
+      ),
+    );
+    const { router, queryClient, address } = renderRoutes(`/invite#token=${TOKEN}`, routes);
+    await userEvent.type(await screen.findByLabelText("E-mail"), PREVIEW.email);
+    await userEvent.type(screen.getByLabelText("Password"), PASSWORD);
+    await userEvent.click(screen.getByRole("button", { name: "Create account and join" }));
+    await waitFor(() => {
+      expect(bodies).toHaveLength(1);
+    });
+
+    await act(async () => {
+      await router.navigate(`/invite#token=${TOKEN_B}`);
+    });
+    expect(await screen.findByText(PREVIEW_B.email, { exact: false })).toBeInTheDocument();
+    await act(async () => {
+      releaseA();
+      await settle();
+    });
+
+    // Known gap (backlog, 2026-11-17): A's late answer created A's account on the server and the
+    // wrapper took its session (the cookie is now A's invitee's), but A's page is gone, so nothing
+    // adopted it: B's page still shows the guest forms. Pinned here so a change is noticed.
+    expect(address()).toBe("/invite");
+    expect(screen.queryByText("Signed in as", { exact: false })).toBeNull();
+    expect(screen.getByLabelText("E-mail")).toBeInTheDocument();
+    expect(
+      cacheEntries(queryClient).filter((e) => e.includes(TOKEN) || e.includes(PASSWORD)),
+    ).toEqual([]);
+    expect(queryClient.getMutationCache().getAll()).toEqual([]);
+
+    // The next request works: B's own account.
+    await userEvent.clear(screen.getByLabelText("E-mail"));
+    await userEvent.type(screen.getByLabelText("E-mail"), PREVIEW_B.email);
+    await userEvent.type(screen.getByLabelText("Password"), PASSWORD);
+    await userEvent.click(screen.getByRole("button", { name: "Create account and join" }));
+    await waitFor(() => {
+      expect(address()).toBe(`/orgs/${PREVIEW_B.organization.id}/projects`);
+    });
+    expect(JSON.parse(bodies.at(-1) ?? "{}")).toMatchObject({ token: TOKEN_B });
+    await settle();
+    expect(
+      cacheEntries(queryClient).filter(
+        (e) => e.includes(TOKEN) || e.includes(TOKEN_B) || e.includes(PASSWORD),
+      ),
+    ).toEqual([]);
+  });
+
+  test("a browser router: neither token stays in the address, the history state or a cache", async () => {
+    sessionEndpoint([unauthenticated]);
+    previewByToken();
+    window.history.replaceState(null, "", `/invite#token=${TOKEN}`);
+    const queryClient = createQueryClient();
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={createBrowserRouter(routes)} />
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText(PREVIEW.email, { exact: false })).toBeInTheDocument();
+      await waitFor(() => {
+        expect(window.location.hash).toBe("");
+      });
+
+      // What pasting the second link does: a fragment navigation of the document.
+      await act(async () => {
+        window.location.hash = `#token=${TOKEN_B}`;
+        await settle();
+      });
+
+      expect(await screen.findByText(PREVIEW_B.email, { exact: false })).toBeInTheDocument();
+      await waitFor(() => {
+        expect(window.location.hash).toBe("");
+      });
+      const state = JSON.stringify(window.history.state);
+      expect(state).not.toContain(TOKEN);
+      expect(state).not.toContain(TOKEN_B);
+      expect(window.location.href).not.toContain("token");
+      expect(
+        cacheEntries(queryClient).filter((e) => e.includes(TOKEN) || e.includes(TOKEN_B)),
+      ).toEqual([]);
+      expect(queryClient.getMutationCache().getAll()).toEqual([]);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+});
