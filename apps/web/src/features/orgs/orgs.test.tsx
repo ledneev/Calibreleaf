@@ -1,6 +1,12 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { getGetSessionQueryKey, type MyOrganization, type SessionOut } from "api-client";
+import {
+  getGetSessionQueryKey,
+  getGetSessionUrl,
+  getLogoutUrl,
+  type MyOrganization,
+  type SessionOut,
+} from "api-client";
 import { http, HttpResponse } from "msw/http";
 import { routes } from "@/router";
 import { MESSAGES } from "@/shared/api/errors";
@@ -10,6 +16,7 @@ import {
   sessionEndpoint,
   sessionOf,
   settle,
+  signOutFromMenu,
   status,
   unauthenticated,
   USER_A,
@@ -271,5 +278,91 @@ describe("an answer for another organization (PR-2b-1 security review I4)", () =
     expect(within(screen.getByRole("main")).queryByText("Beta")).toBeNull();
     // The shell does not offer the navigation of an organization it could not confirm.
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+  });
+});
+
+describe("'/' with a session older than its stale time (PR-2b-1 re-review N2, N3)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("(a) removed from Acme while working in Beta: '/' does not lead into Acme", async () => {
+    sessionEndpoint([withOrgs(ACME, BETA), withOrgs(BETA)]);
+    orgEndpoint({ [ACME.id]: [found(ACME)], [BETA.id]: [found(BETA)] });
+    const { router, address } = renderRoutes(`/orgs/${BETA.id}/projects`, routes);
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByText("Beta")).toBeInTheDocument();
+
+    // No focus change: the tab stayed in front, only the session aged.
+    vi.setSystemTime(Date.now() + 31_000);
+    await act(async () => {
+      await router.navigate("/");
+    });
+
+    await waitFor(() => {
+      expect(address()).toBe(`/orgs/${BETA.id}/projects`);
+    });
+  });
+
+  test("(b) '/' waits for the fresh session before it leads anywhere", async () => {
+    let release: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    server.use(
+      http.get(getGetSessionUrl(), async () => {
+        calls += 1;
+        if (calls === 1) return withOrgs(ACME, BETA)();
+        await answered;
+        return withOrgs(BETA)();
+      }),
+    );
+    orgEndpoint({ [ACME.id]: [found(ACME)], [BETA.id]: [found(BETA)] });
+    const { router, address, navigations } = renderRoutes(`/orgs/${BETA.id}/projects`, routes);
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByText("Beta")).toBeInTheDocument();
+    vi.setSystemTime(Date.now() + 31_000);
+
+    await act(async () => {
+      await router.navigate("/");
+    });
+    await waitFor(() => {
+      expect(calls).toBe(2);
+    });
+    await settle();
+    // The old list names Acme first; nothing may follow it while the new one is on its way.
+    expect(address()).toBe("/");
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+
+    release();
+    await waitFor(() => {
+      expect(address()).toBe(`/orgs/${BETA.id}/projects`);
+    });
+    expect(navigations).not.toContain(`/orgs/${ACME.id}/projects`);
+  });
+});
+
+describe("'/' with a fresh session", () => {
+  test("(c) asks GET /session no more: load, then sign-out and the sign-in page", async () => {
+    // A refresh on every visit to "/" would add a request here (and broke five sign-out tests
+    // in an earlier attempt, see the PR-2b-1 security fixes report).
+    const session = sessionEndpoint([withOrgs(), unauthenticated]);
+    server.use(http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })));
+    renderRoutes("/", routes);
+    expect(
+      await screen.findByRole("heading", { name: "No organizations yet" }),
+    ).toBeInTheDocument();
+    await settle();
+    expect(session.calls()).toBe(1);
+
+    await signOutFromMenu();
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    await settle();
+    expect(session.calls()).toBe(2);
   });
 });

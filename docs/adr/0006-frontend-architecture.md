@@ -155,14 +155,15 @@ Rules that came with it:
 - Nothing removes a query that a mounted component observes: the observer is not notified, and
   its next render rebuilds the query and asks again (with a 404 that is a loop). Queries of an
   organization are removed only after its pages are gone.
-- One fetching observer per guard query. Controls under a guard (the organization switcher, the
-  navigation, the account menu) read its data with `enabled: false`
-  (`src/shared/auth/use-session-data.ts`): a fetching observer that re-renders after a sign-out's
-  `clear()`, while the old page is still on screen during the transition, rebuilt the session
-  query and asked once more.
-- `/` opens the first organization of `SessionOut.organizations` (the API sorts by name), but
-  only when the session is not being fetched again, so a list from before leaving an organization
-  or a 404 of one does not lead back into it. The switcher shows the same list.
+- The shell's controls (the organization switcher, the navigation, the account menu) read the
+  guards' data with `enabled: false` (`src/shared/auth/use-session-data.ts`): they stay on screen
+  during a sign-out, and a fetching observer that re-renders after `clear()`, while the old page
+  is still on screen during the transition, rebuilt the session query and asked once more.
+- `/` opens the first organization of `SessionOut.organizations` (the API sorts by name). It
+  subscribes to the session query, so the library fetches it again on mount when it is older
+  than its stale time, and follows nothing while a fetch runs: a list from before leaving an
+  organization, or from before a removal, does not lead back into it. A fresh session is used as
+  it is (no request). The switcher shows the same list.
 
 ### Code structure
 - Feature folders: `src/features/<feature>/{components,hooks,...}` plus `src/shared/` (ui kit,

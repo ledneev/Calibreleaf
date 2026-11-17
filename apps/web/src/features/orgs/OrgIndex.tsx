@@ -5,13 +5,16 @@ import { Spinner } from "@/shared/ui/spinner";
 /**
  * `/`: the first organization of the session (the API lists them by name), or an empty state.
  *
- * Reads the session guard's query without fetching it (docs/frontend-rules.md) and waits while
- * that query is being fetched again: after a 404 of an organization the membership guard asks
- * for a fresh session, so a list that still names an organization the user was removed from
- * does not lead straight back into it (plan review M6, PR-2b-1 security review L2).
+ * The list must be current: an organization the user was removed from or left must not be
+ * followed (plan review M6, PR-2b-1 re-review N2). The library does it with its own options:
+ * this page subscribes to the session query, and on mount the query is fetched again when it is
+ * older than its stale time (`refetchOnMount` default, the session's `staleTime` in
+ * shared/api/query-client.ts); a fresh one (just loaded, just signed in) is used as it is, so a
+ * visit to "/" then costs no request. While a fetch runs, nothing is followed. After a 404 of an
+ * organization the membership guard invalidates the session, so that case is fetched too.
  */
 export function OrgIndex() {
-  const session = useGetSession({ query: { enabled: false } });
+  const session = useGetSession();
   if (session.data === undefined || session.isFetching) {
     return (
       <div
