@@ -16,6 +16,7 @@ import { MESSAGES } from "@/shared/api/errors";
 import { THEME_STORAGE_KEY } from "@/shared/theme/theme";
 import {
   accountPageEndpoints,
+  cacheMentionsUserA,
   renderRoutes,
   sessionEndpoint,
   sessionOf,
@@ -116,6 +117,41 @@ describe("the full shell of an organization", () => {
     // The guard's load and the sign-in page's own request.
     expect(session.calls()).toBe(2);
   });
+
+  test.each([["/account"], [`/orgs/${ACME.id}/projects`]])(
+    "sign-out from the menu on %s removes no query a mounted component observes",
+    async (path) => {
+      const session = sessionEndpoint([
+        () =>
+          HttpResponse.json<SessionOut>({ ...sessionOf(USER_A, "tok-a"), organizations: [ACME] }),
+        unauthenticated,
+      ]);
+      orgEndpoint(ACME);
+      server.use(http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })));
+      const { queryClient } = renderRoutes(path, routes);
+      await screen.findByRole("button", { name: /^Account: / });
+      await settle();
+      // Every query removed from now on, with how many components still observed it then.
+      const removed: { key: string; observers: number }[] = [];
+      queryClient.getQueryCache().subscribe((event) => {
+        if (event.type === "removed") {
+          removed.push({
+            key: JSON.stringify(event.query.queryKey),
+            observers: event.query.getObserversCount(),
+          });
+        }
+      });
+
+      await signOutFromMenu();
+
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+      await settle();
+      expect(removed.filter((r) => r.observers > 0)).toEqual([]);
+      expect(cacheMentionsUserA(queryClient)).toEqual([]);
+      // The guard's load and the sign-in page's own request, as after revoking this session.
+      expect(session.calls()).toBe(2);
+    },
+  );
 });
 
 describe("the organization switcher", () => {
