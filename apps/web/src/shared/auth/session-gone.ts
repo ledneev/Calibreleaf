@@ -1,5 +1,5 @@
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import { ApiError } from "api-client";
+import { ApiError, getGetSessionQueryKey } from "api-client";
 
 /**
  * A `401` means the session was already gone, so an error of signing out (or of revoking this
@@ -25,4 +25,15 @@ export function emptyCache(queryClient: QueryClient, { except }: { except?: Quer
     if (query.getObserversCount() === 0) cache.remove(query);
     else query.reset();
   }
+}
+
+/**
+ * Empties the cache and makes the guard ask `GET /session` again; its `401` sends the user to
+ * sign-in with `next`, so the guard stays the one place that leaves a page for sign-in when a
+ * session ends (Р-2b-10). `clear()` alone would not do: removing a query notifies no observer,
+ * so the guard would not render again. Resetting the session query does notify it.
+ */
+export function forgetSessionAndAskAgain(queryClient: QueryClient): void {
+  emptyCache(queryClient, { except: getGetSessionQueryKey() });
+  void queryClient.resetQueries({ queryKey: getGetSessionQueryKey(), exact: true });
 }
