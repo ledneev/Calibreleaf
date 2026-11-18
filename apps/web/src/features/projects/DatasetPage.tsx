@@ -185,7 +185,8 @@ function Dataset({ projectId, datasetId }: { projectId: string; datasetId: strin
                 </TableCell>
                 {dataset.columns.map((column) => (
                   <TableCell key={column} className="max-w-80 align-top whitespace-pre-wrap">
-                    <Value value={item[column]} />
+                    {/* Own fields only: "constructor" must not show Object.prototype's. */}
+                    <Value value={Object.hasOwn(item, column) ? item[column] : undefined} />
                   </TableCell>
                 ))}
               </TableRow>

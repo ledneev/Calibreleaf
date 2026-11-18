@@ -140,6 +140,18 @@ describe("the dataset page", () => {
     expect(within(second as HTMLElement).getAllByText("—")).toHaveLength(3);
   });
 
+  test("a column named like an Object.prototype property, missing in a row, is empty (security review LOW-2)", async () => {
+    const meta = dataset({ row_count: 1, columns: ["constructor", "toString", "__proto__"] });
+    setup({
+      meta,
+      items: () => HttpResponse.json<ItemsPage>({ dataset: meta, offset: 0, items: [{}] }),
+    });
+    const rendered = await table();
+    const [, row] = within(rendered).getAllByRole("row");
+    expect(within(row as HTMLElement).getAllByText("—")).toHaveLength(3);
+    expect(rendered.textContent).not.toMatch(/native code|object Object/);
+  });
+
   test("pages of fifty: next and previous, the edges inert", async () => {
     const { requests } = setup();
     await table();
