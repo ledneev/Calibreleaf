@@ -12,7 +12,9 @@ import {
   messageForCode,
   PASSWORD_CHANGE_CODES,
   PROJECT_CREATE_CODES,
+  PROJECT_DELETE_CODES,
   PROJECT_MESSAGES,
+  PROJECT_UPDATE_CODES,
   projectErrorMessage,
   retryAfterText,
   SESSION_REVOKE_CODES,
@@ -152,22 +154,47 @@ describe("invitation errors (none falls through to the generic text)", () => {
 });
 
 describe("project errors (none falls through to the generic text)", () => {
-  it.each(PROJECT_CREATE_CODES)("create: %s", (code) => {
-    const text = projectErrorMessage(apiError(409, code));
+  it.each([
+    ...PROJECT_CREATE_CODES.map((code) => ["create", code] as const),
+    ...PROJECT_UPDATE_CODES.map((code) => ["update", code] as const),
+    ...PROJECT_DELETE_CODES.map((code) => ["delete", code] as const),
+  ])("%s: %s", (action, code) => {
+    const text = projectErrorMessage(action, apiError(409, code));
     expect(text).not.toBe(MESSAGES.unknown);
     expect(text).not.toMatch(/\d/);
   });
 
   it("the context texts", () => {
-    expect(projectErrorMessage(apiError(409, "name_taken"))).toBe(PROJECT_MESSAGES.name_taken);
-    expect(projectErrorMessage(new TypeError("Failed to fetch"))).toBe(
-      PROJECT_MESSAGES.create_unconfirmed,
+    expect(projectErrorMessage("update", apiError(409, "name_taken"))).toBe(
+      PROJECT_MESSAGES.name_taken,
     );
+    expect(projectErrorMessage("delete", apiError(403, "forbidden"))).toBe(
+      PROJECT_MESSAGES.forbidden,
+    );
+    expect(projectErrorMessage("update", apiError(404, "not_found"))).toBe(
+      PROJECT_MESSAGES.not_found,
+    );
+    // Creating: a 404 is the organization, not the project.
+    expect(projectErrorMessage("create", apiError(404, "not_found"))).toBe(MESSAGES.not_found);
+    expect(projectErrorMessage("delete", apiError(409, "project_has_foreign_datasets"))).toBe(
+      MESSAGES.project_has_foreign_datasets,
+    );
+    for (const action of ["create", "update", "delete"] as const) {
+      expect(projectErrorMessage(action, new TypeError("Failed to fetch"))).toBe(
+        PROJECT_MESSAGES[`${action}_unconfirmed`],
+      );
+    }
   });
 
-  it("the code list only holds codes the API knows or the client's own", () => {
+  it("the code lists only hold codes the API knows or the client's own", () => {
     const known = new Set([...codes, "validation_error"]);
-    for (const code of PROJECT_CREATE_CODES) expect(known.has(code)).toBe(true);
+    for (const code of [
+      ...PROJECT_CREATE_CODES,
+      ...PROJECT_UPDATE_CODES,
+      ...PROJECT_DELETE_CODES,
+    ]) {
+      expect(known.has(code)).toBe(true);
+    }
   });
 });
 

@@ -172,19 +172,53 @@ export const PROJECT_CREATE_CODES = [
   "not_authenticated",
 ] as const;
 
+/** Renaming and deleting: the author or an admin/owner (services/projects.py `can_modify`). */
+export const PROJECT_UPDATE_CODES = [
+  "name_taken",
+  "forbidden",
+  "not_found",
+  "validation_error",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+export const PROJECT_DELETE_CODES = [
+  "project_has_foreign_datasets",
+  "forbidden",
+  "not_found",
+  "validation_error",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+
 export const PROJECT_MESSAGES = {
   name_required: "Enter a name.",
   name_too_long: "This name is too long. Use a shorter one.",
   description_too_long: "This description is too long. Use a shorter one.",
   name_taken: "A project with this name already exists in this organization. Choose another name.",
-  // No answer at all: the project may exist. Repeating is safe: a duplicate name is refused.
+  forbidden: "Only the project's author or an admin of the organization can change or delete it.",
+  not_found: "This project no longer exists. The list has been reloaded.",
+  // No answer at all: the change may have happened. Repeating is safe: a duplicate name is
+  // refused, a rename to the same name changes nothing, a second delete finds nothing.
   create_unconfirmed:
     "We could not confirm that the project was created. Check the list; if it is not there, try again.",
+  update_unconfirmed:
+    "We could not confirm that the project was changed. Check the list and try again if needed.",
+  delete_unconfirmed:
+    "We could not confirm that the project was deleted. Check the list and try again if needed.",
 } as const satisfies Record<string, string>;
 
-export function projectErrorMessage(error: unknown): string {
-  if (error instanceof TypeError) return PROJECT_MESSAGES.create_unconfirmed;
-  if (error instanceof ApiError && error.code === "name_taken") return PROJECT_MESSAGES.name_taken;
+export function projectErrorMessage(
+  action: "create" | "update" | "delete",
+  error: unknown,
+): string {
+  if (error instanceof TypeError) return PROJECT_MESSAGES[`${action}_unconfirmed`];
+  if (error instanceof ApiError) {
+    if (error.code === "name_taken") return PROJECT_MESSAGES.name_taken;
+    if (action !== "create" && error.code === "forbidden") return PROJECT_MESSAGES.forbidden;
+    if (action !== "create" && error.code === "not_found") return PROJECT_MESSAGES.not_found;
+  }
   return errorMessage(error);
 }
 
