@@ -113,6 +113,54 @@ def test_mcp_decisions(tool_name: object, tool_input: object, expected_blocked: 
     assert blocked(tool_name, tool_input) is expected_blocked
 
 
+# ------------------------------------------------------------------ path parameters
+
+
+def path_tools() -> list[tuple[str, str]]:
+    """(tool, path parameter) for every allowed tool of the snapshot that has one."""
+    return sorted(
+        (tool, param)
+        for tool, params in load_snapshot().items()
+        if tool not in guard.MCP_DENIED_TOOLS
+        for param in params & guard.MCP_PATH_PARAMS
+    )
+
+
+def test_path_tools_are_the_expected_ones() -> None:
+    # Guards the parametrization below against an empty list.
+    assert path_tools() == [
+        ("browser_console_messages", "filename"),
+        ("browser_find", "filename"),
+        ("browser_network_request", "filename"),
+        ("browser_network_requests", "filename"),
+        ("browser_snapshot", "filename"),
+        ("browser_take_screenshot", "filename"),
+    ]
+
+
+@pytest.mark.parametrize(("tool", "param"), path_tools())
+@pytest.mark.parametrize(
+    "value",
+    [
+        "shot.png",
+        ".claude/reports/screens/shot.png",  # even inside the output dir
+        "D:/repo/.env",
+        "..\\..\\guard.py",
+        "",
+        None,
+        ["a.png"],
+    ],
+)
+def test_path_parameter_present_is_blocked(tool: str, param: str, value: object) -> None:
+    reason = guard.mcp_block_reason(P + tool, {param: value})
+    assert reason is not None and "path parameter" in reason
+
+
+@pytest.mark.parametrize(("tool", "param"), path_tools())
+def test_path_parameter_absent_is_allowed(tool: str, param: str) -> None:
+    assert not blocked(P + tool, {})
+
+
 # ------------------------------------------------------------------ end to end (fail closed)
 
 

@@ -254,9 +254,16 @@ def mcp_block_reason(tool_name: object, tool_input: object) -> str | None:
     unknown = sorted(params - known)
     if unknown:
         return f"unknown parameter(s) {', '.join(unknown)} for {tool}"
-    restricted = sorted(params & (MCP_PATH_PARAMS | MCP_URL_PARAMS))
-    if restricted:
-        return f"parameter(s) {', '.join(restricted)} are not allowed yet"
+    paths = sorted(params & MCP_PATH_PARAMS)
+    if paths:  # whatever the value: no path is validated, none is needed
+        return (
+            f"path parameter(s) {', '.join(paths)} are not allowed: the server writes them into "
+            "the repository. Omit them; a screenshot without filename is saved to the MCP "
+            "output directory and returned in the answer"
+        )
+    urls = sorted(params & MCP_URL_PARAMS)
+    if urls:
+        return f"parameter(s) {', '.join(urls)} are not allowed yet"
     return None
 
 
