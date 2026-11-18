@@ -72,6 +72,9 @@ docs/journal/   AI-assisted development log, one file per entry (docs/journal.md
   protected files and destructive git on a dirty tree. Tests:
   `uv run --no-project --with pytest pytest .claude/hooks`. Review changes there like code
   with access to secrets: hooks run with the user's permissions.
+- Browser MCP (Playwright) for manual UI checks, its hook and residual risks:
+  `docs/browser-mcp.md`. Start `claude` from the repo root: from a subdirectory the project
+  settings (hooks, deny rules) are not loaded.
 
 ## Conventions
 - API changes: update Pydantic schemas first, regenerate the client, then the UI.

@@ -465,6 +465,14 @@ def test_end_to_end_allows_and_blocks() -> None:
     assert "BLOCKED" in denied.stderr and "browser_evaluate" in denied.stderr
 
 
+def test_block_message_names_a_document_that_exists() -> None:
+    denied = run_hook(["pre-mcp"], payload("browser_evaluate", {"function": "() => 1"}))
+    named = re.search(r"\(see ([^)\s]+)\)", denied.stderr)
+    assert named, denied.stderr
+    assert named.group(1) == guard.MCP_DOC
+    assert (HOOKS.parents[1] / named.group(1)).is_file()
+
+
 @pytest.mark.parametrize(
     ("argv", "stdin"),
     [

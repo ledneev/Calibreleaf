@@ -76,6 +76,7 @@ TEXT_SUFFIXES = {
 # A version bump re-dumps the snapshot and updates this table; test_guard_mcp.py fails until
 # both agree. Unknown tools and unknown parameters are blocked, so drift cannot slip through.
 PLAYWRIGHT_MCP_VERSION = "0.0.85"
+MCP_DOC = "docs/browser-mcp.md"  # named in every block message
 MCP_SERVER_NAME = "playwright"
 MCP_TOOL_PREFIX = f"mcp__{MCP_SERVER_NAME}__"
 # The settings.json matcher is wider than the prefix: a Playwright server registered under
@@ -458,7 +459,7 @@ def pre_mcp(data: dict[str, object], root: Path) -> int:
     if reason:
         print(
             f"BLOCKED: {reason}. Playwright MCP calls are restricted by .claude/hooks/guard.py "
-            "(see docs/browser-mcp.md). Ask the human if you believe this call is required.",
+            f"(see {MCP_DOC}). Ask the human if you believe this call is required.",
             file=sys.stderr,
         )
         return 2
