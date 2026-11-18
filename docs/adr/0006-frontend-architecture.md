@@ -283,6 +283,40 @@ the section nor the list request exists.
   `apps/api/tests/test_reauth_window.py`, both session revokes are in `NOT_SENSITIVE`
   ("protective"), so only the password change is tested with the wrapper's repeat.
 
+### Projects and datasets
+`src/features/projects` (PR-3, step е7).
+- Pages: `/orgs/:orgId/projects` (list, create, edit, delete), `.../projects/:projectId` (the
+  project and its datasets, upload), `.../projects/:projectId/datasets/:datasetId` (rows, delete).
+  Like the organization guard, an id the API would not write is not found without a request, a
+  404 is not found, and an answer for another id is never shown under the address; a dataset is
+  shown only when its `project_id` is the project of the URL.
+- Who may change what mirrors `services/projects.py` `can_modify`: the author or an admin/owner
+  edits and deletes a project and deletes a dataset (`permissions.ts`). A member's own project
+  that holds someone else's dataset is still offered: only the server knows, and its
+  `project_has_foreign_datasets` is explained in the open dialog.
+- Lengths of names and descriptions are checked before sending the way the server counts them:
+  NFC, trimmed, then code points and UTF-8 bytes (`src/shared/lib/text-limit.ts`), with the
+  limits from `GET /api/limits`; without limits the server decides.
+- Upload (`dataset-file.ts`): JSON is an array of objects only (decision Р-3-2), JSONL is one
+  object per line. The file is checked in the browser by the server's rules in the server's
+  order (`routers/datasets.py` `parse_upload`, `services/datasets.py` `parse_items`), so a
+  refusal is explained before the body travels; hidden characters, invalid Unicode and the
+  server's column-name rules stay the server's job. The size limit applies to the body as sent,
+  `JSON.stringify({name, items})` in UTF-8 bytes, not to the file; a file over twice the limit is
+  refused unread (Р-3-5). `JSON.parse` turns integers beyond 2^53 into the nearest double: an
+  accepted risk (Р-3-4).
+- Stopping an upload (Р-3-1) is the one exception to `closeUnlessBusy`: while the upload is on
+  its way, the dialog's Cancel becomes "Stop upload" and aborts the request through its
+  `AbortSignal`; Escape, the close button and outside clicks are still ignored. The generated
+  `useUploadDataset` takes its request options once per hook, not per call, so the dialog's
+  `useMutation` calls the generated `uploadDataset(..., { signal })` itself. A stopped upload and
+  one without any answer (`TypeError`) have an unknown outcome: the dialog closes, the page says
+  so and asks the list again; nothing is repeated on its own, and a repeat by the user under the
+  same name is refused (`409 name_taken`). There is no general request timeout: other dialogs
+  still wait for their answer (accepted risk, backlog).
+- Rows: fifty per page (`limit` up to 100), values as text; `null` and a missing field are shown
+  apart. A dataset never changes after upload (ADR-0005), so its pages have `staleTime: Infinity`.
+
 ### Busy controls
 A busy `Button` sets `aria-busy` and `aria-disabled`, ignores clicks and its form's implicit
 submit, and is not `disabled`, so it keeps focus (a `disabled` button drops focus to `body`, which

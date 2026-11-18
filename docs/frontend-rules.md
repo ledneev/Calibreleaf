@@ -11,7 +11,8 @@ If a rule is wrong or blocks you, say so and ask; do not work around it.
 
 ## Data and API
 - Use the generated hooks from `packages/api-client`. Never edit generated files. Never call
-  `fetch` directly in components.
+  `fetch` directly in components. A request that must be abortable per call (the dataset upload)
+  uses its own `useMutation` around the generated function, which takes `{ signal }`.
 - ESLint forbids direct network calls in `apps/web/src` (`fetch`, `XMLHttpRequest`,
   `sendBeacon`, `WebSocket`, `EventSource`, reached directly, through any object, by a string or
   template-literal key, by destructuring or `Reflect`). The ban is best effort: it catches
@@ -58,7 +59,11 @@ If a rule is wrong or blocks you, say so and ask; do not work around it.
   organization and the affected lists.
 - A dialog waiting for its request's answer (a link shown once, a refusal's text) cannot be
   closed while the request is on its way: use `closeUnlessBusy` (`src/shared/ui/close-guard.ts`)
-  as its `onOpenChange` and mark Cancel `aria-disabled`.
+  as its `onOpenChange` and mark Cancel `aria-disabled`. The one exception is stopping an upload
+  (ADR-0006, "Projects and datasets"): its outcome is then unknown, so the page says so and
+  reloads the list.
+- Lengths the server limits are counted as it counts them: `textProblem` in
+  `src/shared/lib/text-limit.ts` (NFC, trimmed, code points and UTF-8 bytes), never `.length`.
 - One `use*` mutation hook serves many controls (rows of a table): a second `mutate()` replaces
   the callbacks of the first, still on its way. While it is pending, block every control that
   could call it again (busy, `blockOpeningWhile`), not only the one that started it.
