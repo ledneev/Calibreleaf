@@ -104,7 +104,46 @@ def test_denied_tools_are_exactly_the_agreed_set() -> None:
         "browser_file_upload",
         "browser_drop",
         "browser_tabs",
+        "browser_network_request",
     } == guard.MCP_DENIED_TOOLS
+
+
+# browser_network_requests stays allowed. Every parameter of the 0.0.85 schema is classified;
+# the handler prints only `[METHOD] url => [status] text` per request (renderRequestLine),
+# never headers, cookies or bodies. A new parameter fails test_table_matches_the_pinned_snapshot.
+NETWORK_LIST_PARAMS = {
+    "static": True,  # include static resources in the list
+    "filter": "/api/.*",  # URL regexp
+    "all": True,  # since the session start, not the last navigation
+}
+
+
+def test_network_list_parameters_are_all_classified() -> None:
+    assert load_snapshot()["browser_network_requests"] == {*NETWORK_LIST_PARAMS, "filename"}
+
+
+@pytest.mark.parametrize(("param", "value"), sorted(NETWORK_LIST_PARAMS.items()))
+def test_network_list_parameter_is_allowed(param: str, value: object) -> None:
+    assert not blocked(P + "browser_network_requests", {param: value})
+
+
+def test_network_list_filename_is_blocked() -> None:
+    assert blocked(P + "browser_network_requests", {"filename": "net.log"})
+
+
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        {"index": 1},  # full details: request and response headers
+        {"index": 1, "part": "request-headers"},
+        {"index": 1, "part": "response-headers"},
+        {"index": 1, "part": "request-body"},
+        {"index": 1, "part": "response-body"},
+    ],
+)
+def test_network_request_details_are_denied(tool_input: dict[str, object]) -> None:
+    reason = guard.mcp_block_reason(P + "browser_network_request", tool_input)
+    assert reason == "browser_network_request is denied in this project"
 
 
 # ------------------------------------------------------------------ decisions
@@ -204,7 +243,6 @@ def test_path_tools_are_the_expected_ones() -> None:
     assert path_tools() == [
         ("browser_console_messages", "filename"),
         ("browser_find", "filename"),
-        ("browser_network_request", "filename"),
         ("browser_network_requests", "filename"),
         ("browser_snapshot", "filename"),
         ("browser_take_screenshot", "filename"),

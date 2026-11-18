@@ -6,6 +6,7 @@
       "mcp__playwright__browser_file_upload",
       "mcp__playwright__browser_drop",
       "mcp__playwright__browser_tabs",
+      "mcp__playwright__browser_network_request",
       "Read(//**/.env)",
       "Read(//**/.env.local)",
       "Read(//**/.env.*.local)",

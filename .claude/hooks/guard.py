@@ -85,7 +85,10 @@ MCP_TOOL_PREFIX = f"mcp__{MCP_SERVER_NAME}__"
 MCP_HOOK_MATCHER = "mcp__.*[Pp]laywright.*"
 # Denied whatever the arguments; repeated in the permissions of .claude/settings.json.
 # run_code_unsafe runs code in the server process, evaluate runs JS in the page instead of
-# acting as a user, file_upload and drop read local files, tabs opens extra pages.
+# acting as a user, file_upload and drop read local files, tabs opens extra pages,
+# network_request returns request and response headers (session cookie, CSRF token) and
+# bodies (a login request carries the password). The list (browser_network_requests:
+# method, URL, status) stays allowed.
 MCP_DENIED_TOOLS = frozenset(
     {
         "browser_run_code_unsafe",
@@ -93,6 +96,7 @@ MCP_DENIED_TOOLS = frozenset(
         "browser_file_upload",
         "browser_drop",
         "browser_tabs",
+        "browser_network_request",
     }
 )
 # Parameters that name a local file. The server writes or reads it inside the workspace root,
