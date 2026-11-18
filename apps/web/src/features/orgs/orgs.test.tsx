@@ -20,6 +20,7 @@ import {
   status,
   unauthenticated,
   USER_A,
+  projectsPageEndpoints,
 } from "@/test/harness";
 import { server } from "@/test/msw-server";
 
@@ -42,6 +43,7 @@ const withOrgs =
 /** Answers GET /api/orgs/{id} per organization from a list (the last answer repeats). */
 function orgEndpoint(answers: Record<string, (() => Response)[]>) {
   const calls: string[] = [];
+  projectsPageEndpoints();
   server.use(
     // The members page lists the members of the organization it opens.
     http.get("/api/orgs/:orgId/members", () => HttpResponse.json([])),

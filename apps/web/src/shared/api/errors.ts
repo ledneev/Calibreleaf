@@ -42,6 +42,10 @@ export const MESSAGES = {
   organization_not_found:
     "This organization does not exist or you are not a member of it. Check the link or pick another organization.",
   page_not_found: "This page does not exist. Check the link or go back to your organizations.",
+  dataset_not_found:
+    "This dataset does not exist or was deleted. Check the link or pick a dataset from its project.",
+  project_not_found:
+    "This project does not exist or was deleted. Check the link or pick a project from the list.",
   // An unknown, used, revoked or expired token look the same (the API answers 404 for all).
   invitation_invalid:
     "This invitation link is not valid any more. Open the original link again, or ask for a new invitation.",
@@ -157,6 +161,171 @@ export function invitationErrorMessage(action: "create" | "revoke", error: unkno
  */
 export function invitationOriginWarning(origin: string): string {
   return `This link points to ${origin}, not to this site. It may not open for the invitee: ask whoever runs BenchPress to check BENCHPRESS_ALLOWED_ORIGIN.`;
+}
+
+/**
+ * Codes creating a project can answer (routers/projects.py, services/projects.py, the member, CSRF
+ * and session dependencies, the Fetch Metadata middleware). Any member may create one.
+ */
+export const PROJECT_CREATE_CODES = [
+  "name_taken",
+  "validation_error",
+  "not_found",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+
+/** Renaming and deleting: the author or an admin/owner (services/projects.py `can_modify`). */
+export const PROJECT_UPDATE_CODES = [
+  "name_taken",
+  "forbidden",
+  "not_found",
+  "validation_error",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+export const PROJECT_DELETE_CODES = [
+  "project_has_foreign_datasets",
+  "forbidden",
+  "not_found",
+  "validation_error",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+
+export const PROJECT_MESSAGES = {
+  name_required: "Enter a name.",
+  name_too_long: "This name is too long. Use a shorter one.",
+  description_too_long: "This description is too long. Use a shorter one.",
+  name_taken: "A project with this name already exists in this organization. Choose another name.",
+  forbidden: "Only the project's author or an admin of the organization can change or delete it.",
+  not_found: "This project no longer exists. The list has been reloaded.",
+  // No answer at all: the change may have happened. Repeating is safe: a duplicate name is
+  // refused, a rename to the same name changes nothing, a second delete finds nothing.
+  create_unconfirmed:
+    "We could not confirm that the project was created. Check the list; if it is not there, try again.",
+  update_unconfirmed:
+    "We could not confirm that the project was changed. Check the list and try again if needed.",
+  delete_unconfirmed:
+    "We could not confirm that the project was deleted. Check the list and try again if needed.",
+} as const satisfies Record<string, string>;
+
+export function projectErrorMessage(
+  action: "create" | "update" | "delete",
+  error: unknown,
+): string {
+  if (error instanceof TypeError) return PROJECT_MESSAGES[`${action}_unconfirmed`];
+  if (error instanceof ApiError) {
+    if (error.code === "name_taken") return PROJECT_MESSAGES.name_taken;
+    if (action !== "create" && error.code === "forbidden") return PROJECT_MESSAGES.forbidden;
+    if (action !== "create" && error.code === "not_found") return PROJECT_MESSAGES.not_found;
+  }
+  return errorMessage(error);
+}
+
+/**
+ * Codes a dataset upload can answer (routers/datasets.py upload_dataset and parse_upload,
+ * services/datasets.py create, the member pre-check, upload slots, CSRF and session
+ * dependencies, the Fetch Metadata middleware). `validation_error` is the dataset's name.
+ */
+export const DATASET_UPLOAD_CODES = [
+  "invalid_dataset",
+  "name_taken",
+  "not_found",
+  "validation_error",
+  "payload_too_large",
+  "body_timeout",
+  "uploads_busy",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+
+/**
+ * `422 invalid_dataset` with its `reason`: every reason the server raises (routers/datasets.py,
+ * services/datasets.py). No numbers: limits are shown from the API where needed.
+ */
+export const DATASET_REASON_MESSAGES = {
+  not_json: "The file is not valid JSON.",
+  too_deep: "The file is nested too deeply. Each item must be a flat object.",
+  not_an_object: "The upload could not be read. Try again.",
+  non_finite_number: "The file contains NaN or Infinity, which JSON does not allow.",
+  items_not_a_list: "The file must hold a list of items.",
+  no_items: "The file holds no items.",
+  too_many_rows: "The file has too many items for one dataset. Split it into smaller files.",
+  item_not_an_object: "Every item must be an object with named fields.",
+  invalid_unicode: "The file contains characters that cannot be stored, such as a NUL character.",
+  invalid_column_name:
+    "A field name is empty, too long, or contains hidden characters. Rename it and try again.",
+  too_many_columns: "The items have too many different field names for one dataset.",
+  duplicate_column:
+    "An item has two fields that differ only in spacing or Unicode form. Rename one of them.",
+  nested_value: "Field values must be text, numbers, true, false or null, not lists or objects.",
+  value_too_long: "A text value is too long. Shorten it and try again.",
+} as const satisfies Record<string, string>;
+
+export const DATASET_MESSAGES = {
+  file_required: "Choose a JSON or JSONL file.",
+  file_too_large: "The file is too large to upload. Split it into smaller files.",
+  not_json_line: (line: number) => `Line ${String(line)} is not valid JSON.`,
+  name_required: "Enter a name.",
+  name_too_long: "This name is too long. Use a shorter one.",
+  name_taken: "A dataset with this name already exists in this project. Choose another name.",
+  project_gone: "This project no longer exists. Go back to the projects list.",
+  // Cancelled or no answer: the dataset may have been saved (decision Р-3-1). Repeating is safe:
+  // a second upload under the same name is refused.
+  unconfirmed:
+    "The upload was stopped before we heard back. It may have been saved: check the list before uploading again.",
+} as const;
+
+export function datasetUploadErrorMessage(error: unknown): string {
+  if (error instanceof TypeError || isAbort(error)) return DATASET_MESSAGES.unconfirmed;
+  if (error instanceof ApiError) {
+    if (error.code === "invalid_dataset" && error.reason !== undefined) {
+      if (Object.hasOwn(DATASET_REASON_MESSAGES, error.reason)) {
+        return DATASET_REASON_MESSAGES[error.reason as keyof typeof DATASET_REASON_MESSAGES];
+      }
+    }
+    if (error.code === "name_taken") return DATASET_MESSAGES.name_taken;
+    if (error.code === "not_found") return DATASET_MESSAGES.project_gone;
+  }
+  return errorMessage(error);
+}
+
+/** Deleting a dataset: the author or an admin/owner (services/datasets.py delete, R13). */
+export const DATASET_DELETE_CODES = [
+  "forbidden",
+  "not_found",
+  "validation_error",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+
+export const DATASET_DELETE_MESSAGES = {
+  forbidden: "Only the dataset's author or an admin of the organization can delete it.",
+  not_found: "This dataset no longer exists.",
+  unconfirmed:
+    "We could not confirm that the dataset was deleted. Check the project's list and try again if needed.",
+} as const satisfies Record<string, string>;
+
+export function datasetDeleteErrorMessage(error: unknown): string {
+  if (error instanceof TypeError) return DATASET_DELETE_MESSAGES.unconfirmed;
+  if (error instanceof ApiError && error.code === "forbidden") {
+    return DATASET_DELETE_MESSAGES.forbidden;
+  }
+  if (error instanceof ApiError && error.code === "not_found") {
+    return DATASET_DELETE_MESSAGES.not_found;
+  }
+  return errorMessage(error);
+}
+
+/** A fetch stopped by its AbortSignal rejects with a DOMException named AbortError. */
+export function isAbort(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
 }
 
 /**

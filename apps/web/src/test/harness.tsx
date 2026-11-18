@@ -164,3 +164,14 @@ export function accountPageEndpoints() {
     ),
   );
 }
+
+/**
+ * The requests of an organization's projects page (where `/orgs/:orgId` leads): no projects,
+ * and the limits. Tests of other features that land there call this.
+ */
+export function projectsPageEndpoints() {
+  server.use(
+    http.get("/api/orgs/:orgId/projects", () => HttpResponse.json([])),
+    http.get(getGetLimitsUrl(), () => HttpResponse.json(LIMITS)),
+  );
+}

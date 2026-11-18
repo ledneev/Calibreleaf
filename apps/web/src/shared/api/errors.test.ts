@@ -3,6 +3,10 @@ import codesFile from "../../../../../packages/api-client/error-codes.json?raw";
 import {
   ACCOUNT_MESSAGES,
   accountErrorMessage,
+  DATASET_MESSAGES,
+  DATASET_REASON_MESSAGES,
+  DATASET_UPLOAD_CODES,
+  datasetUploadErrorMessage,
   errorMessage,
   INVITATION_CREATE_CODES,
   INVITATION_MESSAGES,
@@ -11,6 +15,11 @@ import {
   MESSAGES,
   messageForCode,
   PASSWORD_CHANGE_CODES,
+  PROJECT_CREATE_CODES,
+  PROJECT_DELETE_CODES,
+  PROJECT_MESSAGES,
+  PROJECT_UPDATE_CODES,
+  projectErrorMessage,
   retryAfterText,
   SESSION_REVOKE_CODES,
   SESSION_REVOKE_OTHERS_CODES,
@@ -148,6 +157,51 @@ describe("invitation errors (none falls through to the generic text)", () => {
   });
 });
 
+describe("project errors (none falls through to the generic text)", () => {
+  it.each([
+    ...PROJECT_CREATE_CODES.map((code) => ["create", code] as const),
+    ...PROJECT_UPDATE_CODES.map((code) => ["update", code] as const),
+    ...PROJECT_DELETE_CODES.map((code) => ["delete", code] as const),
+  ])("%s: %s", (action, code) => {
+    const text = projectErrorMessage(action, apiError(409, code));
+    expect(text).not.toBe(MESSAGES.unknown);
+    expect(text).not.toMatch(/\d/);
+  });
+
+  it("the context texts", () => {
+    expect(projectErrorMessage("update", apiError(409, "name_taken"))).toBe(
+      PROJECT_MESSAGES.name_taken,
+    );
+    expect(projectErrorMessage("delete", apiError(403, "forbidden"))).toBe(
+      PROJECT_MESSAGES.forbidden,
+    );
+    expect(projectErrorMessage("update", apiError(404, "not_found"))).toBe(
+      PROJECT_MESSAGES.not_found,
+    );
+    // Creating: a 404 is the organization, not the project.
+    expect(projectErrorMessage("create", apiError(404, "not_found"))).toBe(MESSAGES.not_found);
+    expect(projectErrorMessage("delete", apiError(409, "project_has_foreign_datasets"))).toBe(
+      MESSAGES.project_has_foreign_datasets,
+    );
+    for (const action of ["create", "update", "delete"] as const) {
+      expect(projectErrorMessage(action, new TypeError("Failed to fetch"))).toBe(
+        PROJECT_MESSAGES[`${action}_unconfirmed`],
+      );
+    }
+  });
+
+  it("the code lists only hold codes the API knows or the client's own", () => {
+    const known = new Set([...codes, "validation_error"]);
+    for (const code of [
+      ...PROJECT_CREATE_CODES,
+      ...PROJECT_UPDATE_CODES,
+      ...PROJECT_DELETE_CODES,
+    ]) {
+      expect(known.has(code)).toBe(true);
+    }
+  });
+});
+
 describe("account errors (none falls through to the generic text)", () => {
   it.each(PASSWORD_CHANGE_CODES)("password: %s", (code) => {
     expect(accountErrorMessage("password", apiError(422, code))).not.toBe(MESSAGES.unknown);
@@ -186,5 +240,61 @@ describe("account errors (none falls through to the generic text)", () => {
     ]) {
       expect(known.has(code)).toBe(true);
     }
+  });
+});
+
+describe("dataset upload errors (none falls through to the generic text)", () => {
+  // Every reason the server raises (routers/datasets.py, services/datasets.py): 14.
+  const SERVER_REASONS = [
+    "not_json",
+    "too_deep",
+    "not_an_object",
+    "non_finite_number",
+    "items_not_a_list",
+    "no_items",
+    "too_many_rows",
+    "item_not_an_object",
+    "invalid_unicode",
+    "invalid_column_name",
+    "too_many_columns",
+    "duplicate_column",
+    "nested_value",
+    "value_too_long",
+  ];
+
+  it("has a text for exactly the server's reasons", () => {
+    expect(Object.keys(DATASET_REASON_MESSAGES).sort()).toEqual([...SERVER_REASONS].sort());
+  });
+
+  it.each(SERVER_REASONS)("invalid_dataset, %s", (reason) => {
+    const error = new ApiError({ status: 422, code: "invalid_dataset", reason });
+    expect(datasetUploadErrorMessage(error)).toBe(
+      DATASET_REASON_MESSAGES[reason as keyof typeof DATASET_REASON_MESSAGES],
+    );
+    expect(datasetUploadErrorMessage(error)).not.toMatch(/\d/);
+  });
+
+  it.each(DATASET_UPLOAD_CODES)("%s", (code) => {
+    const text = datasetUploadErrorMessage(apiError(422, code));
+    expect(text).not.toBe(MESSAGES.unknown);
+  });
+
+  it("an unknown reason falls back to the code's text", () => {
+    const error = new ApiError({ status: 422, code: "invalid_dataset", reason: "new_rule" });
+    expect(datasetUploadErrorMessage(error)).toBe(MESSAGES.invalid_dataset);
+  });
+
+  it("cancelled or no answer: the outcome is unknown", () => {
+    expect(datasetUploadErrorMessage(new DOMException("x", "AbortError"))).toBe(
+      DATASET_MESSAGES.unconfirmed,
+    );
+    expect(datasetUploadErrorMessage(new TypeError("Failed to fetch"))).toBe(
+      DATASET_MESSAGES.unconfirmed,
+    );
+  });
+
+  it("the code list only holds codes the API knows or the client's own", () => {
+    const known = new Set([...codes, "validation_error"]);
+    for (const code of DATASET_UPLOAD_CODES) expect(known.has(code)).toBe(true);
   });
 });

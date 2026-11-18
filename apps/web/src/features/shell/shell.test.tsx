@@ -25,6 +25,7 @@ import {
   status,
   unauthenticated,
   USER_A,
+  projectsPageEndpoints,
 } from "@/test/harness";
 import { server } from "@/test/msw-server";
 
@@ -53,6 +54,7 @@ function signedIn(...organizations: MyOrganization[]) {
 /** GET /api/orgs/{id}: found for the listed ones, 404 otherwise; counts the calls per id. */
 function orgEndpoint(...orgs: MyOrganization[]) {
   const calls: string[] = [];
+  projectsPageEndpoints();
   server.use(
     // The members page lists the members of the organization it opens.
     http.get("/api/orgs/:orgId/members", () => HttpResponse.json([])),
