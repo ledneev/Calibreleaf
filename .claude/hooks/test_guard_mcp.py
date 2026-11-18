@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -114,6 +115,40 @@ def test_denied_tools_are_blocked_whatever_the_input(
 )
 def test_mcp_decisions(tool_name: object, tool_input: object, expected_blocked: bool) -> None:
     assert blocked(tool_name, tool_input) is expected_blocked
+
+
+# ------------------------------------------------------------------ server name (M1)
+
+# Names a Playwright server gets when it is not registered as "playwright".
+OTHER_PLAYWRIGHT_SERVERS = [
+    "mcp__plugin_playwright_playwright__browser_navigate",  # marketplace plugin
+    "mcp__playwright-mcp__browser_evaluate",  # claude mcp add playwright-mcp
+    "mcp__Playwright__browser_click",
+    "mcp__my_playwright__browser_take_screenshot",
+    "mcp__playwright_evil__browser_click",
+]
+
+
+def matcher_matches(tool_name: str) -> bool:
+    # Claude Code may anchor the matcher or search with it; both must agree.
+    pattern = re.compile(guard.MCP_HOOK_MATCHER)
+    return bool(pattern.fullmatch(tool_name)) and bool(pattern.search(tool_name))
+
+
+@pytest.mark.parametrize("tool_name", [P + "browser_navigate", *OTHER_PLAYWRIGHT_SERVERS])
+def test_matcher_sends_every_playwright_server_to_the_hook(tool_name: str) -> None:
+    assert matcher_matches(tool_name)
+
+
+@pytest.mark.parametrize("tool_name", OTHER_PLAYWRIGHT_SERVERS)
+def test_other_playwright_server_is_blocked_with_a_hint(tool_name: str) -> None:
+    reason = guard.mcp_block_reason(tool_name, {})
+    assert reason and "register the Playwright MCP server as 'playwright'" in reason
+
+
+def test_server_name_is_parsed_from_the_tool_name() -> None:
+    reason = guard.mcp_block_reason("mcp__plugin_playwright_playwright__browser_click", {})
+    assert reason and "MCP server 'plugin_playwright_playwright'" in reason
 
 
 # ------------------------------------------------------------------ path parameters
@@ -269,7 +304,7 @@ def test_allowed_origin_matches_the_plan() -> None:
 
 def test_settings_run_pre_mcp_for_every_playwright_tool_and_block_on_failure() -> None:
     settings = json.loads((HOOKS.parent / "settings.json").read_text(encoding="utf-8"))
-    entries = [e for e in settings["hooks"]["PreToolUse"] if e["matcher"] == "mcp__playwright__.*"]
+    entries = [e for e in settings["hooks"]["PreToolUse"] if e["matcher"] == guard.MCP_HOOK_MATCHER]
     assert len(entries) == 1
     (hook,) = entries[0]["hooks"]
     assert hook["type"] == "command"

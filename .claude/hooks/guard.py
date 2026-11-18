@@ -6,7 +6,7 @@ Usage (wired in .claude/settings.json):
     guard.py post-edit   PostToolUse Edit|Write|MultiEdit  detect broken encoding (mojibake)
     guard.py pre-bash    PreToolUse  Bash                  stop destructive git on a dirty tree
     guard.py post-bash   PostToolUse Bash                  review pnpm-workspace.yaml after pnpm
-    guard.py pre-mcp     PreToolUse  mcp__playwright__.*   allow only safe Playwright MCP calls
+    guard.py pre-mcp     PreToolUse  mcp__.*[Pp]laywright.* allow only safe Playwright MCP calls
 
 The hook JSON arrives on stdin. Exit codes:
     0  allow / nothing to say
@@ -76,7 +76,13 @@ TEXT_SUFFIXES = {
 # A version bump re-dumps the snapshot and updates this table; test_guard_mcp.py fails until
 # both agree. Unknown tools and unknown parameters are blocked, so drift cannot slip through.
 PLAYWRIGHT_MCP_VERSION = "0.0.85"
-MCP_TOOL_PREFIX = "mcp__playwright__"
+MCP_SERVER_NAME = "playwright"
+MCP_TOOL_PREFIX = f"mcp__{MCP_SERVER_NAME}__"
+# The settings.json matcher is wider than the prefix: a Playwright server registered under
+# another name (a plugin, `claude mcp add playwright-mcp`, a user-scope entry, `Playwright`)
+# still reaches this hook and is blocked with a hint instead of running unchecked. A server
+# renamed without "playwright" in its name is not covered (residual risk, docs/browser-mcp.md).
+MCP_HOOK_MATCHER = "mcp__.*[Pp]laywright.*"
 # Denied whatever the arguments; repeated in the permissions of .claude/settings.json.
 # run_code_unsafe runs code in the server process, evaluate runs JS in the page instead of
 # acting as a user, file_upload and drop read local files, tabs opens extra pages.
@@ -270,8 +276,15 @@ def mcp_url_allowed(url: object) -> bool:
 
 def mcp_block_reason(tool_name: object, tool_input: object) -> str | None:
     """Return why a Playwright MCP call must be blocked, else None. Anything unexpected blocks."""
-    if not isinstance(tool_name, str) or not tool_name.startswith(MCP_TOOL_PREFIX):
-        return f"{tool_name!r} is not a Playwright MCP tool"
+    if not isinstance(tool_name, str):
+        return f"{tool_name!r} is not a tool name"
+    if not tool_name.startswith(MCP_TOOL_PREFIX):
+        server = tool_name.removeprefix("mcp__").split("__", 1)[0]
+        return (
+            f"{tool_name!r} comes from MCP server {server!r}, not {MCP_SERVER_NAME!r}: register "
+            f"the Playwright MCP server as {MCP_SERVER_NAME!r} (.mcp.json), or add this server "
+            "to the table in guard.py after a review"
+        )
     tool = tool_name.removeprefix(MCP_TOOL_PREFIX)
     if tool in MCP_DENIED_TOOLS:
         return f"{tool} is denied in this project"

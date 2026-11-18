@@ -20,7 +20,7 @@
         ]
       },
       {
-        "matcher": "mcp__playwright__.*",
+        "matcher": "mcp__.*[Pp]laywright.*",
         "hooks": [
           {
             "type": "command",
