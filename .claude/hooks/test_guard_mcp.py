@@ -1,0 +1,157 @@
+"""Tests for guard.py pre-mcp. Run:  uv run --no-project --with pytest pytest .claude/hooks"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import guard
+
+GUARD = Path(guard.__file__)
+HOOKS = GUARD.parent
+SNAPSHOT = HOOKS / "testdata" / f"playwright-mcp-{guard.PLAYWRIGHT_MCP_VERSION}-tools.json"
+P = guard.MCP_TOOL_PREFIX
+
+
+def load_snapshot() -> dict[str, set[str]]:
+    data = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    assert data["package"] == f"@playwright/mcp@{guard.PLAYWRIGHT_MCP_VERSION}"
+    return {t["name"]: set(t["inputSchema"].get("properties", {})) for t in data["tools"]}
+
+
+def blocked(tool: object, tool_input: object) -> bool:
+    return guard.mcp_block_reason(tool, tool_input) is not None
+
+
+# ------------------------------------------------------------------ tool table vs snapshot
+
+
+def test_table_matches_the_pinned_snapshot() -> None:
+    snapshot = load_snapshot()
+    assert set(guard.MCP_TOOL_PARAMS) == set(snapshot)
+    for tool, params in snapshot.items():
+        assert guard.MCP_TOOL_PARAMS[tool] == params, tool
+
+
+# Parameters whose name or description mentions a file, path, URL or directory but which are
+# not one: a new parameter that matches the heuristic fails this test until someone classifies it.
+NOT_PATH_OR_URL = {
+    ("browser_drop", "data"),  # MIME map, the tool is denied anyway
+    ("browser_network_requests", "filter"),  # URL regexp for filtering the list
+    ("browser_take_screenshot", "type"),  # image format, "inferred from the filename extension"
+}
+
+
+def test_every_path_or_url_like_parameter_is_classified() -> None:
+    data = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    for tool in data["tools"]:
+        for name, schema in tool["inputSchema"].get("properties", {}).items():
+            text = f"{name} {schema.get('description', '')}".lower()
+            if not any(word in text for word in ("file", "path", "url", "uri", "dir")):
+                continue
+            classified = name in guard.MCP_PATH_PARAMS | guard.MCP_URL_PARAMS
+            assert classified or (tool["name"], name) in NOT_PATH_OR_URL, (tool["name"], name)
+
+
+def test_denied_tools_are_exactly_the_agreed_set() -> None:
+    # The same list is in the permissions of .claude/settings.json; change both together.
+    assert {
+        "browser_run_code_unsafe",
+        "browser_evaluate",
+        "browser_file_upload",
+        "browser_drop",
+        "browser_tabs",
+    } == guard.MCP_DENIED_TOOLS
+
+
+# ------------------------------------------------------------------ decisions
+
+
+@pytest.mark.parametrize("tool", sorted(guard.MCP_DENIED_TOOLS))
+@pytest.mark.parametrize("tool_input", [{}, {"element": "x", "target": "e1"}])
+def test_denied_tools_are_blocked_whatever_the_input(
+    tool: str, tool_input: dict[str, object]
+) -> None:
+    assert blocked(P + tool, tool_input)
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_input", "expected_blocked"),
+    [
+        # allowed: known tool, known parameters, no path or URL
+        (P + "browser_click", {"element": "Save", "target": "e4"}, False),
+        (P + "browser_close", {}, False),
+        (P + "browser_snapshot", {}, False),
+        (P + "browser_snapshot", {"depth": 3, "boxes": True}, False),
+        (P + "browser_take_screenshot", {"type": "png", "fullPage": True}, False),
+        (P + "browser_resize", {"width": 375, "height": 812}, False),
+        (P + "browser_emulate_media", {"colorScheme": "dark"}, False),
+        (P + "browser_press_key", {"key": "Escape"}, False),
+        # not this server, or not a string
+        ("mcp__other__browser_click", {}, True),
+        ("mcp__playwright_evil__browser_click", {}, True),
+        ("browser_click", {}, True),
+        (None, {}, True),
+        (42, {}, True),
+        # unknown tool (e.g. added by a newer version)
+        (P + "browser_install", {}, True),
+        (P + "", {}, True),
+        # unknown parameter, also when the value is harmless
+        (P + "browser_click", {"element": "x", "outputPath": "a"}, True),
+        (P + "browser_close", {"x": None}, True),
+        # the input is not an object
+        (P + "browser_close", None, True),
+        (P + "browser_close", [], True),
+        (P + "browser_close", "x", True),
+    ],
+)
+def test_mcp_decisions(tool_name: object, tool_input: object, expected_blocked: bool) -> None:
+    assert blocked(tool_name, tool_input) is expected_blocked
+
+
+# ------------------------------------------------------------------ end to end (fail closed)
+
+
+def run_hook(argv: list[str], stdin: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(GUARD), *argv],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
+def payload(tool: str, tool_input: object) -> str:
+    return json.dumps(
+        {"hook_event_name": "PreToolUse", "tool_name": P + tool, "tool_input": tool_input}
+    )
+
+
+def test_end_to_end_allows_and_blocks() -> None:
+    allowed = run_hook(["pre-mcp"], payload("browser_snapshot", {}))
+    assert (allowed.returncode, allowed.stderr) == (0, "")
+    denied = run_hook(["pre-mcp"], payload("browser_evaluate", {"function": "() => 1"}))
+    assert denied.returncode == 2
+    assert "BLOCKED" in denied.stderr and "browser_evaluate" in denied.stderr
+
+
+@pytest.mark.parametrize(
+    ("argv", "stdin"),
+    [
+        (["pre-mcp"], "not json"),
+        (["pre-mcp"], ""),  # empty input: no tool name
+        (["pre-mcp"], "[]"),  # JSON, but not an object
+        (["pre-mcp"], '"text"'),
+        (["pre-mcp"], '{"tool_name": "mcp__playwright__browser_close"}'),  # no tool_input
+        (["pre-mcp", "extra"], payload("browser_snapshot", {})),  # bad argv
+    ],
+)
+def test_bad_input_fails_closed(argv: list[str], stdin: str) -> None:
+    result = run_hook(argv, stdin)
+    assert result.returncode == 2, result.stderr
