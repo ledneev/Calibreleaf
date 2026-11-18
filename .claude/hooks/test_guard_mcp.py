@@ -496,3 +496,16 @@ def test_non_object_input_is_named(stdin: str) -> None:
     result = run_hook(["pre-mcp"], stdin)
     assert result.returncode == 2
     assert "TypeError" in result.stderr and "not a JSON object" in result.stderr
+
+
+# ------------------------------------------------------------------ .mcp.json
+
+
+def test_mcp_json_registers_the_pinned_server_the_hook_expects() -> None:
+    config = json.loads((HOOKS.parents[1] / ".mcp.json").read_text(encoding="utf-8"))
+    assert set(config["mcpServers"]) == {guard.MCP_SERVER_NAME}
+    server = config["mcpServers"][guard.MCP_SERVER_NAME]
+    args = cast("list[str]", server["args"])
+    assert f"@playwright/mcp@{guard.PLAYWRIGHT_MCP_VERSION}" in args
+    assert f"--allowed-origins={guard.MCP_ALLOWED_ORIGIN}" in args
+    assert "--isolated" in args

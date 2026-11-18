@@ -4,9 +4,21 @@ An agent drives a real browser against the local dev server through `@playwright
 to **0.0.85**, so that it can check the UI the way a user would. Every call goes through
 `.claude/hooks/guard.py pre-mcp` and the `permissions.deny` list in `.claude/settings.json`.
 
-Status: this file documents the hook and the permissions. The server registration
-(`.mcp.json`), the `ui-reviewer` agent and the `manual-ui-check` skill come in later commits of
-the same PR and will be described here.
+The server is registered in `.mcp.json` as `playwright`: headless installed Chrome, an
+isolated profile per session, `--allowed-origins=http://localhost:5173`, viewport 1280x720.
+Screenshots, page snapshots and console logs go to `.playwright-mcp/` in the repository root
+(gitignored). Clean it after a check: snapshots and logs can contain invitation tokens. The
+`ui-reviewer` agent and a `manual-ui-check` skill are not set up yet (backlog); the main agent
+uses the tools directly.
+
+## Enable it
+
+1. Start `claude` from the repository root. On the first start Claude Code asks to approve
+   the project MCP server `playwright`; approve it (or later in `/mcp`). The first call
+   downloads the package with `npx`.
+2. Start the app (`pnpm --filter web dev`, plus the API if the page needs it).
+3. Ask the agent to open `http://localhost:5173/...` and check the page: it navigates, clicks,
+   types, takes snapshots and screenshots.
 
 ## Before a check
 

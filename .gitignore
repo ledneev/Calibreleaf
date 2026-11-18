@@ -29,3 +29,5 @@ Thumbs.db
 CLAUDE.local.md
 # Reports for the reviewer, attached by the user (CLAUDE.md)
 .claude/reports/
+# Screenshots, snapshots and console logs of the browser MCP (.mcp.json --output-dir)
+.playwright-mcp/
