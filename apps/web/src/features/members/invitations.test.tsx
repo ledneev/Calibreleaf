@@ -351,8 +351,12 @@ describe("creating an invitation", () => {
     });
   });
 
-  test("a link the invitation page would not accept is not shown", async () => {
-    setup({ role: "owner", create: [created("http://localhost:5173/elsewhere#token=x")] });
+  test.each([
+    ["another path", "http://localhost:5173/elsewhere#token=x"],
+    ["a javascript: link", `javascript:/invite#token=${TOKEN}`],
+    ["a user name and password", `http://user:pw@localhost:5173/invite#token=${TOKEN}`],
+  ])("a link the invitation page would not accept is not shown: %s", async (_name, link) => {
+    setup({ role: "owner", create: [created(link)] });
     const { dialog, user } = await openInvite();
     await user.click(within(dialog).getByRole("button", { name: "Create invitation" }));
     expect(
@@ -486,4 +490,15 @@ describe("a link that points elsewhere (decision 2026-11-17, option 3)", () => {
     expect(await screen.findByText("Copied.")).toBeInTheDocument();
     expect(await navigator.clipboard.readText()).toBe(LINK);
   });
+});
+
+test("the dialog shows and copies the normalized link, and still warns about another origin", async () => {
+  const raw = `  HTTP://LOCALHOST:5173/a/../invite#token=${TOKEN}  `;
+  setup({ role: "owner", create: [created(raw)] });
+  const { dialog, user } = await openInvite();
+  await user.click(within(dialog).getByRole("button", { name: "Create invitation" }));
+  expect(await screen.findByRole("textbox", { name: "Invitation link" })).toHaveValue(LINK);
+  expect(screen.getByText(invitationOriginWarning("http://localhost:5173"))).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Copy link" }));
+  expect(await navigator.clipboard.readText()).toBe(LINK);
 });

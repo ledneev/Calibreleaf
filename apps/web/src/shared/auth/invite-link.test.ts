@@ -45,3 +45,44 @@ describe("checkedInviteLink: what the invitation page would accept", () => {
     expect(tokenFromHash(new URL(accepted ?? "").hash)).toBe(token);
   });
 });
+
+describe("checkedInviteLink: web links only, normalized (security review LOW-2 of PR-2b-2b)", () => {
+  const token = "Ab-_09".repeat(5);
+
+  test.each([
+    ["javascript:", `javascript:/invite#token=${token}`],
+    ["data:", `data:/invite#token=${token}`],
+    ["file:", `file:///invite#token=${token}`],
+    ["ftp:", `ftp://app.example/invite#token=${token}`],
+    ["a user name", `https://user@app.example/invite#token=${token}`],
+    ["a user name and password", `https://user:pw@app.example/invite#token=${token}`],
+    ["an empty password", `https://user:@app.example/invite#token=${token}`],
+  ])("%s is refused", (_name, link) => {
+    expect(checkedInviteLink(link)).toBeNull();
+  });
+
+  test.each([
+    [
+      "an upper-case scheme and host",
+      `HTTPS://APP.Example/invite#token=${token}`,
+      `https://app.example/invite#token=${token}`,
+    ],
+    [
+      "surrounding spaces",
+      `  https://app.example/invite#token=${token}\n`,
+      `https://app.example/invite#token=${token}`,
+    ],
+    [
+      "dot segments",
+      `https://app.example/a/../invite#token=${token}`,
+      `https://app.example/invite#token=${token}`,
+    ],
+    [
+      "an empty query mark",
+      `https://app.example/invite?#token=${token}`,
+      `https://app.example/invite?#token=${token}`,
+    ],
+  ])("%s: the normalized href is returned, not the raw string", (_name, link, href) => {
+    expect(checkedInviteLink(link)).toBe(href);
+  });
+});

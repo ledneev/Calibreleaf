@@ -18,11 +18,16 @@ export function tokenFromHash(hash: string): string | null {
 }
 
 /**
- * A link from `POST /invitations`, accepted only if the invitation page would accept it: path
- * `/invite` and a token of the API's shape in the fragment, read by the same tokenFromHash.
- * Returns the link as it came, or null. The origin is not checked (open question for the human:
- * the server builds the link from `allowed_origin`, which in dev may differ from the page's).
+ * A link from `POST /invitations`, accepted only if it is a web link the invitation page would
+ * accept: scheme `http:` or `https:` (any case; the URL parser lower-cases it), no user name or
+ * password, path `/invite`, no query, and a token of the API's shape in the fragment, read by the
+ * same tokenFromHash. Returns the parsed link's `href` (what was checked, normalized: lower-case
+ * scheme and host, resolved dots, no surrounding spaces), never the raw string; null otherwise.
+ * Whether its origin is this page's is the caller's to show (InvitationsSection warns, decision of
+ * 2026-11-17); this function does not compare origins. Security review LOW-2 of PR-2b-2b.
  */
+const WEB_SCHEMES = new Set(["http:", "https:"]);
+
 export function checkedInviteLink(link: string): string | null {
   let url: URL;
   try {
@@ -30,6 +35,8 @@ export function checkedInviteLink(link: string): string | null {
   } catch {
     return null;
   }
+  if (!WEB_SCHEMES.has(url.protocol)) return null;
+  if (url.username !== "" || url.password !== "") return null;
   if (url.pathname !== INVITE_PATH || url.search !== "") return null;
-  return tokenFromHash(url.hash) === null ? null : link;
+  return tokenFromHash(url.hash) === null ? null : url.href;
 }
