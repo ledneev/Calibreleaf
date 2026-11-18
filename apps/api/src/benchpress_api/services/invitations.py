@@ -163,10 +163,14 @@ def _check_email(invitation: Invitation, email: str) -> None:
 async def _consume(
     db: AsyncSession, invitation: Invitation, user_id: uuid.UUID, now: datetime
 ) -> None:
-    """Mark the invitation used, then add the membership (ADR-0004 steps 4-5)."""
+    """Mark the invitation used, then add the membership (ADR-0004 steps 4-5).
+
+    The membership is always `member`, whatever the row says: an admin or owner invitation
+    created before member-only invitations grants nothing more (security review LOW-1).
+    """
     if not await invitations.mark_accepted(db, invitation, now):
         raise NotFound  # used or revoked by a concurrent request
-    db.add(Membership(org_id=invitation.org_id, user_id=user_id, role=invitation.role))
+    db.add(Membership(org_id=invitation.org_id, user_id=user_id, role=Role.MEMBER.value))
     try:
         await db.flush()
     except IntegrityError as exc:
@@ -232,7 +236,7 @@ async def accept_new_account(
 
 async def accept_existing(
     db: AsyncSession, token: str, user: UserContext, *, now: datetime
-) -> tuple[Invitation, Organization]:
+) -> Organization:
     """The signed-in user accepts; the session's e-mail must be the invited one.
 
     A mismatch or an existing membership does not use the invitation up.
@@ -248,4 +252,4 @@ async def accept_existing(
     organization = await db.get(Organization, invitation.org_id)
     if organization is None:
         raise NotFound
-    return invitation, organization
+    return organization

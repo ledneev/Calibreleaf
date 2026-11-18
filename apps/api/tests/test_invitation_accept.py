@@ -21,7 +21,7 @@ from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.services import invitations as invitation_service
 from benchpress_api.services.sessions import hash_token
 
-from world import World, invite, login, sign_in, token_of
+from world import World, invite, legacy_invitation, login, sign_in, token_of
 
 pytestmark = pytest.mark.anyio
 
@@ -480,3 +480,31 @@ async def test_concurrent_wrong_emails_count_each_and_stop_at_the_limit(
 
     assert sorted(results) == ["mismatch"] * 5 + ["not_found"] * 7
     assert await _mismatches(app_sessions, everyone, token) == (5, True)
+
+
+async def test_an_old_admin_invitation_grants_member_only(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    # Security review LOW-1: a pending admin or owner invitation from before member-only
+    # invitations must not grant its role on either path.
+    token_new = "legacy-new-" + "x" * 32
+    token_bob = "legacy-bob-" + "y" * 32
+    for email, token in (("new@example.com", token_new), ("bob@example.com", token_bob)):
+        await legacy_invitation(
+            app_sessions, everyone.org_a, email, "owner", everyone.alice, token=token
+        )
+
+    preview = (await other_client.post(PREVIEW, json={"token": token_new})).json()
+    assert preview["role"] == "member"
+    created = await _accept_new(other_client, token_new)
+    assert created.status_code == 200, created.text
+    assert created.json()["organizations"][0]["role"] == "member"
+
+    headers = await sign_in(client, "bob@example.com")
+    accepted = await client.post(ACCEPT, json={"token": token_bob}, headers=headers)
+    assert accepted.json()["role"] == "member"
+    orgs = {o["name"]: o["role"] for o in (await client.get("/api/orgs")).json()}
+    assert orgs["A"] == "member"

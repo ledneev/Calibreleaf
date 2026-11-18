@@ -118,6 +118,8 @@ async def legacy_invitation(
     email: str,
     role: str,
     invited_by: uuid.UUID,
+    *,
+    token: str | None = None,
 ) -> uuid.UUID:
     """A pending invitation with a role above member, as created before invitations became
     member-only (ADR-0004). The API cannot create one any more; rows may remain."""
@@ -131,7 +133,7 @@ async def legacy_invitation(
                 org_id=org_id,
                 email=email,
                 role=role,
-                token_hash=hash_token(secrets.token_urlsafe(32)),
+                token_hash=hash_token(token or secrets.token_urlsafe(32)),
                 invited_by=invited_by,
                 created_at=now,
                 expires_at=now + timedelta(days=1),

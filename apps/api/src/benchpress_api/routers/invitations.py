@@ -133,7 +133,7 @@ async def preview_invitation(body: TokenIn, db: ReadOnlySession) -> InvitationPr
     found = await invitations.preview(db, body.token, now=utc_now())
     return InvitationPreview(
         organization=InvitedOrganization(id=found.organization.id, name=found.organization.name),
-        role=Role(found.invitation.role),
+        role=Role.MEMBER,  # what accepting grants, whatever an old row says
         email=invitations.masked_email(found.invitation.email),
         password_policy=password_policy(),
     )
@@ -194,9 +194,5 @@ async def accept_invitation(
     body: TokenIn, current: CsrfProtectedSession, db: DbSession
 ) -> AcceptedOrganization:
     """The signed-in user joins the organization of the invitation."""
-    invitation, organization = await invitations.accept_existing(
-        db, body.token, current.user, now=utc_now()
-    )
-    return AcceptedOrganization(
-        id=organization.id, name=organization.name, role=Role(invitation.role)
-    )
+    organization = await invitations.accept_existing(db, body.token, current.user, now=utc_now())
+    return AcceptedOrganization(id=organization.id, name=organization.name, role=Role.MEMBER)
