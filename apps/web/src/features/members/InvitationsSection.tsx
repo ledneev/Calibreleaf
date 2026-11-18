@@ -27,6 +27,7 @@ import {
   AlertDialogFooter,
 } from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
+import { closeUnlessBusy } from "@/shared/ui/close-guard";
 import { Dialog, DialogContent, DialogFooter } from "@/shared/ui/dialog";
 import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
@@ -348,12 +349,7 @@ function InviteDialog({
   };
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
+    <Dialog open onOpenChange={closeUnlessBusy(busy, close)}>
       <DialogContent
         title="Invite to the organization"
         description={

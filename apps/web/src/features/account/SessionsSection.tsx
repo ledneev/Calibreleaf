@@ -21,6 +21,7 @@ import {
 } from "@/shared/ui/alert-dialog";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import { closeUnlessBusy } from "@/shared/ui/close-guard";
 import { Spinner } from "@/shared/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
 
@@ -136,12 +137,10 @@ export function SessionsSection() {
       />
       <AlertDialog
         open={confirming !== null}
-        onOpenChange={(open) => {
-          if (!open && !busy) {
-            setConfirming(null);
-            setError(null);
-          }
-        }}
+        onOpenChange={closeUnlessBusy(busy, () => {
+          setConfirming(null);
+          setError(null);
+        })}
       >
         {confirming !== null && (
           <AlertDialogContent
