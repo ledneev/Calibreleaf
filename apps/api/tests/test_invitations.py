@@ -1,7 +1,7 @@
 """Creating, listing and revoking invitations (ADR-0004, "Регистрация: только по приглашениям")."""
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -184,7 +184,7 @@ async def test_list_keeps_ended_invitations_for_one_lifetime_and_hides_accepted(
         )
         for name, values in (
             ("expired", {"expires_at": now - timedelta(days=1)}),
-            ("old", {"expires_at": now - timedelta(days=8)}),
+            ("old", {"expires_at": now - timedelta(days=4)}),
             ("accepted", {"accepted_at": now}),
         ):
             await s.execute(
@@ -211,3 +211,15 @@ async def test_creating_an_invitation_needs_recent_authentication(
 
     assert response.status_code == 403
     assert response.json() == {"error": {"code": "reauthentication_required"}}
+
+
+async def test_an_invitation_lasts_seventy_two_hours(everyone: World, client: AsyncClient) -> None:
+    # A shorter life for a link that may sit in someone else's mailbox (ADR-0004); inviting
+    # again is one button.
+    headers = await sign_in(client, "alice@example.com")
+    before = utc_now()
+
+    invitation = (await invite(client, everyone, headers, "new@example.com"))["invitation"]
+
+    expires = datetime.fromisoformat(invitation["expires_at"])
+    assert before + timedelta(hours=72) <= expires <= utc_now() + timedelta(hours=72)
