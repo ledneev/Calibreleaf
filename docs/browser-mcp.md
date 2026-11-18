@@ -93,8 +93,12 @@ refused, `.env.example` was read, and `cat` of `.env` through Bash was refused a
 
 Accepted for local manual checks with dev data and dev accounts only:
 
-1. **Launch from a subdirectory.** Claude Code started outside the repository root does not
-   load the project settings, so none of the hooks and deny rules apply.
+1. **Launch from a subdirectory.** A session started in a subdirectory (for example
+   `apps/web`) loads no project settings: none of the hooks and none of the deny rules apply.
+   Verified on Claude Code 2.1.327, in a repository with and without commits: a project
+   PreToolUse hook did not run at all. Start `claude` from the repository root; a shell
+   launcher (for example a PowerShell function that changes to the root first) is the
+   developer's choice and is not part of the repository.
 2. **A server renamed without "playwright" in its name** is not matched by the hook. The
    tool list of the `ui-reviewer` agent and the human's approval of the server in `/mcp` cover
    this.

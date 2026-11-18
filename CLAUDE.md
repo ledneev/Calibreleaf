@@ -73,8 +73,10 @@ docs/journal/   AI-assisted development log, one file per entry (docs/journal.md
   `uv run --no-project --with pytest pytest .claude/hooks`. Review changes there like code
   with access to secrets: hooks run with the user's permissions.
 - Browser MCP (Playwright) for manual UI checks, its hook and residual risks:
-  `docs/browser-mcp.md`. Start `claude` from the repo root: from a subdirectory the project
-  settings (hooks, deny rules) are not loaded.
+  `docs/browser-mcp.md`.
+- Start `claude` from the repo root: a session started in a subdirectory (e.g. `apps/web`)
+  loads no project settings, so no hooks and no deny rules. In a second worktree the pre-bash
+  dirty-tree check looks at the session's checkout, not at the worktree a command `cd`s into.
 
 ## Conventions
 - API changes: update Pydantic schemas first, regenerate the client, then the UI.
