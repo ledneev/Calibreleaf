@@ -57,7 +57,18 @@ function setup({
     http.get(`/api/orgs/${ORG_ID}`, () =>
       HttpResponse.json<MyOrganization>({ id: ORG_ID, name: "Acme", role: "member" }),
     ),
-    http.get("/api/limits", () => HttpResponse.json({})),
+    http.get("/api/limits", () =>
+      HttpResponse.json({
+        dataset: { max_bytes: 1000, max_rows: 10, max_columns: 10, max_value_chars: 100 },
+        names: {
+          project_name: { max_chars: 200, max_bytes: 600 },
+          project_description: { max_chars: 2000, max_bytes: 6000 },
+          dataset_name: { max_chars: 200, max_bytes: 600 },
+          column_name: { max_chars: 100, max_bytes: 300 },
+        },
+        password: { min_length: 12, max_length: 128 },
+      }),
+    ),
     http.get(`/api/orgs/${ORG_ID}/projects`, () => HttpResponse.json([PROJECT])),
     http.get(`/api/orgs/${ORG_ID}/projects/:projectId`, ({ params }) => {
       projectCalls.push(String(params.projectId));

@@ -1,16 +1,20 @@
-import { type UseQueryResult } from "@tanstack/react-query";
+import { type UseQueryResult, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   type DatasetOut,
+  getGetProjectQueryKey,
+  getListDatasetsQueryKey,
   IdentityChanged,
   type MemberOut,
   type ProjectOut,
+  useGetLimits,
   useGetProject,
   useListDatasets,
   useListMembers,
 } from "api-client";
+import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { errorMessage } from "@/shared/api/errors";
+import { DATASET_MESSAGES, errorMessage } from "@/shared/api/errors";
 import { NotFoundPage } from "@/shared/layout/NotFoundPage";
 import { isCanonicalUuid } from "@/shared/lib/uuid";
 import { useOrg } from "@/shared/org/org-context";
@@ -18,6 +22,7 @@ import { Alert } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
+import { UploadDatasetDialog, type UploadLimits } from "./UploadDatasetDialog";
 
 const created = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
@@ -75,6 +80,21 @@ function Datasets({ orgId, projectId }: { orgId: string; projectId: string }) {
   const datasets = useListDatasets<DatasetOut[], unknown>(orgId, projectId);
   // Authors by id: the datasets answer carries only the id (any member may list the members).
   const members = useListMembers<MemberOut[], unknown>(orgId);
+  const queryClient = useQueryClient();
+  const limits = useGetLimits();
+  const [uploading, setUploading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const uploadLimits: UploadLimits =
+    limits.data === undefined
+      ? undefined
+      : {
+          dataset: limits.data.dataset,
+          column: limits.data.names.column_name,
+          name: limits.data.names.dataset_name,
+        };
+  const reloadList = () => {
+    void queryClient.invalidateQueries({ queryKey: getListDatasetsQueryKey(orgId, projectId) });
+  };
   const author = (id: string | null): string => {
     if (members.data === undefined) return "…";
     return members.data.find((m) => m.user_id === id)?.email ?? "Former member";
@@ -82,9 +102,20 @@ function Datasets({ orgId, projectId }: { orgId: string; projectId: string }) {
 
   return (
     <section aria-labelledby="datasets-heading" className="flex flex-col gap-3">
-      <h2 id="datasets-heading" className="text-title font-semibold">
-        Datasets
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="datasets-heading" className="text-title font-semibold">
+          Datasets
+        </h2>
+        <Button
+          onClick={() => {
+            setNotice(null);
+            setUploading(true);
+          }}
+        >
+          Upload dataset…
+        </Button>
+      </div>
+      {notice !== null && <Alert>{notice}</Alert>}
       {datasets.data === undefined ? (
         <Loaded state={datasets} />
       ) : datasets.data.length === 0 ? (
@@ -116,6 +147,27 @@ function Datasets({ orgId, projectId }: { orgId: string; projectId: string }) {
             ))}
           </TableBody>
         </Table>
+      )}
+      {uploading && (
+        <UploadDatasetDialog
+          orgId={orgId}
+          projectId={projectId}
+          limits={uploadLimits}
+          onClose={() => {
+            setUploading(false);
+          }}
+          onUploaded={reloadList}
+          onStopped={() => {
+            setNotice(DATASET_MESSAGES.unconfirmed);
+            reloadList();
+          }}
+          onProjectGone={() => {
+            // The project page asks again and shows not found.
+            void queryClient.invalidateQueries({
+              queryKey: getGetProjectQueryKey(orgId, projectId),
+            });
+          }}
+        />
       )}
     </section>
   );
