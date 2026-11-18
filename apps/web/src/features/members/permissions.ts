@@ -26,9 +26,9 @@ export function rowActions(actor: Role, target: Role, isSelf: boolean): RowActio
   };
 }
 
-/** Roles one may invite with: none above one's own (services/invitations.py _check_can_grant). */
-export function invitableRoles(actor: Role): Role[] {
-  return RANK[actor] < RANK.admin ? [] : ROLES.filter((role) => RANK[role] <= RANK[actor]);
+/** Admins and owners invite; an invitation always grants the member role (ADR-0004). */
+export function canInvite(actor: Role): boolean {
+  return RANK[actor] >= RANK.admin;
 }
 
 /** A pending invitation one may revoke: its role is not above one's own (invitations.py revoke). */

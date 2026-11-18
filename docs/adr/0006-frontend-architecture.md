@@ -230,6 +230,8 @@ Rules that came with it:
 ### Invitations
 `src/features/members/InvitationsSection.tsx`, for admins and owners only: for a member neither
 the section nor the list request exists.
+- An invitation grants the member role only (ADR-0004, revision 2026-11-19): the dialog has no
+  role choice and says the person joins as a member and is promoted on this page afterwards.
 - The server builds the link from `allowed_origin`
   (`apps/api/src/benchpress_api/services/invitations.py:59-61`), the token in the fragment. The link
   comes only from the callback given to `mutate()`, lives in the dialog's state, is shown once in a
@@ -252,7 +254,11 @@ the section nor the list request exists.
   link, the list is reloaded, a text says to check it and revoke and invite again.
 - Copy reports success only when `clipboard.writeText` resolves; otherwise it says to copy by
   hand.
-- Revoke: pending invitations whose role is not above one's own, through a confirmation.
+- Revoke: pending invitations whose role is not above one's own, through a confirmation (a role
+  above member exists only on invitations from before member-only invitations).
+- The invitation page shows the invited e-mail as the server masks it (`a•••@example.com`) and asks
+  for the full address; the fifth wrong one revokes the invitation, after which the page shows the
+  usual "not valid any more" (ADR-0004).
 - Every code `POST` and `DELETE /invitations` can answer has its text in `errors.ts`
   (`INVITATION_*`), with a test that none falls through to the generic one.
 

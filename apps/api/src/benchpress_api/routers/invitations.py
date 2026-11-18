@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from benchpress_api.auth import (
     CsrfProtectedSession,
@@ -34,8 +34,13 @@ public_router = APIRouter(prefix="/api/invitations", tags=["invitations"])
 
 
 class InvitationIn(BaseModel):
+    """An invitation always grants the member role; admins and owners are made by a role
+    change after joining (ADR-0004). An unknown field is refused, so an old client that still
+    sends `role` gets 422 instead of a member invitation it did not ask for."""
+
+    model_config = ConfigDict(extra="forbid")
+
     email: Email
-    role: Role
 
 
 class InvitationOut(BaseModel):
@@ -77,9 +82,7 @@ async def create_invitation(
     """Sensitive, like a role change: an invitation grants its role to whoever holds the
     link, so a stolen session without the password must not be able to mint one."""
     now = utc_now()
-    created = await invitations.create(
-        db, ctx, email=body.email, role=body.role, now=now, settings=settings
-    )
+    created = await invitations.create(db, ctx, email=body.email, now=now, settings=settings)
     return CreatedInvitationOut(
         invitation=_out(created.invitation, now),
         link=invitations.invite_link(settings, created.token),
@@ -115,7 +118,10 @@ class InvitedOrganization(BaseModel):
 class InvitationPreview(BaseModel):
     organization: InvitedOrganization
     role: Role
-    email: str
+    email: str = Field(
+        description="The invited e-mail, masked: its first character, then the domain "
+        "(a•••@example.com). The invitee types the full address to accept."
+    )
     # The same for every invitee, so it does not tell whether an account exists (R8);
     # the set-password form checks lengths before sending.
     password_policy: PasswordPolicy
@@ -127,8 +133,8 @@ async def preview_invitation(body: TokenIn, db: ReadOnlySession) -> InvitationPr
     found = await invitations.preview(db, body.token, now=utc_now())
     return InvitationPreview(
         organization=InvitedOrganization(id=found.organization.id, name=found.organization.name),
-        role=Role(found.invitation.role),
-        email=found.invitation.email,
+        role=Role.MEMBER,  # what accepting grants, whatever an old row says
+        email=invitations.masked_email(found.invitation.email),
         password_policy=password_policy(),
     )
 
@@ -169,7 +175,13 @@ async def accept_invitation_new_account(
     now = utc_now()
     check_new_password(body.password)
     with in_flight.hold(hash_token(body.token)):
-        await invitations.check_new_account(factory, body.token, body.email, now=now)
+        await invitations.check_new_account(
+            factory,
+            body.token,
+            body.email,
+            now=now,
+            max_email_mismatches=settings.invitation_max_email_mismatches,
+        )
         password_hash = await hasher.hash(body.password)
     user_id = await invitations.accept_new_account(
         db, body.token, email=body.email, password_hash=password_hash, now=now
@@ -182,9 +194,5 @@ async def accept_invitation(
     body: TokenIn, current: CsrfProtectedSession, db: DbSession
 ) -> AcceptedOrganization:
     """The signed-in user joins the organization of the invitation."""
-    invitation, organization = await invitations.accept_existing(
-        db, body.token, current.user, now=utc_now()
-    )
-    return AcceptedOrganization(
-        id=organization.id, name=organization.name, role=Role(invitation.role)
-    )
+    organization = await invitations.accept_existing(db, body.token, current.user, now=utc_now())
+    return AcceptedOrganization(id=organization.id, name=organization.name, role=Role.MEMBER)

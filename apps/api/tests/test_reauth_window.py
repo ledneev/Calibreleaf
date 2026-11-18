@@ -131,7 +131,7 @@ SENSITIVE = {
     "create_invitation": _Sensitive(
         "POST",
         lambda w: invitations_url(w.org_a),
-        {"email": "x@example.com", "role": "member"},
+        {"email": "x@example.com"},
         201,
     ),
     "change_member_role": _Sensitive(

@@ -1,8 +1,10 @@
 """Two organizations and three users, seeded as benchpress_app with the right context."""
 
+import secrets
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -10,7 +12,9 @@ from httpx import AsyncClient, Response
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from benchpress_api.models import Membership, Organization, User
+from benchpress_api.clock import utc_now
+from benchpress_api.models import Invitation, Membership, Organization, User
+from benchpress_api.services.sessions import hash_token
 
 PASSWORD = "correct horse battery staple"
 
@@ -84,12 +88,10 @@ def invitations_url(org_id: uuid.UUID) -> str:
     return f"/api/orgs/{org_id}/invitations"
 
 
-async def invite(
-    client: AsyncClient, world: World, headers: dict[str, str], email: str, role: str = "member"
-) -> Any:
+async def invite(client: AsyncClient, world: World, headers: dict[str, str], email: str) -> Any:
     """Invite into org A as the signed-in user; returns the 201 body (invitation + link)."""
     response = await client.post(
-        invitations_url(world.org_a), json={"email": email, "role": role}, headers=headers
+        invitations_url(world.org_a), json={"email": email}, headers=headers
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -108,3 +110,33 @@ async def add_member(
     async with sessions() as s, s.begin():
         await s.execute(text("select set_config('app.org_id', :v, true)"), {"v": str(org_id)})
         s.add(Membership(org_id=org_id, user_id=user_id, role=role))
+
+
+async def legacy_invitation(
+    sessions: async_sessionmaker[AsyncSession],
+    org_id: uuid.UUID,
+    email: str,
+    role: str,
+    invited_by: uuid.UUID,
+    *,
+    token: str | None = None,
+) -> uuid.UUID:
+    """A pending invitation with a role above member, as created before invitations became
+    member-only (ADR-0004). The API cannot create one any more; rows may remain."""
+    invitation_id = uuid.uuid4()
+    now = utc_now()
+    async with sessions() as s, s.begin():
+        await s.execute(text("select set_config('app.org_id', :v, true)"), {"v": str(org_id)})
+        s.add(
+            Invitation(
+                id=invitation_id,
+                org_id=org_id,
+                email=email,
+                role=role,
+                token_hash=hash_token(token or secrets.token_urlsafe(32)),
+                invited_by=invited_by,
+                created_at=now,
+                expires_at=now + timedelta(days=1),
+            )
+        )
+    return invitation_id

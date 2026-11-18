@@ -68,15 +68,17 @@ def _check_can_grant(ctx: OrgContext, role: Role) -> None:
 
 
 async def create(
-    db: AsyncSession, ctx: OrgContext, *, email: str, role: Role, now: datetime, settings: Settings
+    db: AsyncSession, ctx: OrgContext, *, email: str, now: datetime, settings: Settings
 ) -> CreatedInvitation:
-    """`email` is normalized by the caller (validation.Email).
+    """`email` is normalized by the caller (validation.Email). The invitation grants the
+    member role only: a link that grants admin or owner would hand that role to whoever
+    holds it (ADR-0004); higher roles come from a role change after joining.
 
     A new invitation for the same e-mail revokes the pending one: its link cannot be
     shown again, so the inviter has no other way to replace it. Replacing counts as
-    revoking, so it needs the same right: an admin cannot replace an owner invitation.
+    revoking, so it needs the same right: an admin cannot replace an owner invitation
+    (such rows exist only from before member-only invitations).
     """
-    _check_can_grant(ctx, role)
     if await invitations.is_member_email(db, ctx, email):
         raise AlreadyMember
     for pending_role in await invitations.pending_roles_for_email(db, ctx, email, now):
@@ -87,7 +89,7 @@ async def create(
         id=uuid.uuid4(),
         org_id=ctx.org_id,
         email=email,
-        role=role.value,
+        role=Role.MEMBER.value,
         token_hash=hash_token(token),
         invited_by=ctx.user_id,
         created_at=now,
@@ -128,6 +130,15 @@ async def open_by_token(db: AsyncSession, token: str, *, now: datetime) -> Invit
     return invitation
 
 
+def masked_email(email: str) -> str:
+    """`ann@example.com` -> `a•••@example.com`: enough for the invitee to recognize the
+    address, not enough for someone else holding the link to learn it (ADR-0004). The domain
+    stays whole; a one-letter local part is shown whole (accepted). Guessing the rest is
+    bounded by the mismatch limit."""
+    local, _, domain = email.rpartition("@")
+    return f"{local[:1]}•••@{domain}"
+
+
 @dataclass(frozen=True, slots=True)
 class Preview:
     organization: Organization
@@ -135,8 +146,8 @@ class Preview:
 
 
 async def preview(db: AsyncSession, token: str, *, now: datetime) -> Preview:
-    """What the invitee sees before accepting: organization, role and e-mail. Whether an
-    account with that e-mail exists is not revealed (decision R8)."""
+    """What the invitee sees before accepting: organization, role and the e-mail (masked by
+    the router). Whether an account with that e-mail exists is not revealed (decision R8)."""
     invitation = await open_by_token(db, token, now=now)
     organization = await db.get(Organization, invitation.org_id)
     if organization is None:  # deleted meanwhile
@@ -152,10 +163,14 @@ def _check_email(invitation: Invitation, email: str) -> None:
 async def _consume(
     db: AsyncSession, invitation: Invitation, user_id: uuid.UUID, now: datetime
 ) -> None:
-    """Mark the invitation used, then add the membership (ADR-0004 steps 4-5)."""
+    """Mark the invitation used, then add the membership (ADR-0004 steps 4-5).
+
+    The membership is always `member`, whatever the row says: an admin or owner invitation
+    created before member-only invitations grants nothing more (security review LOW-1).
+    """
     if not await invitations.mark_accepted(db, invitation, now):
         raise NotFound  # used or revoked by a concurrent request
-    db.add(Membership(org_id=invitation.org_id, user_id=user_id, role=invitation.role))
+    db.add(Membership(org_id=invitation.org_id, user_id=user_id, role=Role.MEMBER.value))
     try:
         await db.flush()
     except IntegrityError as exc:
@@ -165,18 +180,36 @@ async def _consume(
 
 
 async def check_new_account(
-    sessions: async_sessionmaker[AsyncSession], token: str, email: str, *, now: datetime
+    sessions: async_sessionmaker[AsyncSession],
+    token: str,
+    email: str,
+    *,
+    now: datetime,
+    max_email_mismatches: int,
 ) -> None:
     """Fail fast, before the password is hashed: token, e-mail match, e-mail not taken.
 
     Its own short transaction, so no pooled connection is held while hashing. The
     request transaction checks everything again; this only saves the hashing work.
+
+    A wrong e-mail is counted here and committed before the 409, so the invited e-mail
+    cannot be guessed through the link: the `max_email_mismatches`-th wrong one revokes the
+    invitation (ADR-0004). Only this path counts: a signed-in account's e-mail cannot be
+    chosen, so `accept` cannot be used to guess.
     """
+    mismatch = False
     async with sessions() as db, db.begin():
         invitation = await open_by_token(db, token, now=now)
-        _check_email(invitation, email)
-        if await users.get_by_email(db, email) is not None:
+        if users.normalize_email(email) != invitation.email:
+            if not await invitations.count_email_mismatch(
+                db, invitation, now, max_email_mismatches
+            ):
+                raise NotFound  # revoked or used meanwhile
+            mismatch = True
+        elif await users.get_by_email(db, email) is not None:
             raise EmailTaken
+    if mismatch:  # after the commit: the count stays
+        raise InvitationEmailMismatch
 
 
 async def accept_new_account(
@@ -203,7 +236,7 @@ async def accept_new_account(
 
 async def accept_existing(
     db: AsyncSession, token: str, user: UserContext, *, now: datetime
-) -> tuple[Invitation, Organization]:
+) -> Organization:
     """The signed-in user accepts; the session's e-mail must be the invited one.
 
     A mismatch or an existing membership does not use the invitation up.
@@ -219,4 +252,4 @@ async def accept_existing(
     organization = await db.get(Organization, invitation.org_id)
     if organization is None:
         raise NotFound
-    return invitation, organization
+    return organization

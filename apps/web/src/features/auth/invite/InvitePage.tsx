@@ -290,7 +290,7 @@ function Invitation({
         className="flex flex-col gap-3"
         onSubmit={way === "new" ? createAccount : signInAndAccept}
       >
-        <Field label="E-mail">
+        <Field label="E-mail" hint="The full address the invitation was sent to.">
           {(control) => (
             <Input
               {...control}

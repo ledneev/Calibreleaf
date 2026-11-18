@@ -127,7 +127,7 @@ export const INVITATION_REVOKE_CODES = [
 /** Texts where the general one would mislead in the invitation context. */
 export const INVITATION_MESSAGES = {
   create_forbidden:
-    "Your role cannot invite with this role, or replace a pending invitation with a higher role.",
+    "Your role cannot invite, or a pending invitation for this e-mail has a role above yours.",
   revoke_forbidden: "Your role cannot revoke this invitation.",
   revoke_not_found:
     "This invitation is no longer pending: it was accepted, revoked or has expired.",

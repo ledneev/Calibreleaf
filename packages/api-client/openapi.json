@@ -1508,14 +1508,13 @@
             "maxLength": 320,
             "minLength": 3,
             "title": "Email"
-          },
-          "role": {
-            "$ref": "#/components/schemas/Role"
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "required": ["email", "role"],
-        "title": "InvitationIn"
+        "required": ["email"],
+        "title": "InvitationIn",
+        "description": "An invitation always grants the member role; admins and owners are made by a role\nchange after joining (ADR-0004). An unknown field is refused, so an old client that still\nsends `role` gets 422 instead of a member invitation it did not ask for."
       },
       "InvitationOut": {
         "properties": {
@@ -1571,7 +1570,8 @@
           },
           "email": {
             "type": "string",
-            "title": "Email"
+            "title": "Email",
+            "description": "The invited e-mail, masked: its first character, then the domain (a•••@example.com). The invitee types the full address to accept."
           },
           "password_policy": {
             "$ref": "#/components/schemas/PasswordPolicy"
