@@ -261,6 +261,22 @@ def test_allowed_origin_matches_the_plan() -> None:
     assert guard.MCP_ALLOWED_ORIGIN == "http://localhost:5173"
 
 
+# ------------------------------------------------------------------ wiring in settings.json
+
+
+def test_settings_run_pre_mcp_for_every_playwright_tool_and_block_on_failure() -> None:
+    settings = json.loads((HOOKS.parent / "settings.json").read_text(encoding="utf-8"))
+    entries = [e for e in settings["hooks"]["PreToolUse"] if e["matcher"] == "mcp__playwright__.*"]
+    assert len(entries) == 1
+    (hook,) = entries[0]["hooks"]
+    assert hook["type"] == "command"
+    assert hook["command"].endswith('/.claude/hooks/guard.py" pre-mcp')
+    # Without onFailure a hook that does not start, crashes or times out lets the call run
+    # (verified on Claude Code 2.1.327, see docs/browser-mcp.md).
+    assert hook["onFailure"] == "block"
+    assert isinstance(hook["timeout"], int) and 0 < hook["timeout"] <= 60
+
+
 # ------------------------------------------------------------------ end to end (fail closed)
 
 
