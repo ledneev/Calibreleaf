@@ -123,8 +123,12 @@ def test_pnpm_detection(command: str, expected: bool) -> None:
 # ------------------------------------------------------------------ end to end
 
 
-def run_hook(mode: str, payload: dict, root: Path) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(root)}
+def run_hook(
+    mode: str, payload: dict, root: Path, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    # Tests may run inside a maintenance session; the variable must come only from extra_env.
+    env = {k: v for k, v in os.environ.items() if k != guard.MAINTENANCE_ENV}
+    env.update({"CLAUDE_PROJECT_DIR": str(root), **(extra_env or {})})
     return subprocess.run(
         [sys.executable, str(GUARD), mode],
         input=json.dumps(payload),
@@ -205,6 +209,50 @@ def test_post_edit_skips_mojibake_check_for_sample_files(repo: Path) -> None:
     assert run_hook("post-edit", {"tool_input": {"file_path": str(sample)}}, repo).returncode == 2
 
 
+@pytest.fixture()
+def worktree(repo: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A second worktree of `repo`, outside it, as `git worktree add` makes for a PR."""
+    path = tmp_path_factory.mktemp("wt") / "second"
+    git(repo, "worktree", "add", "-q", "-b", "side", str(path))
+    return path
+
+
+def test_post_edit_skips_sample_files_in_another_worktree(repo: Path, worktree: Path) -> None:
+    # The session (CLAUDE_PROJECT_DIR) is `repo`; the edited file is in the other worktree.
+    hooks = worktree / ".claude/hooks"
+    hooks.mkdir(parents=True)
+    sample = hooks / "guard.py"
+    sample.write_text("# 'РџР°СЂРѕР»Рё' is what the pattern looks for\n", encoding="utf-8")
+    other = worktree / "notes.py"
+    other.write_text("# 'РџР°СЂРѕР»Рё'\n", encoding="utf-8")
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(sample)}}, repo).returncode == 0
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(other)}}, repo).returncode == 2
+
+
+def test_pre_edit_protects_files_in_another_worktree(repo: Path, worktree: Path) -> None:
+    env = str(worktree / ".env")
+    migration = str(worktree / "apps/api/migrations/versions/0001_base.py")
+    assert run_hook("pre-edit", {"tool_input": {"file_path": env}}, repo).returncode == 2
+    assert run_hook("pre-edit", {"tool_input": {"file_path": migration}}, repo).returncode == 2
+    free = str(worktree / "a.py")
+    assert run_hook("pre-edit", {"tool_input": {"file_path": free}}, repo).returncode == 0
+
+
+def test_a_planted_git_file_does_not_move_the_root(repo: Path) -> None:
+    # Only git's own worktree list counts: a `.git` file written next to a migration must not
+    # turn apps/api into a "root" where the migration path no longer matches.
+    (repo / "apps/api/.git").write_text("gitdir: /nowhere\n", encoding="utf-8")
+    migration = str(repo / "apps/api/migrations/versions/0001_base.py")
+    assert run_hook("pre-edit", {"tool_input": {"file_path": migration}}, repo).returncode == 2
+
+
+def test_file_outside_every_worktree_keeps_the_old_behaviour(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("elsewhere") / ".env"
+    assert run_hook("pre-edit", {"tool_input": {"file_path": str(outside)}}, repo).returncode == 0
+
+
 def test_post_bash_reports_workspace_change_after_pnpm(repo: Path) -> None:
     payload = {"tool_input": {"command": "pnpm add orval"}}
     assert run_hook("post-bash", payload, repo).returncode == 0
@@ -228,3 +276,99 @@ def test_bad_input_fails_open() -> None:
         check=False,
     )
     assert result.returncode == 1
+
+
+# ------------------------------------------------------------------ hook config (L1)
+
+HOOKS_DIR = GUARD.parent
+REPO = HOOKS_DIR.parents[1]
+
+
+def test_hook_config_list_matches_real_files() -> None:
+    assert guard.HOOK_CONFIG_DIRS == (".claude/hooks/",)
+    assert (REPO / ".claude/hooks/guard.py").is_file()
+    assert guard.HOOK_CONFIG_FILES == (".claude/settings.json", ".claude/settings.local.json")
+    assert (REPO / ".claude/settings.json").is_file()
+    # settings.local.json is per developer and gitignored, so it may be absent here.
+    ignored = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ".claude/settings.local.json" in ignored
+
+
+def test_hook_config_list_documents_its_extension_in_pr_2() -> None:
+    source = GUARD.read_text(encoding="utf-8")
+    note = "# To be extended with .mcp.json and .claude/agents/ui-reviewer.md in PR 2."
+    assert note in source
+    assert "extended with `.mcp.json` and `.claude/agents/ui-reviewer.md` in PR 2" in (
+        REPO / "docs/browser-mcp.md"
+    ).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("rel", "blocked"),
+    [
+        (".claude/hooks/guard.py", True),
+        (".claude/hooks/test_guard.py", True),
+        (".claude/hooks/new_mode.py", True),  # a new file in the directory too
+        (".claude/hooks/testdata/playwright-mcp-0.0.85-tools.json", True),
+        (".claude/settings.json", True),
+        (".claude/settings.local.json", True),
+        (".Claude/Settings.json", True),  # case-insensitive file systems
+        (".CLAUDE/HOOKS/guard.py", True),
+        (".claude/agents/plan-reviewer.md", False),
+        (".claude/reports/x.md", False),
+        (".claude/hooks", False),  # the directory entry itself is not a file edit
+        ("apps/web/.claude/settings.json", False),
+        ("docs/browser-mcp.md", False),
+    ],
+)
+def test_hook_config_reason(rel: str, blocked: bool) -> None:
+    assert (guard.hook_config_reason(rel, maintenance=False) is not None) is blocked
+    assert guard.hook_config_reason(rel, maintenance=True) is None
+
+
+@pytest.mark.parametrize("target", [".claude/hooks/guard.py", ".claude/settings.json"])
+def test_pre_edit_blocks_hook_config_without_maintenance(repo: Path, target: str) -> None:
+    payload = {"tool_input": {"file_path": str(repo / target)}}
+    result = run_hook("pre-edit", payload, repo)
+    assert result.returncode == 2
+    assert guard.MAINTENANCE_ENV in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("value", "allowed"), [("1", True), ("0", False), ("true", False), ("", False)]
+)
+def test_maintenance_variable_must_be_exactly_1(repo: Path, value: str, allowed: bool) -> None:
+    payload = {"tool_input": {"file_path": str(repo / ".claude/settings.json")}}
+    result = run_hook("pre-edit", payload, repo, {guard.MAINTENANCE_ENV: value})
+    assert (result.returncode == 0) is allowed
+
+
+def test_maintenance_does_not_lift_other_protections(repo: Path) -> None:
+    payload = {"tool_input": {"file_path": str(repo / ".env")}}
+    result = run_hook("pre-edit", payload, repo, {guard.MAINTENANCE_ENV: "1"})
+    assert result.returncode == 2
+
+
+def test_planted_worktrees_do_not_lift_protection(repo: Path) -> None:
+    # Two files under .git/worktrees (writable with Write) make git list fake worktrees at
+    # .claude and at the migrations directory; protection must stay.
+    for name, target in (("x", ".claude"), ("y", "apps/api/migrations")):
+        admin = repo / ".git/worktrees" / name
+        admin.mkdir(parents=True)
+        (admin / "gitdir").write_text(f"{(repo / target / '.git').as_posix()}\n", encoding="utf-8")
+    settings = {"tool_input": {"file_path": str(repo / ".claude/settings.json")}}
+    migration = {
+        "tool_input": {"file_path": str(repo / "apps/api/migrations/versions/0001_base.py")}
+    }
+    assert run_hook("pre-edit", settings, repo).returncode == 2
+    assert run_hook("pre-edit", migration, repo).returncode == 2
+
+
+def test_planted_worktree_does_not_exempt_a_file_from_the_mojibake_check(repo: Path) -> None:
+    admin = repo / ".git/worktrees/z"
+    admin.mkdir(parents=True)
+    (admin / "gitdir").write_text(f"{(repo / 'apps/x/.git').as_posix()}\n", encoding="utf-8")
+    fake = repo / "apps/x/.claude/hooks/guard.py"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("# 'РџР°СЂРѕР»Рё'\n", encoding="utf-8")
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(fake)}}, repo).returncode == 2

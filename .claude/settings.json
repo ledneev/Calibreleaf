@@ -1,4 +1,18 @@
 {
+  "permissions": {
+    "deny": [
+      "mcp__playwright__browser_run_code_unsafe",
+      "mcp__playwright__browser_evaluate",
+      "mcp__playwright__browser_file_upload",
+      "mcp__playwright__browser_drop",
+      "mcp__playwright__browser_tabs",
+      "mcp__playwright__browser_network_request",
+      "Read(//**/.env)",
+      "Read(//**/.env.local)",
+      "Read(//**/.env.*.local)",
+      "Read(//**/.env.production*)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {
@@ -16,6 +30,17 @@
           {
             "type": "command",
             "command": "uv run --no-project python \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\" pre-bash"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*[Pp]laywright.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project python \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\" pre-mcp || exit 2",
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       }

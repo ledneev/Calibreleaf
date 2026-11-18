@@ -39,6 +39,11 @@ jobs:
       - name: Pytest
         run: uv run pytest
 
+      # The Claude Code hooks guard protected files and the browser MCP; testpaths does not
+      # include them, so they run here with the locked pytest.
+      - name: Pytest (Claude Code hooks)
+        run: uv run pytest .claude/hooks
+
   web:
     name: Web (lint, types, tests)
     runs-on: ubuntu-latest

@@ -71,7 +71,14 @@ docs/journal/   AI-assisted development log, one file per entry (docs/journal.md
 - Claude Code hooks (`.claude/settings.json` -> `.claude/hooks/guard.py`) block edits to
   protected files and destructive git on a dirty tree. Tests:
   `uv run --no-project --with pytest pytest .claude/hooks`. Review changes there like code
-  with access to secrets: hooks run with the user's permissions.
+  with access to secrets: hooks run with the user's permissions. The agent cannot edit the
+  hooks or `.claude/settings*.json`; for hook maintenance the human starts `claude` with
+  `BENCHPRESS_GUARD_MAINTENANCE=1`.
+- Browser MCP (Playwright) for manual UI checks, its hook and residual risks:
+  `docs/browser-mcp.md`.
+- Start `claude` from the repo root: a session started in a subdirectory (e.g. `apps/web`)
+  loads no project settings, so no hooks and no deny rules. In a second worktree the pre-bash
+  dirty-tree check looks at the session's checkout, not at the worktree a command `cd`s into.
 
 ## Conventions
 - API changes: update Pydantic schemas first, regenerate the client, then the UI.

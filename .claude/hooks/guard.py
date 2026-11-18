@@ -6,11 +6,17 @@ Usage (wired in .claude/settings.json):
     guard.py post-edit   PostToolUse Edit|Write|MultiEdit  detect broken encoding (mojibake)
     guard.py pre-bash    PreToolUse  Bash                  stop destructive git on a dirty tree
     guard.py post-bash   PostToolUse Bash                  review pnpm-workspace.yaml after pnpm
+    guard.py pre-mcp     PreToolUse  mcp__.*[Pp]laywright.* allow only safe Playwright MCP calls
 
 The hook JSON arrives on stdin. Exit codes:
     0  allow / nothing to say
     2  block (pre hooks) or feed the message back to Claude (post hooks); stderr is shown to Claude
     1  internal error of this script (non-blocking, visible in the transcript)
+
+pre-mcp fails closed: an internal error or unreadable input gives 2, not 1. Its settings.json
+entry adds two protections for failures outside main(): the command ends with `|| exit 2`
+(a crash, an import error or a missing uv exits non-zero) and `onFailure: "block"` with a
+timeout (also covers a hook that hangs).
 
 Standard library only. Runs the same on Windows, macOS and Linux.
 """
@@ -24,6 +30,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import cast
+from urllib.parse import urlsplit
 
 # ---------------------------------------------------------------- configuration
 
@@ -36,6 +44,15 @@ GENERATED_DIRS: tuple[str, ...] = (
     "packages/api-client/src/generated/",
     "packages/api-client/openapi.json",
 )
+# The hooks and their wiring: an agent that could edit them could switch every guard off
+# (disableAllHooks, a removed matcher, a guard.py that always exits 0). Edit, Write and
+# MultiEdit on them are blocked unless the human started Claude Code with
+# BENCHPRESS_GUARD_MAINTENANCE=1; the hook reads it from its own process environment, which
+# it inherits from the claude process. Bash still bypasses this: it raises the bar only.
+# To be extended with .mcp.json and .claude/agents/ui-reviewer.md in PR 2.
+HOOK_CONFIG_DIRS: tuple[str, ...] = (".claude/hooks/",)
+HOOK_CONFIG_FILES: tuple[str, ...] = (".claude/settings.json", ".claude/settings.local.json")
+MAINTENANCE_ENV = "BENCHPRESS_GUARD_MAINTENANCE"
 
 # Files that contain mojibake samples on purpose (patterns, test data). Still checked for
 # valid UTF-8.
@@ -63,6 +80,81 @@ TEXT_SUFFIXES = {
     ".sh",
 }
 
+# Playwright MCP (pre-mcp). The table mirrors `tools/list` of the pinned version, snapshot in
+# .claude/hooks/testdata/playwright-mcp-<version>-tools.json (made by tools/dump_mcp_tools.mjs).
+# A version bump re-dumps the snapshot and updates this table; test_guard_mcp.py fails until
+# both agree. Unknown tools and unknown parameters are blocked, so drift cannot slip through.
+PLAYWRIGHT_MCP_VERSION = "0.0.85"
+MCP_DOC = "docs/browser-mcp.md"  # named in every block message
+MCP_SERVER_NAME = "playwright"
+MCP_TOOL_PREFIX = f"mcp__{MCP_SERVER_NAME}__"
+# The settings.json matcher is wider than the prefix: a Playwright server registered under
+# another name (a plugin, `claude mcp add playwright-mcp`, a user-scope entry, `Playwright`)
+# still reaches this hook and is blocked with a hint instead of running unchecked. A server
+# renamed without "playwright" in its name is not covered (residual risk, docs/browser-mcp.md).
+MCP_HOOK_MATCHER = "mcp__.*[Pp]laywright.*"
+# Denied whatever the arguments; repeated in the permissions of .claude/settings.json.
+# run_code_unsafe runs code in the server process, evaluate runs JS in the page instead of
+# acting as a user, file_upload and drop read local files, tabs opens extra pages,
+# network_request returns request and response headers (session cookie, CSRF token) and
+# bodies (a login request carries the password). The list (browser_network_requests:
+# method, URL, status) stays allowed.
+MCP_DENIED_TOOLS = frozenset(
+    {
+        "browser_run_code_unsafe",
+        "browser_evaluate",
+        "browser_file_upload",
+        "browser_drop",
+        "browser_tabs",
+        "browser_network_request",
+    }
+)
+# Parameters that name a local file. The server writes or reads it inside the workspace root,
+# which is the repository: a call with one could overwrite any tracked file, bypassing the
+# Edit/Write hooks.
+MCP_PATH_PARAMS = frozenset({"filename", "paths"})
+MCP_URL_PARAMS = frozenset({"url"})
+# The only origin the browser may be sent to: the Vite dev server, started with --strictPort so
+# it never moves to another port. Same value as --allowed-origins in .mcp.json.
+MCP_ALLOWED_ORIGIN = "http://localhost:5173"
+# Anything after the origin must start with / ? or # and be printable ASCII without a backslash:
+# WHATWG URL parsers treat a backslash as a slash, Python's urlsplit does not.
+_URL_TAIL_CHARS = "".join(chr(c) for c in range(0x21, 0x7F) if chr(c) != chr(92))
+MCP_URL_RE = re.compile(
+    re.escape(MCP_ALLOWED_ORIGIN) + "(?:[/?#][" + re.escape(_URL_TAIL_CHARS) + "]*)?"
+)
+MCP_TOOL_PARAMS: dict[str, frozenset[str]] = {
+    "browser_click": frozenset({"element", "target", "doubleClick", "button", "modifiers"}),
+    "browser_close": frozenset(),
+    "browser_console_messages": frozenset({"level", "all", "filename"}),
+    "browser_drag": frozenset({"startElement", "startTarget", "endElement", "endTarget"}),
+    "browser_drop": frozenset({"element", "target", "paths", "data"}),
+    "browser_emulate_media": frozenset(
+        {"colorScheme", "reducedMotion", "forcedColors", "contrast", "media"}
+    ),
+    "browser_evaluate": frozenset({"element", "target", "function", "filename"}),
+    "browser_file_upload": frozenset({"paths"}),
+    "browser_fill_form": frozenset({"fields"}),
+    "browser_find": frozenset({"text", "regex", "maxResults", "filename"}),
+    "browser_handle_dialog": frozenset({"accept", "promptText"}),
+    "browser_hover": frozenset({"element", "target"}),
+    "browser_navigate": frozenset({"url"}),
+    "browser_navigate_back": frozenset(),
+    "browser_network_request": frozenset({"index", "part", "filename"}),
+    "browser_network_requests": frozenset({"static", "filter", "all", "filename"}),
+    "browser_press_key": frozenset({"key"}),
+    "browser_resize": frozenset({"width", "height"}),
+    "browser_run_code_unsafe": frozenset({"code", "filename"}),
+    "browser_select_option": frozenset({"element", "target", "values"}),
+    "browser_snapshot": frozenset({"target", "filename", "depth", "boxes"}),
+    "browser_tabs": frozenset({"action", "index", "url", "isolatedContext"}),
+    "browser_take_screenshot": frozenset(
+        {"element", "target", "type", "filename", "fullPage", "scale"}
+    ),
+    "browser_type": frozenset({"element", "target", "text", "submit", "slowly"}),
+    "browser_wait_for": frozenset({"time", "text", "textGone"}),
+}
+
 # ---------------------------------------------------------------- pure helpers
 
 
@@ -81,6 +173,20 @@ def protected_reason(rel: str, in_main: bool) -> str | None:
     for directory in GENERATED_DIRS:
         if rel.startswith(directory):
             return "generated code; regenerate it with the project command instead"
+    return None
+
+
+def hook_config_reason(rel: str, maintenance: bool) -> str | None:
+    """Return why `rel` (posix path relative to repo root) is hook config the agent must not
+    edit, else None. Case-insensitive: Windows and macOS file systems are."""
+    if maintenance:
+        return None
+    folded = rel.casefold()
+    if folded in HOOK_CONFIG_FILES or folded.startswith(HOOK_CONFIG_DIRS):
+        return (
+            "the Claude Code hooks and their settings are changed only in a maintenance "
+            f"session: the human starts claude with {MAINTENANCE_ENV}=1"
+        )
     return None
 
 
@@ -175,6 +281,70 @@ def is_pnpm_dependency_command(command: str) -> bool:
 # ---------------------------------------------------------------- git helpers
 
 
+def url_matches_allowed_origin(url: str) -> bool:
+    """First layer: the raw string is the allowed origin plus an optional ASCII tail."""
+    return MCP_URL_RE.fullmatch(url) is not None
+
+
+def url_parts_are_local(url: str) -> bool:
+    """Second layer, independent of the regex: a URL parser agrees on scheme and authority.
+
+    An exact netloc also rules out userinfo, another host and another port.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme == "http" and parts.netloc == MCP_ALLOWED_ORIGIN.removeprefix("http://")
+
+
+def mcp_url_allowed(url: object) -> bool:
+    return isinstance(url, str) and url_matches_allowed_origin(url) and url_parts_are_local(url)
+
+
+def mcp_block_reason(tool_name: object, tool_input: object) -> str | None:
+    """Return why a Playwright MCP call must be blocked, else None. Anything unexpected blocks."""
+    if not isinstance(tool_name, str):
+        return f"{tool_name!r} is not a tool name"
+    if not tool_name.startswith(MCP_TOOL_PREFIX):
+        server = tool_name.removeprefix("mcp__").split("__", 1)[0]
+        return (
+            f"{tool_name!r} comes from MCP server {server!r}, not {MCP_SERVER_NAME!r}: register "
+            f"the Playwright MCP server as {MCP_SERVER_NAME!r} (.mcp.json), or add this server "
+            "to the table in guard.py after a review"
+        )
+    tool = tool_name.removeprefix(MCP_TOOL_PREFIX)
+    if tool in MCP_DENIED_TOOLS:
+        return f"{tool} is denied in this project"
+    known = MCP_TOOL_PARAMS.get(tool)
+    if known is None:
+        return (
+            f"{tool} is not in the tool table for @playwright/mcp@{PLAYWRIGHT_MCP_VERSION}; "
+            "update the table and its snapshot first"
+        )
+    if not isinstance(tool_input, dict):
+        return "the tool input is not an object"
+    params = set(cast("dict[str, object]", tool_input))  # JSON object keys are strings
+    unknown = sorted(params - known)
+    if unknown:
+        return f"unknown parameter(s) {', '.join(unknown)} for {tool}"
+    paths = sorted(params & MCP_PATH_PARAMS)
+    if paths:  # whatever the value: no path is validated, none is needed
+        return (
+            f"path parameter(s) {', '.join(paths)} are not allowed: the server writes them into "
+            "the repository. Omit them; a screenshot without filename is saved to the MCP "
+            "output directory and returned in the answer"
+        )
+    values = cast("dict[str, object]", tool_input)
+    for name in sorted(params & MCP_URL_PARAMS):
+        if not mcp_url_allowed(values[name]):
+            return (
+                f"{name} {values[name]!r} is not allowed: only {MCP_ALLOWED_ORIGIN} with an "
+                "optional path, query or fragment"
+            )
+    return None
+
+
 def run_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", *args],
@@ -210,27 +380,53 @@ def relative_path(root: Path, file_path: str) -> str | None:
         return None
 
 
+def candidate_roots(root: Path, file_path: str) -> list[Path]:
+    """Every root the file is checked against: CLAUDE_PROJECT_DIR and each listed worktree that
+    contains the file.
+
+    Hooks run with root = CLAUDE_PROJECT_DIR, the checkout the session started in; a file in
+    another worktree (`git worktree add`) lies outside it. The worktree list is built from
+    .git/worktrees/*/gitdir, which an edit can plant, so a listed worktree may only ADD a
+    root: callers block if any root blocks, and never drop CLAUDE_PROJECT_DIR.
+    """
+    roots = [root] if relative_path(root, file_path) is not None else []
+    try:
+        listing = run_git(root, "worktree", "list", "--porcelain")
+    except OSError:
+        return roots
+    for line in listing.stdout.splitlines() if listing.returncode == 0 else []:
+        if line.startswith("worktree "):
+            candidate = Path(line.removeprefix("worktree "))
+            if candidate not in roots and relative_path(candidate, file_path) is not None:
+                roots.append(candidate)
+    return roots
+
+
 def pre_edit(data: dict, root: Path) -> int:
     file_path = (data.get("tool_input") or {}).get("file_path")
-    if not file_path:
+    if not isinstance(file_path, str) or not file_path:
         return 0
-    rel = relative_path(root, file_path)
-    if rel is None:
-        return 0
-    needs_git = rel.startswith(MIGRATIONS_DIR)
-    reason = protected_reason(rel, in_main=exists_on_main(root, rel) if needs_git else False)
-    if reason:
-        print(
-            f"BLOCKED: {rel}: {reason}. Ask the human if you believe this edit is required.",
-            file=sys.stderr,
+    maintenance = os.environ.get(MAINTENANCE_ENV) == "1"
+    for base in candidate_roots(root, file_path):
+        rel = relative_path(base, file_path)
+        if rel is None:
+            continue
+        needs_git = rel.startswith(MIGRATIONS_DIR)
+        reason = hook_config_reason(rel, maintenance=maintenance) or protected_reason(
+            rel, in_main=exists_on_main(base, rel) if needs_git else False
         )
-        return 2
+        if reason:
+            print(
+                f"BLOCKED: {rel}: {reason}. Ask the human if you believe this edit is required.",
+                file=sys.stderr,
+            )
+            return 2
     return 0
 
 
 def post_edit(data: dict, root: Path) -> int:
     file_path = (data.get("tool_input") or {}).get("file_path")
-    if not file_path:
+    if not isinstance(file_path, str) or not file_path:
         return 0
     path = Path(file_path)
     if path.suffix.lower() not in TEXT_SUFFIXES or not path.is_file():
@@ -245,7 +441,9 @@ def post_edit(data: dict, root: Path) -> int:
             file=sys.stderr,
         )
         return 2
-    if relative_path(root, file_path) in MOJIBAKE_SAMPLES:
+    # A sample file only if every root agrees (and there is at least one root).
+    rels = [relative_path(base, file_path) for base in candidate_roots(root, file_path)]
+    if rels and all(rel in MOJIBAKE_SAMPLES for rel in rels):
         return 0
     if looks_like_mojibake(text):
         print(
@@ -307,28 +505,51 @@ def post_bash(data: dict, root: Path) -> int:
     return 2
 
 
+def pre_mcp(data: dict[str, object], root: Path) -> int:
+    reason = mcp_block_reason(data.get("tool_name"), data.get("tool_input"))
+    if reason:
+        print(
+            f"BLOCKED: {reason}. Playwright MCP calls are restricted by .claude/hooks/guard.py "
+            f"(see {MCP_DOC}). Ask the human if you believe this call is required.",
+            file=sys.stderr,
+        )
+        return 2
+    return 0
+
+
 HANDLERS = {
     "pre-edit": pre_edit,
     "post-edit": post_edit,
     "pre-bash": pre_bash,
     "post-bash": post_bash,
+    "pre-mcp": pre_mcp,
 }
+# Modes that must fail closed: any internal error or unreadable input blocks the call.
+FAIL_CLOSED = {"pre-mcp"}
 
 
 def main(argv: list[str]) -> int:
+    fail = 2 if argv[1:2] and argv[1] in FAIL_CLOSED else 1
     if len(argv) != 2 or argv[1] not in HANDLERS:
         print(f"usage: guard.py {{{'|'.join(HANDLERS)}}}", file=sys.stderr)
-        return 1
-    for stream in (sys.stdin, sys.stderr):
-        with contextlib.suppress(AttributeError, ValueError):
-            stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+        return fail
     try:
-        data = json.loads(sys.stdin.read() or "{}")
-        root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or ".")
+        for stream in (sys.stdin, sys.stderr):
+            with contextlib.suppress(AttributeError, ValueError):
+                stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+        parsed: object = json.loads(sys.stdin.read() or "{}")
+        if not isinstance(parsed, dict):
+            raise TypeError("hook input is not a JSON object")
+        data = cast("dict[str, object]", parsed)
+        cwd = data.get("cwd")
+        root = Path(
+            os.environ.get("CLAUDE_PROJECT_DIR") or (cwd if isinstance(cwd, str) else ".") or "."
+        )
         return HANDLERS[argv[1]](data, root)
-    except Exception as exc:  # fail open: a broken guard must not freeze the session
-        print(f"guard.py internal error ({type(exc).__name__}): {exc}", file=sys.stderr)
-        return 1
+    except Exception as exc:  # fail open (1), except for FAIL_CLOSED modes (2)
+        verdict = "BLOCKED (fails closed)" if fail == 2 else "non-blocking"
+        print(f"guard.py internal error ({type(exc).__name__}): {exc}; {verdict}", file=sys.stderr)
+        return fail
 
 
 if __name__ == "__main__":
