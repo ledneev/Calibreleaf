@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     reauthentication_window: timedelta = timedelta(minutes=15)
     # Invitations (ADR-0004, "Регистрация: только по приглашениям"): single use, this long.
     invitation_ttl: timedelta = timedelta(days=7)
+    # Wrong e-mails one link may be tried with on the new-account path; the last one revokes
+    # it, so the invited e-mail cannot be guessed through the link (ADR-0004).
+    invitation_max_email_mismatches: int = Field(default=5, ge=1)
 
     # Dataset upload limits (ADR-0005). The body size is checked before parsing.
     dataset_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1)

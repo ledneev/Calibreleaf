@@ -167,18 +167,36 @@ async def _consume(
 
 
 async def check_new_account(
-    sessions: async_sessionmaker[AsyncSession], token: str, email: str, *, now: datetime
+    sessions: async_sessionmaker[AsyncSession],
+    token: str,
+    email: str,
+    *,
+    now: datetime,
+    max_email_mismatches: int,
 ) -> None:
     """Fail fast, before the password is hashed: token, e-mail match, e-mail not taken.
 
     Its own short transaction, so no pooled connection is held while hashing. The
     request transaction checks everything again; this only saves the hashing work.
+
+    A wrong e-mail is counted here and committed before the 409, so the invited e-mail
+    cannot be guessed through the link: the `max_email_mismatches`-th wrong one revokes the
+    invitation (ADR-0004). Only this path counts: a signed-in account's e-mail cannot be
+    chosen, so `accept` cannot be used to guess.
     """
+    mismatch = False
     async with sessions() as db, db.begin():
         invitation = await open_by_token(db, token, now=now)
-        _check_email(invitation, email)
-        if await users.get_by_email(db, email) is not None:
+        if users.normalize_email(email) != invitation.email:
+            if not await invitations.count_email_mismatch(
+                db, invitation, now, max_email_mismatches
+            ):
+                raise NotFound  # revoked or used meanwhile
+            mismatch = True
+        elif await users.get_by_email(db, email) is not None:
             raise EmailTaken
+    if mismatch:  # after the commit: the count stays
+        raise InvitationEmailMismatch
 
 
 async def accept_new_account(

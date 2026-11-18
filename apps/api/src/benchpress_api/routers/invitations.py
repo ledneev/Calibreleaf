@@ -172,7 +172,13 @@ async def accept_invitation_new_account(
     now = utc_now()
     check_new_password(body.password)
     with in_flight.hold(hash_token(body.token)):
-        await invitations.check_new_account(factory, body.token, body.email, now=now)
+        await invitations.check_new_account(
+            factory,
+            body.token,
+            body.email,
+            now=now,
+            max_email_mismatches=settings.invitation_max_email_mismatches,
+        )
         password_hash = await hasher.hash(body.password)
     user_id = await invitations.accept_new_account(
         db, body.token, email=body.email, password_hash=password_hash, now=now

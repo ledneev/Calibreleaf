@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, func, select, update
+from sqlalchemy import ColumnElement, case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.models import Invitation, Membership, User
@@ -104,6 +104,31 @@ async def is_member(db: AsyncSession, invitation: Invitation, user_id: uuid.UUID
         )
     )
     return found is not None
+
+
+async def count_email_mismatch(
+    db: AsyncSession, invitation: Invitation, now: datetime, limit: int
+) -> bool:
+    """One wrong e-mail for a pending invitation, in one conditional UPDATE: the count and
+    the revocation at `limit` cannot be lost or skipped by concurrent requests (the
+    right-hand side reads the row's old value under its lock). False when it is no longer
+    pending (revoked, accepted, expired): the caller answers as for an unknown token."""
+    result = await db.execute(
+        update(Invitation)
+        .where(
+            Invitation.org_id == invitation.org_id,
+            Invitation.id == invitation.id,
+            _pending(now),
+        )
+        .values(
+            email_mismatches=Invitation.email_mismatches + 1,
+            revoked_at=case(
+                (Invitation.email_mismatches + 1 >= limit, now), else_=Invitation.revoked_at
+            ),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1  # type: ignore[attr-defined]
 
 
 async def mark_accepted(db: AsyncSession, invitation: Invitation, now: datetime) -> bool:
