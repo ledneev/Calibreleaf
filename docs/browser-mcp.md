@@ -112,4 +112,7 @@ Accepted for local manual checks with dev data and dev accounts only:
    every report.
 10. **The server's browser registry** is reachable by other processes of the same OS user
     while the session runs.
-11. **Worktrees.** Hooks run from the project directory of the session, not of the edited file.
+11. **Worktrees.** Hooks run from the project directory of the session. Edit and Write hooks
+    resolve the worktree that contains the edited file (from `git worktree list`), but the
+    pre-bash check for destructive git still looks at the session's checkout, not at the
+    worktree a command `cd`s into.

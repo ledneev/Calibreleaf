@@ -357,10 +357,37 @@ def relative_path(root: Path, file_path: str) -> str | None:
         return None
 
 
+def worktree_root(root: Path, file_path: str) -> Path:
+    """The worktree of this repository that contains `file_path`, else `root`.
+
+    Hooks run with root = CLAUDE_PROJECT_DIR, the checkout the session started in. A file in
+    another worktree of the same repository (`git worktree add`) lies outside it, so without
+    this its path relative to root is None: protected files there were not protected and the
+    mojibake samples there were flagged. The worktree list comes from git, not from a `.git`
+    entry next to the file, which an edit could plant.
+    """
+    try:
+        listing = run_git(root, "worktree", "list", "--porcelain")
+        target = Path(file_path).resolve()
+    except OSError:
+        return root
+    lines = listing.stdout.splitlines() if listing.returncode == 0 else []
+    containing: list[Path] = []
+    for line in lines:
+        if line.startswith("worktree "):
+            with contextlib.suppress(OSError):
+                candidate = Path(line.removeprefix("worktree ")).resolve()
+                if target.is_relative_to(candidate):
+                    containing.append(candidate)
+    # The deepest match wins: a worktree may live inside the main checkout.
+    return max(containing, key=lambda p: len(p.parts), default=root)
+
+
 def pre_edit(data: dict, root: Path) -> int:
     file_path = (data.get("tool_input") or {}).get("file_path")
-    if not file_path:
+    if not isinstance(file_path, str) or not file_path:
         return 0
+    root = worktree_root(root, file_path)
     rel = relative_path(root, file_path)
     if rel is None:
         return 0
@@ -377,7 +404,7 @@ def pre_edit(data: dict, root: Path) -> int:
 
 def post_edit(data: dict, root: Path) -> int:
     file_path = (data.get("tool_input") or {}).get("file_path")
-    if not file_path:
+    if not isinstance(file_path, str) or not file_path:
         return 0
     path = Path(file_path)
     if path.suffix.lower() not in TEXT_SUFFIXES or not path.is_file():
@@ -392,7 +419,7 @@ def post_edit(data: dict, root: Path) -> int:
             file=sys.stderr,
         )
         return 2
-    if relative_path(root, file_path) in MOJIBAKE_SAMPLES:
+    if relative_path(worktree_root(root, file_path), file_path) in MOJIBAKE_SAMPLES:
         return 0
     if looks_like_mojibake(text):
         print(

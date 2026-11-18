@@ -205,6 +205,50 @@ def test_post_edit_skips_mojibake_check_for_sample_files(repo: Path) -> None:
     assert run_hook("post-edit", {"tool_input": {"file_path": str(sample)}}, repo).returncode == 2
 
 
+@pytest.fixture()
+def worktree(repo: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A second worktree of `repo`, outside it, as `git worktree add` makes for a PR."""
+    path = tmp_path_factory.mktemp("wt") / "second"
+    git(repo, "worktree", "add", "-q", "-b", "side", str(path))
+    return path
+
+
+def test_post_edit_skips_sample_files_in_another_worktree(repo: Path, worktree: Path) -> None:
+    # The session (CLAUDE_PROJECT_DIR) is `repo`; the edited file is in the other worktree.
+    hooks = worktree / ".claude/hooks"
+    hooks.mkdir(parents=True)
+    sample = hooks / "guard.py"
+    sample.write_text("# 'РџР°СЂРѕР»Рё' is what the pattern looks for\n", encoding="utf-8")
+    other = worktree / "notes.py"
+    other.write_text("# 'РџР°СЂРѕР»Рё'\n", encoding="utf-8")
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(sample)}}, repo).returncode == 0
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(other)}}, repo).returncode == 2
+
+
+def test_pre_edit_protects_files_in_another_worktree(repo: Path, worktree: Path) -> None:
+    env = str(worktree / ".env")
+    migration = str(worktree / "apps/api/migrations/versions/0001_base.py")
+    assert run_hook("pre-edit", {"tool_input": {"file_path": env}}, repo).returncode == 2
+    assert run_hook("pre-edit", {"tool_input": {"file_path": migration}}, repo).returncode == 2
+    free = str(worktree / "a.py")
+    assert run_hook("pre-edit", {"tool_input": {"file_path": free}}, repo).returncode == 0
+
+
+def test_a_planted_git_file_does_not_move_the_root(repo: Path) -> None:
+    # Only git's own worktree list counts: a `.git` file written next to a migration must not
+    # turn apps/api into a "root" where the migration path no longer matches.
+    (repo / "apps/api/.git").write_text("gitdir: /nowhere\n", encoding="utf-8")
+    migration = str(repo / "apps/api/migrations/versions/0001_base.py")
+    assert run_hook("pre-edit", {"tool_input": {"file_path": migration}}, repo).returncode == 2
+
+
+def test_file_outside_every_worktree_keeps_the_old_behaviour(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("elsewhere") / ".env"
+    assert run_hook("pre-edit", {"tool_input": {"file_path": str(outside)}}, repo).returncode == 0
+
+
 def test_post_bash_reports_workspace_change_after_pnpm(repo: Path) -> None:
     payload = {"tool_input": {"command": "pnpm add orval"}}
     assert run_hook("post-bash", payload, repo).returncode == 0
