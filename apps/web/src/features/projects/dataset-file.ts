@@ -125,7 +125,7 @@ function checkItems(
       // Keys are sent as written: the server normalizes them itself. Defined, not assigned: an
       // assignment to "__proto__" would call the prototype's setter and drop the field.
       Object.defineProperty(item, key, {
-        value: value as Scalar,
+        value,
         enumerable: true,
         writable: true,
         configurable: true,
