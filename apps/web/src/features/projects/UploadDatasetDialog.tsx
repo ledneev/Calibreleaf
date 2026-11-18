@@ -6,7 +6,7 @@ import {
   type TextLimit,
   uploadDataset,
 } from "api-client";
-import { type ChangeEvent, type SyntheticEvent, useRef, useState } from "react";
+import { type ChangeEvent, type SyntheticEvent, useEffect, useRef, useState } from "react";
 import {
   DATASET_MESSAGES,
   DATASET_REASON_MESSAGES,
@@ -87,6 +87,15 @@ export function UploadDatasetDialog({
   onProjectGone: () => void;
 }) {
   const controller = useRef<AbortController | null>(null);
+  // Leaving the page while an upload is on its way stops it: its callbacks would not run any
+  // more, so nobody could tell the user its outcome (security review of PR-3, LOW-3). After the
+  // answer has arrived, aborting changes nothing.
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+    },
+    [],
+  );
   const upload = useMutation<unknown, unknown, { name: string; items: Item[] }>({
     mutationKey: getUploadDatasetMutationKey(),
     mutationFn: ({ name, items }) => {

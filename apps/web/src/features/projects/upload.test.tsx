@@ -74,8 +74,8 @@ function setup({
       return (upload[Math.min(uploads.length - 1, upload.length - 1)] as Answer)(request);
     }),
   );
-  renderRoutes(`/orgs/${ORG_ID}/projects/${PROJECT.id}`, routes);
-  return { uploads, listCalls: () => listCalls, projectCalls: () => projectCalls };
+  const { router } = renderRoutes(`/orgs/${ORG_ID}/projects/${PROJECT.id}`, routes);
+  return { router, uploads, listCalls: () => listCalls, projectCalls: () => projectCalls };
 }
 
 const file = (text: string, name = "tickets.jsonl") => new File([text], name);
@@ -244,6 +244,32 @@ describe("uploading a dataset", () => {
     expect(screen.getByText(DATASET_MESSAGES.unconfirmed)).toBeInTheDocument();
     await waitFor(() => {
       expect(listCalls()).toBe(2);
+    });
+  });
+
+  test("leaving the page while uploading stops the request (security review LOW-3)", async () => {
+    const { uploads, router } = setup({
+      upload: [
+        (request) =>
+          new Promise<Response>((_resolve, reject) => {
+            request.signal.addEventListener("abort", () => {
+              reject(new DOMException("aborted", "AbortError"));
+            });
+          }),
+      ],
+    });
+    const dialog = await openUpload();
+    await pick(dialog, file(TICKETS));
+    await within(dialog).findByRole("status");
+    await userEvent.click(uploadButton(dialog));
+    await waitFor(() => {
+      expect(uploads).toHaveLength(1);
+    });
+    // The browser's back button, or any navigation the dialog does not see.
+    server.use(http.get(`/api/orgs/${ORG_ID}/projects`, () => HttpResponse.json([])));
+    await router.navigate(`/orgs/${ORG_ID}/projects`);
+    await waitFor(() => {
+      expect(uploads[0]?.signal.aborted).toBe(true);
     });
   });
 
