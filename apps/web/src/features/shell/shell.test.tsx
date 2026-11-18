@@ -337,3 +337,51 @@ describe("sign-out from /account (PR-2b-1 security review L2)", () => {
     expect(session.calls()).toBe(2);
   });
 });
+
+describe("the way back from a page outside any organization", () => {
+  async function openAccountFromMenu() {
+    await userEvent.click(await screen.findByRole("button", { name: /^Account: / }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Account" }));
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+  }
+
+  test("opened from the second of two organizations: a link back to that one", async () => {
+    signedIn(ACME, BETA);
+    orgEndpoint(ACME, BETA);
+    const { address } = renderRoutes(`/orgs/${BETA.id}/projects`, routes);
+    await screen.findByRole("navigation", { name: "Main" });
+
+    await openAccountFromMenu();
+    const back = screen.getByRole("link", { name: "← Back to Beta" });
+    expect(back).toHaveAttribute("href", `/orgs/${BETA.id}/projects`);
+    expect(screen.queryByRole("link", { name: "← Back to Acme" })).toBeNull();
+
+    await userEvent.click(back);
+    expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
+    expect(address()).toBe(`/orgs/${BETA.id}/projects`);
+  });
+
+  test.each([
+    ["/account opened directly", "/account"],
+    ["an unknown address", "/no-such-page"],
+  ])("%s: the organization is unknown, the link goes to /", async (_name, path) => {
+    signedIn(ACME, BETA);
+    orgEndpoint(ACME, BETA);
+    renderRoutes(path, routes);
+    const back = await screen.findByRole("link", { name: "← Back to your organizations" });
+    expect(back).toHaveAttribute("href", "/");
+  });
+
+  test("an organization the session no longer lists is not linked to", async () => {
+    signedIn(ACME);
+    orgEndpoint(ACME);
+    const { router } = renderRoutes("/", routes);
+    await screen.findByRole("navigation", { name: "Main" });
+    await act(async () => {
+      await router.navigate("/account", { state: { cameFromOrg: BETA.id } });
+    });
+    expect(
+      await screen.findByRole("link", { name: "← Back to your organizations" }),
+    ).toHaveAttribute("href", "/");
+  });
+});

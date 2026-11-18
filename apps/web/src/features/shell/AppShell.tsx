@@ -1,8 +1,10 @@
 import { ApiError, useGetOrganization } from "api-client";
 import type { ReactNode } from "react";
-import { NavLink, Outlet, useParams } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useParams } from "react-router";
+import { useSessionData } from "@/shared/auth/use-session-data";
 import { cn } from "@/shared/lib/cn";
 import { isCanonicalUuid } from "@/shared/lib/uuid";
+import { cameFromOrg } from "@/shared/org/came-from";
 
 /**
  * The frame of every signed-in page (design 1d): a sidebar with the organization switcher, the
@@ -26,7 +28,7 @@ export function AppShell({
     <div className="flex min-h-screen bg-background">
       <aside className="flex w-54 flex-none flex-col gap-4 border-r border-border bg-muted p-3">
         {switcher}
-        {variant === "full" && <OrgNavigation />}
+        {variant === "full" ? <OrgNavigation /> : <BackLink />}
         <div className="mt-auto">{accountMenu}</div>
       </aside>
       <main className="min-w-0 flex-1">
@@ -54,6 +56,28 @@ function OrgNavigation() {
       <ShellLink to={`/orgs/${orgId}/projects`}>Projects</ShellLink>
       <ShellLink to={`/orgs/${orgId}/members`}>Members</ShellLink>
     </nav>
+  );
+}
+
+/**
+ * A page outside any organization (the account page, an unknown address) links back: to the
+ * organization it was opened from when the account menu passed one and the session still lists
+ * it, otherwise to `/`, which opens the first organization. A real link, not history.back().
+ * Not on `/` itself. Reads the session guard's data, never fetches it.
+ */
+function BackLink() {
+  const location = useLocation();
+  const session = useSessionData();
+  if (location.pathname === "/") return null;
+  const id = cameFromOrg(location.state);
+  const org = id === null ? undefined : session?.organizations.find((o) => o.id === id);
+  return (
+    <Link
+      to={org === undefined ? "/" : `/orgs/${org.id}/projects`}
+      className="flex h-8 items-center rounded-sm px-2 text-label text-muted-foreground hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      {org === undefined ? "← Back to your organizations" : `← Back to ${org.name}`}
+    </Link>
   );
 }
 

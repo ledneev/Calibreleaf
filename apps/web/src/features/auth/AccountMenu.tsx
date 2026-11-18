@@ -1,9 +1,10 @@
-import { useNavigate } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
 import { useLeaveSignedOut } from "@/shared/auth/leave-signed-out";
 import { isSessionAlreadyGone } from "@/shared/auth/session-gone";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { cn } from "@/shared/lib/cn";
+import { cameFromState } from "@/shared/org/came-from";
 import { ThemeMenuItems } from "@/shared/theme/ThemeSwitch";
 import { Alert } from "@/shared/ui/alert";
 import { Avatar } from "@/shared/ui/avatar";
@@ -24,6 +25,8 @@ import { useSignOut } from "./use-sign-out";
 export function AccountMenu() {
   const session = useSessionData();
   const navigate = useNavigate();
+  // Under /orgs/:orgId the account page can link back to this organization.
+  const { orgId } = useParams();
   // The user chose to leave: nothing of theirs stays, sign-in without a notice.
   const { signOut, isPending, isError, error } = useSignOut(useLeaveSignedOut());
   const email = session?.user.email ?? "";
@@ -46,7 +49,7 @@ export function AccountMenu() {
         <DropdownMenuContent align="start" side="top">
           <DropdownMenuItem
             onSelect={() => {
-              void navigate("/account");
+              void navigate("/account", { state: cameFromState(orgId) });
             }}
           >
             Account
