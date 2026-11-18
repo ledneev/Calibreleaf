@@ -184,6 +184,10 @@ export function MembersPage() {
         actorRole={org.role}
         me={me}
         busyUserId={changeRole.isPending ? changeRole.variables.userId : undefined}
+        // One observer per mutation for the whole page: a second mutate() replaces the callbacks
+        // of a call still on its way (query-core MutationObserver.mutate), and its answer, a
+        // refusal included, would be lost. So no row's menu opens while any change is pending.
+        menusBlocked={changeRole.isPending || removeMember.isPending || leave.isPending}
         onRole={setRole}
         onRemove={(member) => {
           setDialogError(null);
@@ -248,6 +252,7 @@ function MembersTable({
   actorRole,
   me,
   busyUserId,
+  menusBlocked,
   onRole,
   onRemove,
 }: {
@@ -255,6 +260,7 @@ function MembersTable({
   actorRole: Role;
   me: string | undefined;
   busyUserId: string | undefined;
+  menusBlocked: boolean;
   onRole: (member: MemberOut, role: Role) => void;
   onRemove: (member: MemberOut) => void;
 }) {
@@ -314,10 +320,7 @@ function MembersTable({
               <TableCell className="text-right">
                 {offered && (
                   <DropdownMenu>
-                    <DropdownMenuTrigger
-                      asChild
-                      {...blockOpeningWhile(busyUserId === member.user_id)}
-                    >
+                    <DropdownMenuTrigger asChild {...blockOpeningWhile(menusBlocked)}>
                       <Button
                         variant="ghost"
                         size="sm"

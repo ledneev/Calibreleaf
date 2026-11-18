@@ -458,3 +458,57 @@ describe("the row menu while its change is on its way (busy trigger)", () => {
     release();
   });
 });
+
+describe("one member change at a time (security review LOW-1)", () => {
+  test("while Adam's change is on its way no other row's menu opens; its refusal is shown and reloads", async () => {
+    let release: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { changes, org } = setup({
+      role: "owner",
+      orgRoles: ["owner", "admin"],
+      patch: [
+        async () => {
+          await pending;
+          return status(403, "forbidden")();
+        },
+      ],
+    });
+    await loaded();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: `Actions for ${ADAM.email}` }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Member" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: `Actions for ${ADAM.email}` })).toHaveAttribute(
+        "aria-busy",
+        "true",
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.body.style.pointerEvents).not.toBe("none");
+    });
+    // Mia's menu: neither the pointer nor the keys open it while Adam's PATCH is pending.
+    const mia = screen.getByRole("button", { name: `Actions for ${MIA.email}` });
+    expect(mia).not.toHaveAttribute("aria-busy");
+    await user.pointer({ keys: "[MouseLeft>]", target: mia });
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.pointer({ keys: "[/MouseLeft]", target: mia });
+    mia.focus();
+    for (const key of ["{Enter}", " ", "{ArrowDown}", "{ArrowUp}"]) {
+      await user.keyboard(key);
+      expect(screen.queryByRole("menu")).toBeNull();
+    }
+    expect(changes.calls).toHaveLength(1);
+
+    const orgCallsBefore = org.calls.length;
+    release();
+    expect(await screen.findByText(MESSAGES.forbidden)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(org.calls.length).toBeGreaterThan(orgCallsBefore);
+    });
+    expect(changes.calls).toHaveLength(1);
+  });
+});
