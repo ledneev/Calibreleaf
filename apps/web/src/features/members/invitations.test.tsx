@@ -492,8 +492,8 @@ describe("a link that points elsewhere (decision 2026-11-17, option 3)", () => {
   });
 });
 
-test("the dialog shows and copies the normalized link, and still warns about another origin", async () => {
-  const raw = `  HTTP://LOCALHOST:5173/a/../invite#token=${TOKEN}  `;
+test("the dialog shows and copies the link rebuilt from origin and token (extra fragment parameters dropped), and still warns about another origin", async () => {
+  const raw = `  HTTP://LOCALHOST:5173/a/../invite#x=1&token=${TOKEN}&y=%3Cb%3E  `;
   setup({ role: "owner", create: [created(raw)] });
   const { dialog, user } = await openInvite();
   await user.click(within(dialog).getByRole("button", { name: "Create invitation" }));

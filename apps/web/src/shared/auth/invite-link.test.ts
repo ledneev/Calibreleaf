@@ -1,4 +1,4 @@
-import { checkedInviteLink, tokenFromHash } from "./invite-link";
+import { checkedInviteLink, inviteLinkFor, tokenFromHash } from "./invite-link";
 
 const longest = "a".repeat(128);
 
@@ -78,11 +78,32 @@ describe("checkedInviteLink: web links only, normalized (security review LOW-2 o
       `https://app.example/invite#token=${token}`,
     ],
     [
-      "an empty query mark",
+      "an empty query mark (dropped: the link is rebuilt)",
       `https://app.example/invite?#token=${token}`,
-      `https://app.example/invite?#token=${token}`,
+      `https://app.example/invite#token=${token}`,
     ],
-  ])("%s: the normalized href is returned, not the raw string", (_name, link, href) => {
-    expect(checkedInviteLink(link)).toBe(href);
-  });
+    [
+      "other fragment parameters (dropped)",
+      `https://app.example/invite#x=1&token=${token}&y=%3Cb%3E`,
+      `https://app.example/invite#token=${token}`,
+    ],
+    [
+      "a default port (dropped by the parser)",
+      `https://app.example:443/invite#token=${token}`,
+      `https://app.example/invite#token=${token}`,
+    ],
+  ])(
+    "%s: the link rebuilt from origin and token is returned, not the raw string",
+    (_name, link, href) => {
+      expect(checkedInviteLink(link)).toBe(href);
+    },
+  );
+});
+
+test("inviteLinkFor builds what the invitation page parses back", () => {
+  const token = "Ab-_09".repeat(5);
+  const link = inviteLinkFor("http://localhost:5173", token);
+  expect(link).toBe(`http://localhost:5173/invite#token=${token}`);
+  expect(tokenFromHash(new URL(link).hash)).toBe(token);
+  expect(checkedInviteLink(link)).toBe(link);
 });
