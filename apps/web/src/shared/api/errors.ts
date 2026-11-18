@@ -160,6 +160,35 @@ export function invitationOriginWarning(origin: string): string {
 }
 
 /**
+ * Codes creating a project can answer (routers/projects.py, services/projects.py, the member, CSRF
+ * and session dependencies, the Fetch Metadata middleware). Any member may create one.
+ */
+export const PROJECT_CREATE_CODES = [
+  "name_taken",
+  "validation_error",
+  "not_found",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+
+export const PROJECT_MESSAGES = {
+  name_required: "Enter a name.",
+  name_too_long: "This name is too long. Use a shorter one.",
+  description_too_long: "This description is too long. Use a shorter one.",
+  name_taken: "A project with this name already exists in this organization. Choose another name.",
+  // No answer at all: the project may exist. Repeating is safe: a duplicate name is refused.
+  create_unconfirmed:
+    "We could not confirm that the project was created. Check the list; if it is not there, try again.",
+} as const satisfies Record<string, string>;
+
+export function projectErrorMessage(error: unknown): string {
+  if (error instanceof TypeError) return PROJECT_MESSAGES.create_unconfirmed;
+  if (error instanceof ApiError && error.code === "name_taken") return PROJECT_MESSAGES.name_taken;
+  return errorMessage(error);
+}
+
+/**
  * Codes the account requests can answer (routers/auth.py: change_password, revoke_session,
  * revoke_other_sessions; services/auth.py change_password; the session, CSRF and re-authentication
  * dependencies; the Fetch Metadata middleware). None of them answers `forbidden`.

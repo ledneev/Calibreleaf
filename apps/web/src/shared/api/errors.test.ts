@@ -11,6 +11,9 @@ import {
   MESSAGES,
   messageForCode,
   PASSWORD_CHANGE_CODES,
+  PROJECT_CREATE_CODES,
+  PROJECT_MESSAGES,
+  projectErrorMessage,
   retryAfterText,
   SESSION_REVOKE_CODES,
   SESSION_REVOKE_OTHERS_CODES,
@@ -145,6 +148,26 @@ describe("invitation errors (none falls through to the generic text)", () => {
     for (const code of [...INVITATION_CREATE_CODES, ...INVITATION_REVOKE_CODES]) {
       expect(known.has(code)).toBe(true);
     }
+  });
+});
+
+describe("project errors (none falls through to the generic text)", () => {
+  it.each(PROJECT_CREATE_CODES)("create: %s", (code) => {
+    const text = projectErrorMessage(apiError(409, code));
+    expect(text).not.toBe(MESSAGES.unknown);
+    expect(text).not.toMatch(/\d/);
+  });
+
+  it("the context texts", () => {
+    expect(projectErrorMessage(apiError(409, "name_taken"))).toBe(PROJECT_MESSAGES.name_taken);
+    expect(projectErrorMessage(new TypeError("Failed to fetch"))).toBe(
+      PROJECT_MESSAGES.create_unconfirmed,
+    );
+  });
+
+  it("the code list only holds codes the API knows or the client's own", () => {
+    const known = new Set([...codes, "validation_error"]);
+    for (const code of PROJECT_CREATE_CODES) expect(known.has(code)).toBe(true);
   });
 });
 

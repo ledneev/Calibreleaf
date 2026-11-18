@@ -28,6 +28,7 @@ import {
   unauthenticated,
   USER_A,
   USER_B,
+  projectsPageEndpoints,
 } from "@/test/harness";
 import { server } from "@/test/msw-server";
 
@@ -67,6 +68,7 @@ const sessionWithOrg = (user: typeof USER_A, token: string) => () =>
 
 /** The organization page after joining: its guard asks GET /api/orgs/{id}. */
 function organizationPage() {
+  projectsPageEndpoints();
   server.use(http.get(`/api/orgs/${ORG.id}`, () => HttpResponse.json<MyOrganization>(ORG)));
 }
 
@@ -562,6 +564,7 @@ describe("a new invitation link in the same tab", () => {
     });
     const bodies: string[] = [];
     const userB = { id: "dddddddd-0000-0000-0000-000000000004", email: PREVIEW_B.email };
+    projectsPageEndpoints();
     server.use(
       http.post(getAcceptInvitationNewAccountUrl(), async ({ request }) => {
         const body = await request.text();
