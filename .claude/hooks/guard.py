@@ -44,6 +44,15 @@ GENERATED_DIRS: tuple[str, ...] = (
     "packages/api-client/src/generated/",
     "packages/api-client/openapi.json",
 )
+# The hooks and their wiring: an agent that could edit them could switch every guard off
+# (disableAllHooks, a removed matcher, a guard.py that always exits 0). Edit, Write and
+# MultiEdit on them are blocked unless the human started Claude Code with
+# BENCHPRESS_GUARD_MAINTENANCE=1; the hook reads it from its own process environment, which
+# it inherits from the claude process. Bash still bypasses this: it raises the bar only.
+# To be extended with .mcp.json and .claude/agents/ui-reviewer.md in PR 2.
+HOOK_CONFIG_DIRS: tuple[str, ...] = (".claude/hooks/",)
+HOOK_CONFIG_FILES: tuple[str, ...] = (".claude/settings.json", ".claude/settings.local.json")
+MAINTENANCE_ENV = "BENCHPRESS_GUARD_MAINTENANCE"
 
 # Files that contain mojibake samples on purpose (patterns, test data). Still checked for
 # valid UTF-8.
@@ -164,6 +173,20 @@ def protected_reason(rel: str, in_main: bool) -> str | None:
     for directory in GENERATED_DIRS:
         if rel.startswith(directory):
             return "generated code; regenerate it with the project command instead"
+    return None
+
+
+def hook_config_reason(rel: str, maintenance: bool) -> str | None:
+    """Return why `rel` (posix path relative to repo root) is hook config the agent must not
+    edit, else None. Case-insensitive: Windows and macOS file systems are."""
+    if maintenance:
+        return None
+    folded = rel.casefold()
+    if folded in HOOK_CONFIG_FILES or folded.startswith(HOOK_CONFIG_DIRS):
+        return (
+            "the Claude Code hooks and their settings are changed only in a maintenance "
+            f"session: the human starts claude with {MAINTENANCE_ENV}=1"
+        )
     return None
 
 
@@ -392,7 +415,9 @@ def pre_edit(data: dict, root: Path) -> int:
     if rel is None:
         return 0
     needs_git = rel.startswith(MIGRATIONS_DIR)
-    reason = protected_reason(rel, in_main=exists_on_main(root, rel) if needs_git else False)
+    reason = hook_config_reason(
+        rel, maintenance=os.environ.get(MAINTENANCE_ENV) == "1"
+    ) or protected_reason(rel, in_main=exists_on_main(root, rel) if needs_git else False)
     if reason:
         print(
             f"BLOCKED: {rel}: {reason}. Ask the human if you believe this edit is required.",

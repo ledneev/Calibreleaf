@@ -123,8 +123,12 @@ def test_pnpm_detection(command: str, expected: bool) -> None:
 # ------------------------------------------------------------------ end to end
 
 
-def run_hook(mode: str, payload: dict, root: Path) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(root)}
+def run_hook(
+    mode: str, payload: dict, root: Path, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    # Tests may run inside a maintenance session; the variable must come only from extra_env.
+    env = {k: v for k, v in os.environ.items() if k != guard.MAINTENANCE_ENV}
+    env.update({"CLAUDE_PROJECT_DIR": str(root), **(extra_env or {})})
     return subprocess.run(
         [sys.executable, str(GUARD), mode],
         input=json.dumps(payload),
@@ -272,3 +276,74 @@ def test_bad_input_fails_open() -> None:
         check=False,
     )
     assert result.returncode == 1
+
+
+# ------------------------------------------------------------------ hook config (L1)
+
+HOOKS_DIR = GUARD.parent
+REPO = HOOKS_DIR.parents[1]
+
+
+def test_hook_config_list_matches_real_files() -> None:
+    assert guard.HOOK_CONFIG_DIRS == (".claude/hooks/",)
+    assert (REPO / ".claude/hooks/guard.py").is_file()
+    assert guard.HOOK_CONFIG_FILES == (".claude/settings.json", ".claude/settings.local.json")
+    assert (REPO / ".claude/settings.json").is_file()
+    # settings.local.json is per developer and gitignored, so it may be absent here.
+    ignored = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ".claude/settings.local.json" in ignored
+
+
+def test_hook_config_list_documents_its_extension_in_pr_2() -> None:
+    source = GUARD.read_text(encoding="utf-8")
+    note = "# To be extended with .mcp.json and .claude/agents/ui-reviewer.md in PR 2."
+    assert note in source
+    assert "extended with `.mcp.json` and `.claude/agents/ui-reviewer.md` in PR 2" in (
+        REPO / "docs/browser-mcp.md"
+    ).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("rel", "blocked"),
+    [
+        (".claude/hooks/guard.py", True),
+        (".claude/hooks/test_guard.py", True),
+        (".claude/hooks/new_mode.py", True),  # a new file in the directory too
+        (".claude/hooks/testdata/playwright-mcp-0.0.85-tools.json", True),
+        (".claude/settings.json", True),
+        (".claude/settings.local.json", True),
+        (".Claude/Settings.json", True),  # case-insensitive file systems
+        (".CLAUDE/HOOKS/guard.py", True),
+        (".claude/agents/plan-reviewer.md", False),
+        (".claude/reports/x.md", False),
+        (".claude/hooks", False),  # the directory entry itself is not a file edit
+        ("apps/web/.claude/settings.json", False),
+        ("docs/browser-mcp.md", False),
+    ],
+)
+def test_hook_config_reason(rel: str, blocked: bool) -> None:
+    assert (guard.hook_config_reason(rel, maintenance=False) is not None) is blocked
+    assert guard.hook_config_reason(rel, maintenance=True) is None
+
+
+@pytest.mark.parametrize("target", [".claude/hooks/guard.py", ".claude/settings.json"])
+def test_pre_edit_blocks_hook_config_without_maintenance(repo: Path, target: str) -> None:
+    payload = {"tool_input": {"file_path": str(repo / target)}}
+    result = run_hook("pre-edit", payload, repo)
+    assert result.returncode == 2
+    assert guard.MAINTENANCE_ENV in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("value", "allowed"), [("1", True), ("0", False), ("true", False), ("", False)]
+)
+def test_maintenance_variable_must_be_exactly_1(repo: Path, value: str, allowed: bool) -> None:
+    payload = {"tool_input": {"file_path": str(repo / ".claude/settings.json")}}
+    result = run_hook("pre-edit", payload, repo, {guard.MAINTENANCE_ENV: value})
+    assert (result.returncode == 0) is allowed
+
+
+def test_maintenance_does_not_lift_other_protections(repo: Path) -> None:
+    payload = {"tool_input": {"file_path": str(repo / ".env")}}
+    result = run_hook("pre-edit", payload, repo, {guard.MAINTENANCE_ENV: "1"})
+    assert result.returncode == 2

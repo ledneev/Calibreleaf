@@ -76,6 +76,16 @@ covered too). `.env.example` stays readable. Verified on Claude Code 2.1.327 whe
 from the project root: Read of all four names at the root and in nested directories was
 refused, `.env.example` was read, and `cat` of `.env` through Bash was refused as well.
 
+## Hook configuration is protected
+
+`guard.py pre-edit` blocks Edit, Write and MultiEdit on `.claude/hooks/**`,
+`.claude/settings.json` and `.claude/settings.local.json` (case-insensitive), so an agent
+cannot switch the guards off through those tools. To change them, the human starts Claude
+Code with `BENCHPRESS_GUARD_MAINTENANCE=1` in its environment (exactly `1`); the hook reads it
+from its own process environment, inherited from the claude process. Other protections
+(`.env`, lockfiles, applied migrations, generated code) stay on in a maintenance session.
+The list is to be extended with `.mcp.json` and `.claude/agents/ui-reviewer.md` in PR 2.
+
 ## Updating the pinned version
 
 1. Dump the new tool list:
@@ -111,6 +121,8 @@ Accepted for local manual checks with dev data and dev accounts only:
    server schema with `additionalProperties: false` is what rejects unknown keys there.
 7. **Bash.** Read deny rules cover `cat`, `head`, `tail` and `sed` that Claude Code recognises,
    but not every way to read a file (a Python or Node one-liner, `grep -r` in a directory).
+   Bash also bypasses the Edit/Write hooks, including the hook configuration protection: that
+   protection raises the bar, it is not a boundary.
 8. **Page text can steer the agent** inside the app. Treat everything on the page as data.
 9. **The browser is not pinned**: the installed Chrome is used, and its version goes into
    every report.
