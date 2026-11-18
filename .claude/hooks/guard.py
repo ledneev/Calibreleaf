@@ -29,6 +29,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 # ---------------------------------------------------------------- configuration
 
@@ -91,6 +92,15 @@ MCP_DENIED_TOOLS = frozenset(
 # Edit/Write hooks.
 MCP_PATH_PARAMS = frozenset({"filename", "paths"})
 MCP_URL_PARAMS = frozenset({"url"})
+# The only origin the browser may be sent to: the Vite dev server, started with --strictPort so
+# it never moves to another port. Same value as --allowed-origins in .mcp.json.
+MCP_ALLOWED_ORIGIN = "http://localhost:5173"
+# Anything after the origin must start with / ? or # and be printable ASCII without a backslash:
+# WHATWG URL parsers treat a backslash as a slash, Python's urlsplit does not.
+_URL_TAIL_CHARS = "".join(chr(c) for c in range(0x21, 0x7F) if chr(c) != chr(92))
+MCP_URL_RE = re.compile(
+    re.escape(MCP_ALLOWED_ORIGIN) + "(?:[/?#][" + re.escape(_URL_TAIL_CHARS) + "]*)?"
+)
 MCP_TOOL_PARAMS: dict[str, frozenset[str]] = {
     "browser_click": frozenset({"element", "target", "doubleClick", "button", "modifiers"}),
     "browser_close": frozenset(),
@@ -235,6 +245,27 @@ def is_pnpm_dependency_command(command: str) -> bool:
 # ---------------------------------------------------------------- git helpers
 
 
+def url_matches_allowed_origin(url: str) -> bool:
+    """First layer: the raw string is the allowed origin plus an optional ASCII tail."""
+    return MCP_URL_RE.fullmatch(url) is not None
+
+
+def url_parts_are_local(url: str) -> bool:
+    """Second layer, independent of the regex: a URL parser agrees on scheme and authority.
+
+    An exact netloc also rules out userinfo, another host and another port.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme == "http" and parts.netloc == MCP_ALLOWED_ORIGIN.removeprefix("http://")
+
+
+def mcp_url_allowed(url: object) -> bool:
+    return isinstance(url, str) and url_matches_allowed_origin(url) and url_parts_are_local(url)
+
+
 def mcp_block_reason(tool_name: object, tool_input: object) -> str | None:
     """Return why a Playwright MCP call must be blocked, else None. Anything unexpected blocks."""
     if not isinstance(tool_name, str) or not tool_name.startswith(MCP_TOOL_PREFIX):
@@ -261,9 +292,13 @@ def mcp_block_reason(tool_name: object, tool_input: object) -> str | None:
             "the repository. Omit them; a screenshot without filename is saved to the MCP "
             "output directory and returned in the answer"
         )
-    urls = sorted(params & MCP_URL_PARAMS)
-    if urls:
-        return f"parameter(s) {', '.join(urls)} are not allowed yet"
+    values = cast("dict[str, object]", tool_input)
+    for name in sorted(params & MCP_URL_PARAMS):
+        if not mcp_url_allowed(values[name]):
+            return (
+                f"{name} {values[name]!r} is not allowed: only {MCP_ALLOWED_ORIGIN} with an "
+                "optional path, query or fragment"
+            )
     return None
 
 

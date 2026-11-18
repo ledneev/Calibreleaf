@@ -161,6 +161,106 @@ def test_path_parameter_absent_is_allowed(tool: str, param: str) -> None:
     assert not blocked(P + tool, {})
 
 
+# ------------------------------------------------------------------ URL parameters
+
+BS, NL, TAB = chr(92), chr(10), chr(9)  # built, not typed: tool input mangles such escapes
+ORIGIN = "http://localhost:5173"
+
+ALLOWED_URLS = [
+    ORIGIN,
+    ORIGIN + "/",
+    ORIGIN + "/orgs/acme/members?tab=invitations",
+    ORIGIN + "/invite#token=abc_DEF-123",
+    ORIGIN + "?x=1",
+    ORIGIN + "#top",
+]
+# Blocked by both layers unless the comment names one.
+BLOCKED_URLS = [
+    "https://localhost:5173/",
+    "HTTP://localhost:5173/",  # regex only; stricter than browsers on purpose
+    "http://LOCALHOST:5173/",
+    "http://localhost/",
+    "http://localhost:80/",
+    "http://localhost:5174/",
+    "http://localhost:05173/",
+    "http://localhost:+5173/",
+    "http://localhost:0/",
+    "http://localhost:99999/",
+    "http://localhost:/",
+    "http://127.0.0.1:5173/",
+    "http://[::1]:5173/",
+    "http://localhost.:5173/",
+    "http://localhost.evil.com:5173/",
+    "http://localhost:5173.evil.com/",
+    "http://localhost:5173@evil.com/",
+    "http://evil.com@localhost:5173/",
+    "http://user:pw@localhost:5173/",
+    ORIGIN + BS + "@evil.com/",
+    ORIGIN + "/" + BS + "evil.com",  # regex only: a browser reads it as //evil.com on the same host
+    ORIGIN + "/ a",  # regex only
+    ORIGIN + "/" + NL,  # regex only
+    ORIGIN + "/a" + TAB + "b",  # regex only
+    ORIGIN + "/путь",  # regex only
+    "http://lоcalhost:5173/",  # Cyrillic o
+    "http://%6cocalhost:5173/",
+    "http:/localhost:5173/",
+    "http:localhost:5173/",
+    "//localhost:5173/",
+    "localhost:5173",
+    " " + ORIGIN,  # regex only: urlsplit strips leading whitespace
+    "http://127.1:5173/",
+    "http://0x7f.0.0.1:5173/",
+    "file:///C:/repo/.env",
+    "data:text/html,<script>alert(1)</script>",
+    "javascript:alert(1)",
+    "about:blank",
+    "view-source:" + ORIGIN + "/",
+    "",
+]
+# Rows where the regex alone decides; every other blocked row is also blocked by the parser.
+REGEX_ONLY = {
+    "HTTP://localhost:5173/",
+    ORIGIN + "/" + BS + "evil.com",
+    ORIGIN + "/ a",
+    ORIGIN + "/" + NL,
+    ORIGIN + "/a" + TAB + "b",
+    ORIGIN + "/путь",
+    " " + ORIGIN,
+}
+
+
+@pytest.mark.parametrize("url", ALLOWED_URLS)
+def test_allowed_urls_pass_both_layers(url: str) -> None:
+    assert guard.url_matches_allowed_origin(url)
+    assert guard.url_parts_are_local(url)
+    assert not blocked(P + "browser_navigate", {"url": url})
+
+
+@pytest.mark.parametrize("url", BLOCKED_URLS)
+def test_blocked_urls_fail_the_regex(url: str) -> None:
+    assert not guard.url_matches_allowed_origin(url)
+    assert blocked(P + "browser_navigate", {"url": url})
+
+
+@pytest.mark.parametrize("url", [u for u in BLOCKED_URLS if u not in REGEX_ONLY])
+def test_blocked_urls_fail_the_parser_too(url: str) -> None:
+    assert not guard.url_parts_are_local(url)
+
+
+@pytest.mark.parametrize("value", [None, 5173, ["http://localhost:5173"], {"href": ORIGIN}])
+def test_non_string_url_is_blocked(value: object) -> None:
+    assert blocked(P + "browser_navigate", {"url": value})
+
+
+def test_navigate_without_url_is_allowed() -> None:
+    # Nothing to navigate to; the server rejects the call itself.
+    assert not blocked(P + "browser_navigate", {})
+
+
+def test_allowed_origin_matches_the_plan() -> None:
+    assert guard.MCP_ALLOWED_ORIGIN == "http://localhost:5173"
+
+
 # ------------------------------------------------------------------ end to end (fail closed)
 
 
