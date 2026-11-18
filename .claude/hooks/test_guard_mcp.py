@@ -61,6 +61,40 @@ def test_every_path_or_url_like_parameter_is_classified() -> None:
             assert classified or (tool["name"], name) in NOT_PATH_OR_URL, (tool["name"], name)
 
 
+def load_settings() -> dict[str, object]:
+    return cast(
+        "dict[str, object]", json.loads((HOOKS.parent / "settings.json").read_text("utf-8"))
+    )
+
+
+def settings_deny() -> list[str]:
+    permissions = cast("dict[str, list[str]]", load_settings()["permissions"])
+    return permissions["deny"]
+
+
+# Secret env files, at the project root and in any nested directory. `//` anchors at the
+# filesystem root: the only form that also covers other worktrees. .env.example stays readable.
+# Verified on Claude Code 2.1.327 (docs/browser-mcp.md): Read and `cat` through Bash blocked.
+ENV_DENY_RULES = {
+    "Read(//**/.env)",
+    "Read(//**/.env.local)",
+    "Read(//**/.env.*.local)",
+    "Read(//**/.env.production*)",
+}
+
+
+def test_settings_deny_the_same_mcp_tools_as_the_hook() -> None:
+    # Second layer: a deny rule blocks the call even if the hook is not run or allows it.
+    mcp = {rule for rule in settings_deny() if rule.startswith("mcp__")}
+    assert mcp == {P + tool for tool in guard.MCP_DENIED_TOOLS}
+
+
+def test_settings_deny_secret_env_files_only() -> None:
+    reads = {rule for rule in settings_deny() if rule.startswith("Read(")}
+    assert reads == ENV_DENY_RULES
+    assert len(settings_deny()) == len(set(settings_deny())), "duplicate deny rule"
+
+
 def test_denied_tools_are_exactly_the_agreed_set() -> None:
     # The same list is in the permissions of .claude/settings.json; change both together.
     assert {
