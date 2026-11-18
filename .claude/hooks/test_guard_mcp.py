@@ -319,3 +319,12 @@ def test_end_to_end_allows_and_blocks() -> None:
 def test_bad_input_fails_closed(argv: list[str], stdin: str) -> None:
     result = run_hook(argv, stdin)
     assert result.returncode == 2, result.stderr
+
+
+@pytest.mark.parametrize("stdin", ["[]", '"text"', "1", "null"])
+def test_non_object_input_is_named(stdin: str) -> None:
+    # Without the explicit check the call is still blocked (data.get raises AttributeError),
+    # but the reason is lost; the reviewer must see why the hook refused.
+    result = run_hook(["pre-mcp"], stdin)
+    assert result.returncode == 2
+    assert "TypeError" in result.stderr and "not a JSON object" in result.stderr
