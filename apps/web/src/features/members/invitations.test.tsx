@@ -502,3 +502,41 @@ test("the dialog shows and copies the normalized link, and still warns about ano
   await user.click(screen.getByRole("button", { name: "Copy link" }));
   expect(await navigator.clipboard.readText()).toBe(LINK);
 });
+
+test("revoke: the confirmation stays open while the request is on its way; the refusal is shown in it", async () => {
+  let release: () => void = () => undefined;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  setup({
+    role: "owner",
+    revoke: [
+      async () => {
+        await pending;
+        return status(404, "not_found")();
+      },
+    ],
+  });
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: `Revoke the invitation for ${MEMBER_INVITE.email}` }),
+  );
+  const confirm = await screen.findByRole("alertdialog");
+  await user.click(within(confirm).getByRole("button", { name: "Revoke invitation" }));
+  await waitFor(() => {
+    expect(within(confirm).getByRole("button", { name: "Revoke invitation" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+  });
+  const cancel = within(confirm).getByRole("button", { name: "Cancel" });
+  expect(cancel).toHaveAttribute("aria-disabled", "true");
+  await user.keyboard("{Escape}");
+  await user.click(cancel);
+  expect(confirm).toBeInTheDocument();
+
+  release();
+  expect(
+    await within(confirm).findByText(INVITATION_MESSAGES.revoke_not_found),
+  ).toBeInTheDocument();
+});

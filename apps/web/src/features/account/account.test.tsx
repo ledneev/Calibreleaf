@@ -460,6 +460,12 @@ describe("the sessions list", () => {
     const button = within(confirm).getByRole("button", { name: "Sign out session" });
     await user.dblClick(button);
     expect(button).toHaveAttribute("aria-busy", "true");
+    // It stays open while busy (shared closeUnlessBusy), and Cancel says so.
+    const cancel = within(confirm).getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+    await user.click(cancel);
+    expect(confirm).toBeInTheDocument();
     await settle();
     expect(revokes.calls).toHaveLength(1);
     answer.release();

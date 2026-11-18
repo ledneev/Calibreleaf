@@ -27,6 +27,7 @@ import {
   AlertDialogFooter,
 } from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
+import { closeUnlessBusy } from "@/shared/ui/close-guard";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -150,6 +151,8 @@ export function MembersPage() {
     );
   };
 
+  // Remove and leave stay open while on their way: a refusal must land in the open dialog.
+  const dialogBusy = removeMember.isPending || leave.isPending;
   const closeDialogs = () => {
     setRemoving(null);
     setLeaving(false);
@@ -199,9 +202,7 @@ export function MembersPage() {
 
       <AlertDialog
         open={removing !== null || leaving}
-        onOpenChange={(open) => {
-          if (!open) closeDialogs();
-        }}
+        onOpenChange={closeUnlessBusy(dialogBusy, closeDialogs)}
       >
         {removing !== null ? (
           <AlertDialogContent
@@ -216,7 +217,7 @@ export function MembersPage() {
               <Alert variant="destructive">{errorMessage(dialogError)}</Alert>
             )}
             <AlertDialogFooter>
-              <AlertDialogCancel />
+              <AlertDialogCancel aria-disabled={dialogBusy || undefined} />
               <AlertDialogDestructive busy={removeMember.isPending} onClick={confirmRemove}>
                 Remove member
               </AlertDialogDestructive>
@@ -235,7 +236,7 @@ export function MembersPage() {
               <Alert variant="destructive">{errorMessage(dialogError)}</Alert>
             )}
             <AlertDialogFooter>
-              <AlertDialogCancel />
+              <AlertDialogCancel aria-disabled={dialogBusy || undefined} />
               <AlertDialogDestructive busy={leave.isPending} onClick={confirmLeave}>
                 Leave organization
               </AlertDialogDestructive>

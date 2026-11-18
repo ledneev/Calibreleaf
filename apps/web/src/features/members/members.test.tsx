@@ -512,3 +512,71 @@ describe("one member change at a time (security review LOW-1)", () => {
     expect(changes.calls).toHaveLength(1);
   });
 });
+
+describe("a confirmation stays open while its request is on its way (security review INFO-1)", () => {
+  function heldAnswer(answer: () => Response) {
+    let release: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return {
+      release: () => {
+        release();
+      },
+      answer: async () => {
+        await pending;
+        return answer();
+      },
+    };
+  }
+
+  /** Escape and Cancel are ignored while busy; Cancel says so. */
+  async function tryToClose(dialog: HTMLElement, user: ReturnType<typeof userEvent.setup>) {
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+    await user.click(cancel);
+    expect(dialog).toBeInTheDocument();
+  }
+
+  test("remove: Escape and Cancel do not close it; the refusal is shown in it", async () => {
+    const held = heldAnswer(status(403, "forbidden"));
+    setup({ role: "owner", orgRoles: ["owner", "owner"], remove: [held.answer] });
+    await loaded();
+    const user = userEvent.setup();
+    const menu = await openActions(MIA.email);
+    await user.click(within(menu).getByRole("menuitem", { name: "Remove from organization…" }));
+    const dialog = await screen.findByRole("alertdialog", { name: `Remove ${MIA.email}?` });
+    await user.click(within(dialog).getByRole("button", { name: "Remove member" }));
+    await waitFor(() => {
+      expect(within(dialog).getByRole("button", { name: "Remove member" })).toHaveAttribute(
+        "aria-busy",
+        "true",
+      );
+    });
+
+    await tryToClose(dialog, user);
+    held.release();
+    expect(await within(dialog).findByText(MESSAGES.forbidden)).toBeInTheDocument();
+  });
+
+  test("leave: Escape and Cancel do not close it; the refusal is shown in it", async () => {
+    const held = heldAnswer(status(409, "last_owner"));
+    setup({ role: "owner", leave: [held.answer] });
+    await loaded();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Leave organization…" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Leave Acme?" });
+    await user.click(within(dialog).getByRole("button", { name: "Leave organization" }));
+    await waitFor(() => {
+      expect(within(dialog).getByRole("button", { name: "Leave organization" })).toHaveAttribute(
+        "aria-busy",
+        "true",
+      );
+    });
+
+    await tryToClose(dialog, user);
+    held.release();
+    expect(await within(dialog).findByText(MESSAGES.last_owner)).toBeInTheDocument();
+  });
+});

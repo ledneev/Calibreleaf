@@ -150,12 +150,10 @@ export function InvitationsSection({ onRefused }: { onRefused: (text: string) =>
       )}
       <AlertDialog
         open={revoking !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setRevoking(null);
-            setRevokeError(null);
-          }
-        }}
+        onOpenChange={closeUnlessBusy(revoke.isPending, () => {
+          setRevoking(null);
+          setRevokeError(null);
+        })}
       >
         {revoking !== null && (
           <AlertDialogContent
@@ -170,7 +168,7 @@ export function InvitationsSection({ onRefused }: { onRefused: (text: string) =>
               <Alert variant="destructive">{invitationErrorMessage("revoke", revokeError)}</Alert>
             )}
             <AlertDialogFooter>
-              <AlertDialogCancel />
+              <AlertDialogCancel aria-disabled={revoke.isPending || undefined} />
               <AlertDialogDestructive busy={revoke.isPending} onClick={confirmRevoke}>
                 Revoke invitation
               </AlertDialogDestructive>

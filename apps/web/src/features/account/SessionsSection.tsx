@@ -153,7 +153,7 @@ export function SessionsSection() {
           >
             {error !== null && <Alert variant="destructive">{error}</Alert>}
             <AlertDialogFooter>
-              <AlertDialogCancel />
+              <AlertDialogCancel aria-disabled={busy || undefined} />
               <AlertDialogDestructive busy={busy} onClick={confirm}>
                 {confirming.kind === "others" ? "Sign out other sessions" : "Sign out session"}
               </AlertDialogDestructive>
