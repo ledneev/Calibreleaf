@@ -31,10 +31,9 @@ import { closeUnlessBusy } from "@/shared/ui/close-guard";
 import { Dialog, DialogContent, DialogFooter } from "@/shared/ui/dialog";
 import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
-import { SegmentedControl } from "@/shared/ui/segmented-control";
 import { Spinner } from "@/shared/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
-import { canRevoke, invitableRoles, ROLE_LABEL } from "./permissions";
+import { canInvite, canRevoke, ROLE_LABEL } from "./permissions";
 
 /** A refusal that means the page is out of date: the organization (role) is asked again. */
 const STALE_CODES = new Set(["forbidden", "not_found"]);
@@ -56,7 +55,7 @@ const expires = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 export function InvitationsSection({ onRefused }: { onRefused: (text: string) => void }) {
   const org = useOrg();
   const queryClient = useQueryClient();
-  const allowed = invitableRoles(org.role).length > 0;
+  const allowed = canInvite(org.role);
   const list = useListInvitations<InvitationOut[], unknown>(org.id, {
     query: { enabled: allowed },
   });
@@ -136,7 +135,6 @@ export function InvitationsSection({ onRefused }: { onRefused: (text: string) =>
       {creating && (
         <InviteDialog
           orgId={org.id}
-          roles={invitableRoles(org.role)}
           onClose={() => {
             setCreating(false);
           }}
@@ -270,20 +268,17 @@ type CopyState = "idle" | "copied" | "failed";
  */
 function InviteDialog({
   orgId,
-  roles,
   onClose,
   onCreatedOrUnknown,
   onRefused,
 }: {
   orgId: string;
-  roles: Role[];
   onClose: () => void;
   onCreatedOrUnknown: () => void;
   onRefused: (error: unknown) => void;
 }) {
   const create = useCreateInvitation<unknown>({ mutation: { gcTime: 0 } });
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<Role>("member");
   const [link, setLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copy, setCopy] = useState<CopyState>("idle");
@@ -301,7 +296,7 @@ function InviteDialog({
     event.preventDefault();
     setError(null);
     create.mutate(
-      { orgId, data: { email, role } },
+      { orgId, data: { email } },
       {
         onSuccess: (created) => {
           create.reset();
@@ -352,7 +347,7 @@ function InviteDialog({
         title="Invite to the organization"
         description={
           link === null
-            ? "They get a link to join. It is shown only once."
+            ? "They get a link to join as a member; change their role on this page once they have joined. The link is shown only once."
             : "Copy the link now and send it yourself: it is not shown again."
         }
         onEscapeKeyDown={(event) => {
@@ -379,12 +374,6 @@ function InviteDialog({
                 />
               )}
             </Field>
-            <SegmentedControl
-              label="Role"
-              options={roles.map((value) => ({ value, label: ROLE_LABEL[value] }))}
-              value={role}
-              onValueChange={setRole}
-            />
             {error !== null && <Alert variant="destructive">{error}</Alert>}
             <DialogFooter>
               <Button variant="secondary" aria-disabled={busy || undefined} onClick={close}>

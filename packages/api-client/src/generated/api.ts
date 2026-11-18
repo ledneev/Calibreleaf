@@ -121,13 +121,17 @@ export interface HealthResponse {
   status: string;
 }
 
+/**
+ * An invitation always grants the member role; admins and owners are made by a role
+ * change after joining (ADR-0004). An unknown field is refused, so an old client that still
+ * sends `role` gets 422 instead of a member invitation it did not ask for.
+ */
 export interface InvitationIn {
   /**
    * @minLength 3
    * @maxLength 320
    */
   email: string;
-  role: Role;
 }
 
 export interface InvitedOrganization {

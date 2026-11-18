@@ -1508,14 +1508,13 @@
             "maxLength": 320,
             "minLength": 3,
             "title": "Email"
-          },
-          "role": {
-            "$ref": "#/components/schemas/Role"
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "required": ["email", "role"],
-        "title": "InvitationIn"
+        "required": ["email"],
+        "title": "InvitationIn",
+        "description": "An invitation always grants the member role; admins and owners are made by a role\nchange after joining (ADR-0004). An unknown field is refused, so an old client that still\nsends `role` gets 422 instead of a member invitation it did not ask for."
       },
       "InvitationOut": {
         "properties": {

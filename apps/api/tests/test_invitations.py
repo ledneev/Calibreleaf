@@ -12,7 +12,7 @@ from benchpress_api.clock import utc_now
 from benchpress_api.models import Invitation, UserSession
 from benchpress_api.services.sessions import hash_token
 
-from world import World, invitations_url, invite, set_role, sign_in, token_of
+from world import World, invitations_url, invite, legacy_invitation, set_role, sign_in, token_of
 
 pytestmark = pytest.mark.anyio
 
@@ -26,11 +26,11 @@ async def test_owner_invites_and_the_link_carries_the_only_copy_of_the_token(
 ) -> None:
     headers = await sign_in(client, "alice@example.com")
 
-    body = await invite(client, everyone, headers, " New@Example.COM ", "admin")
+    body = await invite(client, everyone, headers, " New@Example.COM ")
 
     invitation = body["invitation"]
     assert invitation["email"] == "new@example.com"
-    assert (invitation["role"], invitation["status"]) == ("admin", "pending")
+    assert (invitation["role"], invitation["status"]) == ("member", "pending")
     assert invitation["invited_by"] == str(everyone.alice)
     assert body["link"].startswith("http://localhost:5173/invite#token=")
     token = token_of(body["link"])
@@ -48,20 +48,18 @@ async def test_owner_invites_and_the_link_carries_the_only_copy_of_the_token(
     assert token not in str(listed) and "link" not in listed[0]
 
 
-async def test_admin_cannot_invite_an_owner(
-    everyone: World,
-    client: AsyncClient,
-    app_sessions: async_sessionmaker[AsyncSession],
-) -> None:
-    await set_role(app_sessions, everyone.org_a, everyone.carol, "admin")
-    headers = await sign_in(client, "carol@example.com")
+@pytest.mark.parametrize("role", ["member", "admin", "owner"])
+async def test_an_invitation_takes_no_role(everyone: World, client: AsyncClient, role: str) -> None:
+    # Member-only invitations (ADR-0004): an old client that still sends a role is refused,
+    # not given a member invitation it did not ask for.
+    headers = await sign_in(client, "alice@example.com")
 
-    await invite(client, everyone, headers, "a@example.com", "admin")
     response = await client.post(
-        url(everyone), json={"email": "o@example.com", "role": "owner"}, headers=headers
+        url(everyone), json={"email": "o@example.com", "role": role}, headers=headers
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 422
+    assert (await client.get(url(everyone))).json() == []
 
 
 async def test_members_and_non_members_cannot_manage_invitations(
@@ -69,7 +67,7 @@ async def test_members_and_non_members_cannot_manage_invitations(
 ) -> None:
     member = await sign_in(client, "carol@example.com")  # member of A
     outsider = await sign_in(other_client, "bob@example.com")  # not in A
-    body = {"email": "x@example.com", "role": "member"}
+    body = {"email": "x@example.com"}
 
     assert (await client.post(url(everyone), json=body, headers=member)).status_code == 403
     assert (await client.get(url(everyone))).status_code == 403
@@ -81,7 +79,7 @@ async def test_inviting_a_member_is_a_conflict(everyone: World, client: AsyncCli
     headers = await sign_in(client, "alice@example.com")
 
     response = await client.post(
-        url(everyone), json={"email": "CAROL@example.com", "role": "admin"}, headers=headers
+        url(everyone), json={"email": "CAROL@example.com"}, headers=headers
     )
 
     assert response.status_code == 409
@@ -91,9 +89,7 @@ async def test_inviting_a_member_is_a_conflict(everyone: World, client: AsyncCli
 @pytest.mark.parametrize("email", ["not-an-email", "a@b", "a\x00@b.c"])
 async def test_invalid_email_is_rejected(everyone: World, client: AsyncClient, email: str) -> None:
     headers = await sign_in(client, "alice@example.com")
-    response = await client.post(
-        url(everyone), json={"email": email, "role": "member"}, headers=headers
-    )
+    response = await client.post(url(everyone), json={"email": email}, headers=headers)
     assert response.status_code == 422
 
 
@@ -104,7 +100,7 @@ async def test_new_invitation_for_the_same_email_revokes_the_pending_one(
     first = (await invite(client, everyone, headers, "new@example.com"))["invitation"]
     other = (await invite(client, everyone, headers, "other@example.com"))["invitation"]
 
-    second = (await invite(client, everyone, headers, "new@example.com", "admin"))["invitation"]
+    second = (await invite(client, everyone, headers, "new@example.com"))["invitation"]
 
     statuses = {i["id"]: i["status"] for i in (await client.get(url(everyone))).json()}
     assert statuses == {first["id"]: "revoked", other["id"]: "pending", second["id"]: "pending"}
@@ -135,12 +131,14 @@ async def test_admin_cannot_revoke_an_owner_invitation(
     other_client: AsyncClient,
     app_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
-    owner = await sign_in(client, "alice@example.com")
-    invitation = (await invite(client, everyone, owner, "o@example.com", "owner"))["invitation"]
+    # An owner invitation from before member-only invitations.
+    invitation = await legacy_invitation(
+        app_sessions, everyone.org_a, "o@example.com", "owner", everyone.alice
+    )
     await set_role(app_sessions, everyone.org_a, everyone.carol, "admin")
     admin = await sign_in(other_client, "carol@example.com")
 
-    response = await other_client.delete(url(everyone, invitation["id"]), headers=admin)
+    response = await other_client.delete(url(everyone, str(invitation)), headers=admin)
 
     assert response.status_code == 403
 
@@ -152,18 +150,23 @@ async def test_admin_cannot_replace_an_owner_invitation_by_reinviting(
     app_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
     # Security review of PR #11, M1: re-inviting revokes, so it needs the right to revoke.
-    owner = await sign_in(client, "alice@example.com")
-    original = (await invite(client, everyone, owner, "cfo@example.com", "owner"))["invitation"]
+    # An owner invitation from before member-only invitations.
+    original = str(
+        await legacy_invitation(
+            app_sessions, everyone.org_a, "cfo@example.com", "owner", everyone.alice
+        )
+    )
+    await sign_in(client, "alice@example.com")
     await set_role(app_sessions, everyone.org_a, everyone.carol, "admin")
     admin = await sign_in(other_client, "carol@example.com")
 
     response = await other_client.post(
-        url(everyone), json={"email": "cfo@example.com", "role": "member"}, headers=admin
+        url(everyone), json={"email": "cfo@example.com"}, headers=admin
     )
 
     assert response.status_code == 403
     listed = (await client.get(url(everyone))).json()
-    assert [(i["id"], i["status"]) for i in listed] == [(original["id"], "pending")]
+    assert [(i["id"], i["status"]) for i in listed] == [(original, "pending")]
 
 
 async def test_list_keeps_ended_invitations_for_one_lifetime_and_hides_accepted(
@@ -204,9 +207,7 @@ async def test_creating_an_invitation_needs_recent_authentication(
             update(UserSession).values(reauthenticated_at=func.now() - timedelta(minutes=16))
         )
 
-    response = await client.post(
-        url(everyone), json={"email": "x@example.com", "role": "member"}, headers=headers
-    )
+    response = await client.post(url(everyone), json={"email": "x@example.com"}, headers=headers)
 
     assert response.status_code == 403
     assert response.json() == {"error": {"code": "reauthentication_required"}}

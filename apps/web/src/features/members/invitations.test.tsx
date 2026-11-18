@@ -156,17 +156,15 @@ describe("who sees invitations", () => {
     expect(requests.filter((r) => r.includes("/invitations"))).toEqual([]);
   });
 
-  test.each<[Role, string[]]>([
-    ["owner", ["Owner", "Admin", "Member"]],
-    ["admin", ["Admin", "Member"]],
-  ])("%s may invite as %j", async (role, labels) => {
-    setup({ role });
-    const { dialog } = await openInvite();
-    const roles = within(within(dialog).getByRole("radiogroup", { name: "Role" })).getAllByRole(
-      "radio",
-    );
-    expect(roles.map((r) => r.textContent)).toEqual(labels);
-  });
+  test.each<Role>(["owner", "admin"])(
+    "an %s invites without choosing a role: an invitation grants member only",
+    async (role) => {
+      setup({ role });
+      const { dialog } = await openInvite();
+      expect(within(dialog).queryByRole("radiogroup")).toBeNull();
+      expect(within(dialog).getByText(/join as a member/)).toBeInTheDocument();
+    },
+  );
 
   test("an admin cannot revoke an owner invitation; the list shows the server's status", async () => {
     setup({
@@ -213,9 +211,7 @@ describe("creating an invitation", () => {
       expect(field).toHaveAttribute("readonly");
       expect(screen.queryByRole("link", { name: /invite/ })).toBeNull();
       expect(screen.getAllByDisplayValue(LINK)).toHaveLength(1);
-      expect(creates.calls[0]?.body).toBe(
-        JSON.stringify({ email: "invitee@example.com", role: "member" }),
-      );
+      expect(creates.calls[0]?.body).toBe(JSON.stringify({ email: "invitee@example.com" }));
       await waitFor(() => {
         expect(list.calls.length).toBeGreaterThanOrEqual(2);
       });
@@ -332,8 +328,8 @@ describe("creating an invitation", () => {
 
     expect(await screen.findByRole("textbox", { name: "Invitation link" })).toHaveValue(LINK);
     expect(creates.calls.map((c) => c.body)).toEqual([
-      JSON.stringify({ email: "invitee@example.com", role: "member" }),
-      JSON.stringify({ email: "invitee@example.com", role: "member" }),
+      JSON.stringify({ email: "invitee@example.com" }),
+      JSON.stringify({ email: "invitee@example.com" }),
     ]);
     expect(reauth.calls).toHaveLength(1);
     expect(screen.getAllByDisplayValue(LINK)).toHaveLength(1);

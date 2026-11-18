@@ -29,9 +29,9 @@ ACCEPT = "/api/invitations/accept"
 NEW_PASSWORD = "a brand new and long passphrase"
 
 
-async def _token(client: AsyncClient, world: World, email: str, role: str = "member") -> str:
+async def _token(client: AsyncClient, world: World, email: str) -> str:
     headers = await sign_in(client, "alice@example.com")
-    return token_of((await invite(client, world, headers, email, role))["link"])
+    return token_of((await invite(client, world, headers, email))["link"])
 
 
 async def _accept_new(
@@ -68,14 +68,14 @@ async def test_new_account_lifecycle_and_single_use(
     other_client: AsyncClient,
     make_client: Callable[..., Awaitable[AsyncClient]],
 ) -> None:
-    token = await _token(client, everyone, "new@example.com", "admin")
+    token = await _token(client, everyone, "new@example.com")
 
     response = await _accept_new(other_client, token, email=" NEW@example.com ")
 
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["user"]["email"] == "new@example.com"
-    assert body["organizations"] == [{"id": str(everyone.org_a), "name": "A", "role": "admin"}]
+    assert body["organizations"] == [{"id": str(everyone.org_a), "name": "A", "role": "member"}]
     # Signed in right away, and the password works for a later login.
     assert (await other_client.get("/api/auth/session")).status_code == 200
     third = await make_client()
@@ -175,15 +175,15 @@ async def test_signed_in_account_accepts(
     other_client: AsyncClient,
     app_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
-    token = await _token(client, everyone, "bob@example.com", "admin")
+    token = await _token(client, everyone, "bob@example.com")
     headers = await sign_in(other_client, "bob@example.com")
 
     response = await other_client.post(ACCEPT, json={"token": token}, headers=headers)
 
     assert response.status_code == 200
-    assert response.json() == {"id": str(everyone.org_a), "name": "A", "role": "admin"}
+    assert response.json() == {"id": str(everyone.org_a), "name": "A", "role": "member"}
     orgs = {o["name"]: o["role"] for o in (await other_client.get("/api/orgs")).json()}
-    assert orgs == {"A": "admin", "B": "owner"}
+    assert orgs == {"A": "member", "B": "owner"}
     assert (
         await other_client.post(ACCEPT, json={"token": token}, headers=headers)
     ).status_code == 404

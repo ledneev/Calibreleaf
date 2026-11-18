@@ -68,15 +68,17 @@ def _check_can_grant(ctx: OrgContext, role: Role) -> None:
 
 
 async def create(
-    db: AsyncSession, ctx: OrgContext, *, email: str, role: Role, now: datetime, settings: Settings
+    db: AsyncSession, ctx: OrgContext, *, email: str, now: datetime, settings: Settings
 ) -> CreatedInvitation:
-    """`email` is normalized by the caller (validation.Email).
+    """`email` is normalized by the caller (validation.Email). The invitation grants the
+    member role only: a link that grants admin or owner would hand that role to whoever
+    holds it (ADR-0004); higher roles come from a role change after joining.
 
     A new invitation for the same e-mail revokes the pending one: its link cannot be
     shown again, so the inviter has no other way to replace it. Replacing counts as
-    revoking, so it needs the same right: an admin cannot replace an owner invitation.
+    revoking, so it needs the same right: an admin cannot replace an owner invitation
+    (such rows exist only from before member-only invitations).
     """
-    _check_can_grant(ctx, role)
     if await invitations.is_member_email(db, ctx, email):
         raise AlreadyMember
     for pending_role in await invitations.pending_roles_for_email(db, ctx, email, now):
@@ -87,7 +89,7 @@ async def create(
         id=uuid.uuid4(),
         org_id=ctx.org_id,
         email=email,
-        role=role.value,
+        role=Role.MEMBER.value,
         token_hash=hash_token(token),
         invited_by=ctx.user_id,
         created_at=now,

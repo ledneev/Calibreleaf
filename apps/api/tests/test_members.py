@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.models import UserSession
 
-from world import World, add_member, invitations_url, invite, set_role, sign_in
+from world import World, add_member, invitations_url, invite, legacy_invitation, set_role, sign_in
 
 pytestmark = pytest.mark.anyio
 
@@ -208,8 +208,11 @@ async def test_invitations_do_not_outlive_the_inviters_right(
     # Security review of PR #11, M3: a removed admin must not come back through a link.
     await set_role(app_sessions, everyone.org_a, everyone.carol, "admin")
     carol = await sign_in(other_client, "carol@example.com")
-    await invite(other_client, everyone, carol, "alt-admin@example.com", "admin")
-    await invite(other_client, everyone, carol, "plain@example.com", "member")
+    # An admin invitation from before member-only invitations.
+    await legacy_invitation(
+        app_sessions, everyone.org_a, "alt-admin@example.com", "admin", everyone.carol
+    )
+    await invite(other_client, everyone, carol, "plain@example.com")
     alice = await sign_in(client, "alice@example.com")
 
     if change == "demote":

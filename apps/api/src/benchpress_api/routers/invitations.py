@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from benchpress_api.auth import (
     CsrfProtectedSession,
@@ -34,8 +34,13 @@ public_router = APIRouter(prefix="/api/invitations", tags=["invitations"])
 
 
 class InvitationIn(BaseModel):
+    """An invitation always grants the member role; admins and owners are made by a role
+    change after joining (ADR-0004). An unknown field is refused, so an old client that still
+    sends `role` gets 422 instead of a member invitation it did not ask for."""
+
+    model_config = ConfigDict(extra="forbid")
+
     email: Email
-    role: Role
 
 
 class InvitationOut(BaseModel):
@@ -77,9 +82,7 @@ async def create_invitation(
     """Sensitive, like a role change: an invitation grants its role to whoever holds the
     link, so a stolen session without the password must not be able to mint one."""
     now = utc_now()
-    created = await invitations.create(
-        db, ctx, email=body.email, role=body.role, now=now, settings=settings
-    )
+    created = await invitations.create(db, ctx, email=body.email, now=now, settings=settings)
     return CreatedInvitationOut(
         invitation=_out(created.invitation, now),
         link=invitations.invite_link(settings, created.token),

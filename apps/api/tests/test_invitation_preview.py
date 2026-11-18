@@ -33,7 +33,7 @@ PREVIEW = "/api/invitations/preview"
 
 async def _token(client: AsyncClient, world: World, email: str = "new@example.com") -> str:
     headers = await sign_in(client, "alice@example.com")
-    return token_of((await invite(client, world, headers, email, "admin"))["link"])
+    return token_of((await invite(client, world, headers, email))["link"])
 
 
 async def test_preview_shows_organization_role_and_email_without_a_session(
@@ -46,7 +46,7 @@ async def test_preview_shows_organization_role_and_email_without_a_session(
     assert response.status_code == 200
     assert response.json() == {
         "organization": {"id": str(everyone.org_a), "name": "A"},
-        "role": "admin",
+        "role": "member",
         "email": "new@example.com",
         "password_policy": {"min_length": MIN_LENGTH, "max_length": MAX_LENGTH},
     }
