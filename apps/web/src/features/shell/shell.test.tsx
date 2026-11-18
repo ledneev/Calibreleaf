@@ -428,3 +428,28 @@ describe("sign-out while it is on its way (security review LOW-1, the same class
     expect(logouts).toBe(1);
   });
 });
+
+test("sign-out leaves no finished mutation's data behind, even one without gcTime 0 or reset() (INFO-4)", async () => {
+  sessionEndpoint([
+    () => HttpResponse.json<SessionOut>({ ...sessionOf(USER_A, "tok-a"), organizations: [ACME] }),
+    unauthenticated,
+  ]);
+  orgEndpoint(ACME);
+  server.use(http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })));
+  const { queryClient } = renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+  await screen.findByRole("navigation", { name: "Main" });
+  // What a future hook that forgot gcTime 0 and reset() would leave: the user's data, kept.
+  const forgotten = queryClient.getMutationCache().build(queryClient, {
+    mutationFn: () => Promise.resolve({ email: USER_A.email }),
+    gcTime: 300_000,
+  });
+  await act(async () => {
+    await forgotten.execute(undefined);
+  });
+  expect(cacheMentionsUserA(queryClient).some((e) => e.startsWith('["mutation"'))).toBe(true);
+
+  await signOutFromMenu();
+
+  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  expect(cacheMentionsUserA(queryClient)).toEqual([]);
+});

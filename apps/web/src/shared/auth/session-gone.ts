@@ -1,5 +1,6 @@
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { ApiError, getGetSessionQueryKey } from "api-client";
+import { mutationObserverCount } from "@/shared/api/mutation-observers";
 
 /**
  * A `401` means the session was already gone, so an error of signing out (or of revoking this
@@ -24,6 +25,15 @@ export function emptyCache(queryClient: QueryClient, { except }: { except?: Quer
     if (query.queryHash === kept) continue;
     if (query.getObserversCount() === 0) cache.remove(query);
     else query.reset();
+  }
+  // Mutations (security review INFO-4): a finished one nobody observes goes, its variables and
+  // data with it, whatever gcTime its hook set. A pending one stays (removing it would not stop
+  // its request), and so does one a mounted component observes. Only for a client that counts
+  // observers (createQueryClient); `remove` is typed but marked internal in query-core.
+  const mutations = queryClient.getMutationCache();
+  for (const mutation of mutations.getAll()) {
+    if (mutation.state.status === "pending") continue;
+    if (mutationObserverCount(queryClient, mutation) === 0) mutations.remove(mutation);
   }
 }
 
