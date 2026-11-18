@@ -107,3 +107,24 @@ describe("emptyCache and the mutation cache (security review INFO-4)", () => {
     await running;
   });
 });
+
+test("the observer count does not drift: a repeated observerRemoved does not make an observed mutation look unobserved", async () => {
+  const queryClient = createQueryClient();
+  const observer = new MutationObserver(queryClient, {
+    mutationFn: () => Promise.resolve({ secret: "shown" }),
+    gcTime: 300_000,
+  });
+  const unsubscribe = observer.subscribe(() => undefined);
+  await observer.mutate(undefined);
+  const [mutation] = queryClient.getMutationCache().getAll();
+  if (mutation === undefined) throw new Error("no mutation");
+  // query-core's removeObserver announces observerRemoved even for an observer it does not hold
+  // (src/mutation.ts:217-227 of 5.107.1); addObserver announces only a new one.
+  mutation.removeObserver(observer);
+  mutation.removeObserver(observer);
+  mutation.addObserver(observer);
+
+  emptyCache(queryClient);
+  expect(queryClient.getMutationCache().getAll()).toContain(mutation);
+  unsubscribe();
+});
