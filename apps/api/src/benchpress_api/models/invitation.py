@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, LargeBinary, Text, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, LargeBinary, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from benchpress_api.db import Base
@@ -18,6 +18,7 @@ class Invitation(Base):
     __table_args__ = (
         CheckConstraint("role in ('owner', 'admin', 'member')", name="role"),
         CheckConstraint("email = lower(btrim(email))", name="email_normalized"),
+        CheckConstraint("email_mismatches >= 0", name="email_mismatches_non_negative"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
@@ -34,3 +35,6 @@ class Invitation(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Wrong e-mails typed with this link on the new-account path; at the limit the
+    # invitation is revoked (ADR-0004, migration 0007).
+    email_mismatches: Mapped[int] = mapped_column(Integer, server_default="0")
