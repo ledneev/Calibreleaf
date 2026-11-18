@@ -1,9 +1,7 @@
 ---
 name: ui-reviewer
 description: Reviews frontend screens and components for design-system compliance, accessibility and visual correctness. Reads the diff and docs/frontend-rules.md, then looks at the running app (dev server on localhost only) in both themes through the browser MCP, takes screenshots, tests keyboard and focus behavior. Use on frontend PRs after the code is written. Does not edit code; findings go to the human first.
-# Add the browser MCP tools here after the server is connected, using the exact names shown by /mcp, for example:
-# tools: Read, Grep, Glob, Bash, mcp__<server>__browser_navigate, mcp__<server>__browser_snapshot, mcp__<server>__browser_take_screenshot, mcp__<server>__browser_press_key, mcp__<server>__browser_click
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, mcp__playwright__browser_navigate, mcp__playwright__browser_snapshot, mcp__playwright__browser_take_screenshot, mcp__playwright__browser_press_key, mcp__playwright__browser_click, mcp__playwright__browser_resize, mcp__playwright__browser_emulate_media, mcp__playwright__browser_console_messages
 model: sonnet
 ---
 

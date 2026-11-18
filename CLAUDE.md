@@ -101,7 +101,8 @@ Do not modify tracked files; findings go to the human before any fix.
 - `security-reviewer`: via the `security-pr-review` skill on PRs touching auth, sessions,
   CSRF, RLS/tenancy, secrets, invitations or uploads.
 - `rls-migration-reviewer`: on every PR that adds or changes a table, migration, policy or grant.
-- `ui-reviewer` (pending, needs the browser MCP; `docs/agents-pending/`): on frontend PRs.
+- `ui-reviewer`: on frontend PRs (uses the Playwright browser MCP, see `docs/browser-mcp.md`).
+- Before each planning session and each review cycle, load the `ship-gate` skill.
 
 ## Definition of done
 1. Tests for the new behaviour exist and pass.
