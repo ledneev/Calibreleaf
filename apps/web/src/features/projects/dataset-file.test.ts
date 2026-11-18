@@ -128,3 +128,20 @@ describe("file names", () => {
     expect(defaultDatasetName(fileName)).toBe(name);
   });
 });
+
+describe("keys that are names of Object.prototype (security review LOW-1)", () => {
+  test("__proto__ is a field like any other and is sent", () => {
+    const result = parseDatasetText('[{"__proto__":"x","a":1}]', false, undefined);
+    expect(result).toMatchObject({ ok: true, columns: ["__proto__", "a"] });
+    if (!result.ok) throw new Error("expected items");
+    expect(uploadBody("n", result.items).body).toBe(
+      '{"name":"n","items":[{"__proto__":"x","a":1}]}',
+    );
+  });
+
+  test("__proto__ with null keeps the item a plain object", () => {
+    const result = parseDatasetText('[{"__proto__":null}]', false, undefined);
+    if (!result.ok) throw new Error("expected items");
+    expect(Object.getPrototypeOf(result.items[0])).toBe(Object.prototype);
+  });
+});

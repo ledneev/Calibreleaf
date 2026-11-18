@@ -122,8 +122,14 @@ function checkItems(
       ) {
         return { ok: false, problem: "value_too_long" };
       }
-      // Keys are sent as written: the server normalizes them itself.
-      item[key] = value as Scalar;
+      // Keys are sent as written: the server normalizes them itself. Defined, not assigned: an
+      // assignment to "__proto__" would call the prototype's setter and drop the field.
+      Object.defineProperty(item, key, {
+        value: value as Scalar,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     items.push(item);
   }
