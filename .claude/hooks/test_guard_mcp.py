@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -331,6 +332,17 @@ def test_navigate_without_url_is_allowed() -> None:
 
 def test_allowed_origin_matches_the_plan() -> None:
     assert guard.MCP_ALLOWED_ORIGIN == "http://localhost:5173"
+
+
+def test_dev_server_never_moves_off_the_allowed_port() -> None:
+    # Without --strictPort a second Vite (another worktree) silently takes 5174, and the
+    # allowed origin then serves whichever process holds 5173.
+    package = json.loads((HOOKS.parents[1] / "apps" / "web" / "package.json").read_text("utf-8"))
+    args = cast("str", package["scripts"]["dev"]).split()
+    port = str(urlsplit(guard.MCP_ALLOWED_ORIGIN).port)
+    assert args[0] == "vite"
+    assert "--strictPort" in args
+    assert args[args.index("--port") + 1] == port
 
 
 # ------------------------------------------------------------------ wiring in settings.json
