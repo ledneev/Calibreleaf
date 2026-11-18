@@ -4,6 +4,7 @@ import { useLeaveSignedOut } from "@/shared/auth/leave-signed-out";
 import { isSessionAlreadyGone } from "@/shared/auth/session-gone";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { cn } from "@/shared/lib/cn";
+import { blockOpeningWhile } from "@/shared/ui/menu-trigger";
 import { cameFromState } from "@/shared/org/came-from";
 import { ThemeMenuItems } from "@/shared/theme/ThemeSwitch";
 import { Alert } from "@/shared/ui/alert";
@@ -38,6 +39,8 @@ export function AccountMenu() {
         <DropdownMenuTrigger
           aria-label={`Account: ${email}`}
           aria-busy={isPending || undefined}
+          // A second Sign out would replace the callbacks of the first, still on its way.
+          {...blockOpeningWhile(isPending)}
           className={cn(
             "flex w-full items-center gap-2 rounded-sm p-1 text-left text-label hover:bg-background",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",

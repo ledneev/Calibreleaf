@@ -385,3 +385,46 @@ describe("the way back from a page outside any organization", () => {
     ).toHaveAttribute("href", "/");
   });
 });
+
+describe("sign-out while it is on its way (security review LOW-1, the same class)", () => {
+  test("the account menu does not open again; one POST /logout", async () => {
+    signedIn(ACME);
+    orgEndpoint(ACME);
+    let release: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let logouts = 0;
+    server.use(
+      http.post(getLogoutUrl(), async () => {
+        logouts += 1;
+        await pending;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+    await screen.findByRole("navigation", { name: "Main" });
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole("button", { name: /^Account: / });
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+    await waitFor(() => {
+      expect(trigger).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    await user.pointer({ keys: "[MouseLeft>]", target: trigger });
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.pointer({ keys: "[/MouseLeft]", target: trigger });
+    trigger.focus();
+    for (const key of ["{Enter}", " ", "{ArrowDown}", "{ArrowUp}"]) {
+      await user.keyboard(key);
+      expect(screen.queryByRole("menu")).toBeNull();
+    }
+    expect(logouts).toBe(1);
+
+    release();
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(logouts).toBe(1);
+  });
+});
