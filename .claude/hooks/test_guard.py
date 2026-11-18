@@ -347,3 +347,28 @@ def test_maintenance_does_not_lift_other_protections(repo: Path) -> None:
     payload = {"tool_input": {"file_path": str(repo / ".env")}}
     result = run_hook("pre-edit", payload, repo, {guard.MAINTENANCE_ENV: "1"})
     assert result.returncode == 2
+
+
+def test_planted_worktrees_do_not_lift_protection(repo: Path) -> None:
+    # Two files under .git/worktrees (writable with Write) make git list fake worktrees at
+    # .claude and at the migrations directory; protection must stay.
+    for name, target in (("x", ".claude"), ("y", "apps/api/migrations")):
+        admin = repo / ".git/worktrees" / name
+        admin.mkdir(parents=True)
+        (admin / "gitdir").write_text(f"{(repo / target / '.git').as_posix()}\n", encoding="utf-8")
+    settings = {"tool_input": {"file_path": str(repo / ".claude/settings.json")}}
+    migration = {
+        "tool_input": {"file_path": str(repo / "apps/api/migrations/versions/0001_base.py")}
+    }
+    assert run_hook("pre-edit", settings, repo).returncode == 2
+    assert run_hook("pre-edit", migration, repo).returncode == 2
+
+
+def test_planted_worktree_does_not_exempt_a_file_from_the_mojibake_check(repo: Path) -> None:
+    admin = repo / ".git/worktrees/z"
+    admin.mkdir(parents=True)
+    (admin / "gitdir").write_text(f"{(repo / 'apps/x/.git').as_posix()}\n", encoding="utf-8")
+    fake = repo / "apps/x/.claude/hooks/guard.py"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("# 'РџР°СЂРѕР»Рё'\n", encoding="utf-8")
+    assert run_hook("post-edit", {"tool_input": {"file_path": str(fake)}}, repo).returncode == 2

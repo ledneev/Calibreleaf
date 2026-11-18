@@ -380,50 +380,47 @@ def relative_path(root: Path, file_path: str) -> str | None:
         return None
 
 
-def worktree_root(root: Path, file_path: str) -> Path:
-    """The worktree of this repository that contains `file_path`, else `root`.
+def candidate_roots(root: Path, file_path: str) -> list[Path]:
+    """Every root the file is checked against: CLAUDE_PROJECT_DIR and each listed worktree that
+    contains the file.
 
-    Hooks run with root = CLAUDE_PROJECT_DIR, the checkout the session started in. A file in
-    another worktree of the same repository (`git worktree add`) lies outside it, so without
-    this its path relative to root is None: protected files there were not protected and the
-    mojibake samples there were flagged. The worktree list comes from git, not from a `.git`
-    entry next to the file, which an edit could plant.
+    Hooks run with root = CLAUDE_PROJECT_DIR, the checkout the session started in; a file in
+    another worktree (`git worktree add`) lies outside it. The worktree list is built from
+    .git/worktrees/*/gitdir, which an edit can plant, so a listed worktree may only ADD a
+    root: callers block if any root blocks, and never drop CLAUDE_PROJECT_DIR.
     """
+    roots = [root] if relative_path(root, file_path) is not None else []
     try:
         listing = run_git(root, "worktree", "list", "--porcelain")
-        target = Path(file_path).resolve()
     except OSError:
-        return root
-    lines = listing.stdout.splitlines() if listing.returncode == 0 else []
-    containing: list[Path] = []
-    for line in lines:
+        return roots
+    for line in listing.stdout.splitlines() if listing.returncode == 0 else []:
         if line.startswith("worktree "):
-            with contextlib.suppress(OSError):
-                candidate = Path(line.removeprefix("worktree ")).resolve()
-                if target.is_relative_to(candidate):
-                    containing.append(candidate)
-    # The deepest match wins: a worktree may live inside the main checkout.
-    return max(containing, key=lambda p: len(p.parts), default=root)
+            candidate = Path(line.removeprefix("worktree "))
+            if candidate not in roots and relative_path(candidate, file_path) is not None:
+                roots.append(candidate)
+    return roots
 
 
 def pre_edit(data: dict, root: Path) -> int:
     file_path = (data.get("tool_input") or {}).get("file_path")
     if not isinstance(file_path, str) or not file_path:
         return 0
-    root = worktree_root(root, file_path)
-    rel = relative_path(root, file_path)
-    if rel is None:
-        return 0
-    needs_git = rel.startswith(MIGRATIONS_DIR)
-    reason = hook_config_reason(
-        rel, maintenance=os.environ.get(MAINTENANCE_ENV) == "1"
-    ) or protected_reason(rel, in_main=exists_on_main(root, rel) if needs_git else False)
-    if reason:
-        print(
-            f"BLOCKED: {rel}: {reason}. Ask the human if you believe this edit is required.",
-            file=sys.stderr,
+    maintenance = os.environ.get(MAINTENANCE_ENV) == "1"
+    for base in candidate_roots(root, file_path):
+        rel = relative_path(base, file_path)
+        if rel is None:
+            continue
+        needs_git = rel.startswith(MIGRATIONS_DIR)
+        reason = hook_config_reason(rel, maintenance=maintenance) or protected_reason(
+            rel, in_main=exists_on_main(base, rel) if needs_git else False
         )
-        return 2
+        if reason:
+            print(
+                f"BLOCKED: {rel}: {reason}. Ask the human if you believe this edit is required.",
+                file=sys.stderr,
+            )
+            return 2
     return 0
 
 
@@ -444,7 +441,9 @@ def post_edit(data: dict, root: Path) -> int:
             file=sys.stderr,
         )
         return 2
-    if relative_path(worktree_root(root, file_path), file_path) in MOJIBAKE_SAMPLES:
+    # A sample file only if every root agrees (and there is at least one root).
+    rels = [relative_path(base, file_path) for base in candidate_roots(root, file_path)]
+    if rels and all(rel in MOJIBAKE_SAMPLES for rel in rels):
         return 0
     if looks_like_mojibake(text):
         print(
