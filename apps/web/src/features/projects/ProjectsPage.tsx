@@ -10,6 +10,7 @@ import {
   useListProjects,
 } from "api-client";
 import { useRef, useState } from "react";
+import { Link } from "react-router";
 import { errorMessage, projectErrorMessage } from "@/shared/api/errors";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { normalizedText } from "@/shared/lib/text-limit";
@@ -282,7 +283,14 @@ function ProjectsTable({
       <TableBody>
         {state.data.map((project) => (
           <TableRow key={project.id}>
-            <TableCell className="font-medium">{project.name}</TableCell>
+            <TableCell className="font-medium">
+              <Link
+                to={project.id}
+                className="text-primary-text underline-offset-2 hover:underline"
+              >
+                {project.name}
+              </Link>
+            </TableCell>
             <TableCell className="text-muted-foreground">{project.description}</TableCell>
             <TableCell className="font-data">
               {created.format(new Date(project.created_at))}

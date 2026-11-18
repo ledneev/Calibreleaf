@@ -1,11 +1,12 @@
 import { Link } from "react-router";
 import { MESSAGES } from "@/shared/api/errors";
 
-type Kind = "page" | "organization";
+type Kind = "page" | "organization" | "project";
 
 const TEXT: Record<Kind, string> = {
   page: MESSAGES.page_not_found,
   organization: MESSAGES.organization_not_found,
+  project: MESSAGES.project_not_found,
 };
 
 /**

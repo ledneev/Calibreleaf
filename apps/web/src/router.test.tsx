@@ -93,6 +93,7 @@ describe("(a) every route is public, guarded or an explicit exception", () => {
         "/account",
         "/*",
         "/orgs/:orgId/projects",
+        "/orgs/:orgId/projects/:projectId",
         "/orgs/:orgId/members",
         "/dev/styleguide",
       ]),

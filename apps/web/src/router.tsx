@@ -8,6 +8,7 @@ import { AccountMenu } from "@/features/auth/AccountMenu";
 import { OrgIndex } from "@/features/orgs/OrgIndex";
 import { OrgSwitcher } from "@/features/orgs/OrgSwitcher";
 import { MembersPage } from "@/features/members/MembersPage";
+import { ProjectPage } from "@/features/projects/ProjectPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { RequireMembership } from "@/features/orgs/RequireMembership";
 import { AppShell } from "@/features/shell/AppShell";
@@ -77,6 +78,7 @@ const signedInPages: RouteObject[] = [
         children: [
           { index: true, element: <Navigate to="projects" replace /> },
           { path: "projects", Component: ProjectsPage },
+          { path: "projects/:projectId", Component: ProjectPage },
           { path: "members", Component: MembersPage },
         ],
       },

@@ -1,0 +1,148 @@
+import { type UseQueryResult } from "@tanstack/react-query";
+import {
+  ApiError,
+  type DatasetOut,
+  IdentityChanged,
+  type MemberOut,
+  type ProjectOut,
+  useGetProject,
+  useListDatasets,
+  useListMembers,
+} from "api-client";
+import { Link, useParams } from "react-router";
+import { errorMessage } from "@/shared/api/errors";
+import { NotFoundPage } from "@/shared/layout/NotFoundPage";
+import { isCanonicalUuid } from "@/shared/lib/uuid";
+import { useOrg } from "@/shared/org/org-context";
+import { Alert } from "@/shared/ui/alert";
+import { Button } from "@/shared/ui/button";
+import { Spinner } from "@/shared/ui/spinner";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
+
+const created = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+
+/**
+ * One project of the organization in the URL, with its datasets. Like the organization guard: an
+ * id the API would not write is not found without a request; a 404 is not found; an answer for
+ * another id is never shown under this address.
+ */
+export function ProjectPage() {
+  const { projectId } = useParams();
+  if (!isCanonicalUuid(projectId)) return <NotFoundPage kind="project" />;
+  return <Project projectId={projectId} />;
+}
+
+function Project({ projectId }: { projectId: string }) {
+  const org = useOrg();
+  const project = useGetProject<ProjectOut, unknown>(org.id, projectId);
+  const { error } = project;
+
+  if (error instanceof ApiError && error.status === 404) return <NotFoundPage kind="project" />;
+  // The session ended or changed: the session guard above takes over (as in RequireMembership).
+  const sessionGone =
+    (error instanceof ApiError && error.status === 401) || error instanceof IdentityChanged;
+  if (project.data === undefined) {
+    if (sessionGone) return <Spinner />;
+    return (
+      <div className="p-6">
+        <Loaded state={project} />
+      </div>
+    );
+  }
+  if (project.data.id !== projectId) return <NotFoundPage kind="project" />;
+  return (
+    <section aria-labelledby="page-heading" className="flex flex-col gap-4 p-6">
+      <div className="flex flex-col gap-1">
+        <Link
+          to={`/orgs/${org.id}/projects`}
+          className="self-start text-label text-primary-text underline underline-offset-2"
+        >
+          All projects
+        </Link>
+        <h1 id="page-heading" className="font-heading text-headline">
+          {project.data.name}
+        </h1>
+        {project.data.description !== "" && (
+          <p className="text-muted-foreground">{project.data.description}</p>
+        )}
+      </div>
+      <Datasets orgId={org.id} projectId={projectId} />
+    </section>
+  );
+}
+
+function Datasets({ orgId, projectId }: { orgId: string; projectId: string }) {
+  const datasets = useListDatasets<DatasetOut[], unknown>(orgId, projectId);
+  // Authors by id: the datasets answer carries only the id (any member may list the members).
+  const members = useListMembers<MemberOut[], unknown>(orgId);
+  const author = (id: string | null): string => {
+    if (members.data === undefined) return "…";
+    return members.data.find((m) => m.user_id === id)?.email ?? "Former member";
+  };
+
+  return (
+    <section aria-labelledby="datasets-heading" className="flex flex-col gap-3">
+      <h2 id="datasets-heading" className="text-title font-semibold">
+        Datasets
+      </h2>
+      {datasets.data === undefined ? (
+        <Loaded state={datasets} />
+      ) : datasets.data.length === 0 ? (
+        <p className="text-muted-foreground">
+          No datasets yet. Upload a JSON or JSONL file with the examples to evaluate.
+        </p>
+      ) : (
+        <Table aria-labelledby="datasets-heading">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Rows</TableHead>
+              <TableHead>Columns</TableHead>
+              <TableHead>Added by</TableHead>
+              <TableHead>Created</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {datasets.data.map((dataset) => (
+              <TableRow key={dataset.id}>
+                <TableCell className="font-medium">{dataset.name}</TableCell>
+                <TableCell className="font-data">{dataset.row_count}</TableCell>
+                <TableCell className="font-data">{dataset.columns.length}</TableCell>
+                <TableCell>{author(dataset.created_by)}</TableCell>
+                <TableCell className="font-data">
+                  {created.format(new Date(dataset.created_at))}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </section>
+  );
+}
+
+/** Loading, or an error with a retry, for a query without data yet. */
+function Loaded({ state }: { state: UseQueryResult<unknown, unknown> }) {
+  if (state.isPending) {
+    return (
+      <div aria-busy="true" className="flex items-center gap-2 text-label text-muted-foreground">
+        <Spinner />
+        <span>Loading…</span>
+      </div>
+    );
+  }
+  return (
+    <Alert variant="destructive">
+      <span>{errorMessage(state.error)}</span>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          void state.refetch();
+        }}
+      >
+        Try again
+      </Button>
+    </Alert>
+  );
+}
