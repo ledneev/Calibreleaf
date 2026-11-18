@@ -136,7 +136,14 @@ function Datasets({ orgId, projectId }: { orgId: string; projectId: string }) {
           <TableBody>
             {datasets.data.map((dataset) => (
               <TableRow key={dataset.id}>
-                <TableCell className="font-medium">{dataset.name}</TableCell>
+                <TableCell className="font-medium">
+                  <Link
+                    to={`datasets/${dataset.id}`}
+                    className="text-primary-text underline-offset-2 hover:underline"
+                  >
+                    {dataset.name}
+                  </Link>
+                </TableCell>
                 <TableCell className="font-data">{dataset.row_count}</TableCell>
                 <TableCell className="font-data">{dataset.columns.length}</TableCell>
                 <TableCell>{author(dataset.created_by)}</TableCell>

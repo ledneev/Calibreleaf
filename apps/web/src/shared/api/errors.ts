@@ -42,6 +42,8 @@ export const MESSAGES = {
   organization_not_found:
     "This organization does not exist or you are not a member of it. Check the link or pick another organization.",
   page_not_found: "This page does not exist. Check the link or go back to your organizations.",
+  dataset_not_found:
+    "This dataset does not exist or was deleted. Check the link or pick a dataset from its project.",
   project_not_found:
     "This project does not exist or was deleted. Check the link or pick a project from the list.",
   // An unknown, used, revoked or expired token look the same (the API answers 404 for all).
@@ -289,6 +291,34 @@ export function datasetUploadErrorMessage(error: unknown): string {
     }
     if (error.code === "name_taken") return DATASET_MESSAGES.name_taken;
     if (error.code === "not_found") return DATASET_MESSAGES.project_gone;
+  }
+  return errorMessage(error);
+}
+
+/** Deleting a dataset: the author or an admin/owner (services/datasets.py delete, R13). */
+export const DATASET_DELETE_CODES = [
+  "forbidden",
+  "not_found",
+  "validation_error",
+  "csrf_invalid",
+  "cross_site_request",
+  "not_authenticated",
+] as const;
+
+export const DATASET_DELETE_MESSAGES = {
+  forbidden: "Only the dataset's author or an admin of the organization can delete it.",
+  not_found: "This dataset no longer exists.",
+  unconfirmed:
+    "We could not confirm that the dataset was deleted. Check the project's list and try again if needed.",
+} as const satisfies Record<string, string>;
+
+export function datasetDeleteErrorMessage(error: unknown): string {
+  if (error instanceof TypeError) return DATASET_DELETE_MESSAGES.unconfirmed;
+  if (error instanceof ApiError && error.code === "forbidden") {
+    return DATASET_DELETE_MESSAGES.forbidden;
+  }
+  if (error instanceof ApiError && error.code === "not_found") {
+    return DATASET_DELETE_MESSAGES.not_found;
   }
   return errorMessage(error);
 }
