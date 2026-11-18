@@ -14,7 +14,9 @@ The hook JSON arrives on stdin. Exit codes:
     1  internal error of this script (non-blocking, visible in the transcript)
 
 pre-mcp fails closed: an internal error or unreadable input gives 2, not 1. Its settings.json
-entry also sets `onFailure: "block"`, so a hook that does not start or times out blocks too.
+entry adds two protections for failures outside main(): the command ends with `|| exit 2`
+(a crash, an import error or a missing uv exits non-zero) and `onFailure: "block"` with a
+timeout (also covers a hook that hangs).
 
 Standard library only. Runs the same on Windows, macOS and Linux.
 """

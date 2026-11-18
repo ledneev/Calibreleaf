@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -270,11 +273,49 @@ def test_settings_run_pre_mcp_for_every_playwright_tool_and_block_on_failure() -
     assert len(entries) == 1
     (hook,) = entries[0]["hooks"]
     assert hook["type"] == "command"
-    assert hook["command"].endswith('/.claude/hooks/guard.py" pre-mcp')
-    # Without onFailure a hook that does not start, crashes or times out lets the call run
-    # (verified on Claude Code 2.1.327, see docs/browser-mcp.md).
+    assert hook["command"].endswith('/.claude/hooks/guard.py" pre-mcp || exit 2')
+    # Two independent protections. Without them a hook that crashes with exit 1 lets the call
+    # run. With onFailure "block", exit 1, exit 3, an import error, a timeout and a missing uv
+    # all blocked on Claude Code 2.1.327; `|| exit 2` blocks the same crashes on its own, but
+    # not a timeout (see docs/browser-mcp.md).
     assert hook["onFailure"] == "block"
     assert isinstance(hook["timeout"], int) and 0 < hook["timeout"] <= 60
+
+
+def pre_mcp_hook_command() -> str:
+    settings = json.loads((HOOKS.parent / "settings.json").read_text(encoding="utf-8"))
+    (entry,) = [e for e in settings["hooks"]["PreToolUse"] if "pre-mcp" in json.dumps(e)]
+    (hook,) = entry["hooks"]
+    return cast("str", hook["command"])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'raise RuntimeError("escaped main")\n',  # exit 1
+        "import sys\nsys.exit(3)\n",
+        "import no_such_module_xyz\n",  # failure before main(): exit 1
+    ],
+)
+def test_hook_command_turns_a_crash_into_a_block(tmp_path: Path, body: str) -> None:
+    # The real command from settings.json, run by the same kind of shell Claude Code uses
+    # (bash; Git Bash on Windows), against a guard.py that crashes.
+    bash = shutil.which("bash")
+    assert bash, "bash is required: Claude Code runs hook commands with it"
+    fake = tmp_path / ".claude" / "hooks" / "guard.py"
+    fake.parent.mkdir(parents=True)
+    fake.write_text(body, encoding="utf-8")
+    result = subprocess.run(
+        [bash, "-c", pre_mcp_hook_command()],
+        input=payload("browser_snapshot", {}),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "CLAUDE_PROJECT_DIR": tmp_path.as_posix()},
+        check=False,
+    )
+    assert result.returncode == 2, result.stderr
 
 
 # ------------------------------------------------------------------ end to end (fail closed)
