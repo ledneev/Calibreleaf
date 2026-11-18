@@ -42,10 +42,11 @@ const ORG: MyOrganization = {
 const PREVIEW: InvitationPreview = {
   organization: { id: ORG.id, name: ORG.name },
   role: "member",
-  email: "invitee@example.com",
+  // Masked by the server (ADR-0004); the invitee types the full address.
+  email: "i•••@example.com",
   password_policy: { min_length: 12, max_length: 128 },
 };
-const INVITEE = { id: "cccccccc-0000-0000-0000-000000000003", email: PREVIEW.email };
+const INVITEE = { id: "cccccccc-0000-0000-0000-000000000003", email: "invitee@example.com" };
 const noContent = () => new HttpResponse(null, { status: 204 });
 
 /** A list of answers (the last repeats) with the request bodies. */
@@ -264,7 +265,7 @@ describe("signed in", () => {
     expect(session.calls()).toBe(2);
     expect(preview.calls()).toBe(1);
 
-    await userEvent.type(screen.getByLabelText("E-mail"), PREVIEW.email);
+    await userEvent.type(screen.getByLabelText("E-mail"), INVITEE.email);
     await userEvent.type(screen.getByLabelText("Password"), PASSWORD);
     await userEvent.click(screen.getByRole("button", { name: "Create account and join" }));
     await waitFor(() => {
@@ -331,14 +332,14 @@ describe("a guest sets a password", () => {
     expect(
       await screen.findByText("Use 12 to 128 characters. Very common passwords are not accepted."),
     ).toBeInTheDocument();
-    await createAccount(PREVIEW.email, PASSWORD);
+    await createAccount(INVITEE.email, PASSWORD);
 
     await waitFor(() => {
       expect(address()).toBe(`/orgs/${ORG.id}/projects`);
     });
     expect(JSON.parse(acceptNew.bodies[0] ?? "{}")).toEqual({
       token: TOKEN,
-      email: PREVIEW.email,
+      email: INVITEE.email,
       password: PASSWORD,
     });
     await settle();
@@ -357,7 +358,7 @@ describe("a guest sets a password", () => {
     const emoji = String.fromCodePoint(0x1f600);
 
     // 11 emoji are 22 UTF-16 units but 11 characters: too short.
-    await createAccount(PREVIEW.email, emoji.repeat(11));
+    await createAccount(INVITEE.email, emoji.repeat(11));
     expect(await screen.findByText(WEAK_PASSWORD_MESSAGES.too_short)).toBeInTheDocument();
     expect(acceptNew.calls()).toBe(0);
   });
@@ -368,14 +369,14 @@ describe("a guest sets a password", () => {
     endpoint(getAcceptInvitationNewAccountUrl(), [status(409, "email_taken")]);
     renderRoutes(`/invite#token=${TOKEN}`, routes);
 
-    await createAccount(PREVIEW.email, PASSWORD);
+    await createAccount(INVITEE.email, PASSWORD);
 
     expect(await screen.findByText(MESSAGES.email_taken)).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Sign in and accept" })).toHaveAttribute(
       "aria-checked",
       "true",
     );
-    expect(screen.getByLabelText("E-mail")).toHaveValue(PREVIEW.email);
+    expect(screen.getByLabelText("E-mail")).toHaveValue(INVITEE.email);
     expect(screen.getByLabelText("Password")).toHaveValue("");
   });
 
@@ -414,7 +415,7 @@ describe("a guest sets a password", () => {
     endpoint(getPreviewInvitationUrl(), [previewOk]);
     endpoint(getAcceptInvitationNewAccountUrl(), [status(404, "not_found")]);
     renderRoutes(`/invite#token=${TOKEN}`, routes);
-    await createAccount(PREVIEW.email, PASSWORD);
+    await createAccount(INVITEE.email, PASSWORD);
     expect(await screen.findByText(MESSAGES.invitation_invalid)).toBeInTheDocument();
   });
 });
@@ -422,7 +423,7 @@ describe("a guest sets a password", () => {
 describe("a guest signs in and accepts", () => {
   async function signInAndAccept() {
     await userEvent.click(await screen.findByRole("radio", { name: "Sign in and accept" }));
-    await userEvent.type(screen.getByLabelText("E-mail"), PREVIEW.email);
+    await userEvent.type(screen.getByLabelText("E-mail"), INVITEE.email);
     await userEvent.type(screen.getByLabelText("Password"), PASSWORD);
     await userEvent.click(screen.getByRole("button", { name: "Sign in and accept" }));
   }
@@ -483,8 +484,9 @@ describe("a new invitation link in the same tab", () => {
   const PREVIEW_B: InvitationPreview = {
     ...PREVIEW,
     organization: { id: "0b000000-0000-4000-8000-00000000000b", name: "Beta" },
-    email: "other@example.com",
+    email: "o•••@example.com",
   };
+  const INVITEE_B_EMAIL = "other@example.com";
 
   /** Answers the preview by the token in the body; records the tokens asked. */
   function previewByToken() {
@@ -563,7 +565,7 @@ describe("a new invitation link in the same tab", () => {
       releaseA = resolve;
     });
     const bodies: string[] = [];
-    const userB = { id: "dddddddd-0000-0000-0000-000000000004", email: PREVIEW_B.email };
+    const userB = { id: "dddddddd-0000-0000-0000-000000000004", email: INVITEE_B_EMAIL };
     projectsPageEndpoints();
     server.use(
       http.post(getAcceptInvitationNewAccountUrl(), async ({ request }) => {
@@ -583,7 +585,7 @@ describe("a new invitation link in the same tab", () => {
       ),
     );
     const { router, queryClient, address } = renderRoutes(`/invite#token=${TOKEN}`, routes);
-    await userEvent.type(await screen.findByLabelText("E-mail"), PREVIEW.email);
+    await userEvent.type(await screen.findByLabelText("E-mail"), INVITEE.email);
     await userEvent.type(screen.getByLabelText("Password"), PASSWORD);
     await userEvent.click(screen.getByRole("button", { name: "Create account and join" }));
     await waitFor(() => {
@@ -612,7 +614,7 @@ describe("a new invitation link in the same tab", () => {
 
     // The next request works: B's own account.
     await userEvent.clear(screen.getByLabelText("E-mail"));
-    await userEvent.type(screen.getByLabelText("E-mail"), PREVIEW_B.email);
+    await userEvent.type(screen.getByLabelText("E-mail"), INVITEE_B_EMAIL);
     await userEvent.type(screen.getByLabelText("Password"), PASSWORD);
     await userEvent.click(screen.getByRole("button", { name: "Create account and join" }));
     await waitFor(() => {
@@ -683,7 +685,7 @@ describe("double submit", () => {
     ]);
     renderRoutes(`/invite#token=${TOKEN}`, routes);
     const user = userEvent.setup();
-    await user.type(await screen.findByLabelText("E-mail"), PREVIEW.email);
+    await user.type(await screen.findByLabelText("E-mail"), INVITEE.email);
     await user.type(screen.getByLabelText("Password"), PASSWORD);
     const submit = screen.getByRole("button", { name: "Create account and join" });
     await user.click(submit);

@@ -130,6 +130,15 @@ async def open_by_token(db: AsyncSession, token: str, *, now: datetime) -> Invit
     return invitation
 
 
+def masked_email(email: str) -> str:
+    """`ann@example.com` -> `a•••@example.com`: enough for the invitee to recognize the
+    address, not enough for someone else holding the link to learn it (ADR-0004). The domain
+    stays whole; a one-letter local part is shown whole (accepted). Guessing the rest is
+    bounded by the mismatch limit."""
+    local, _, domain = email.rpartition("@")
+    return f"{local[:1]}•••@{domain}"
+
+
 @dataclass(frozen=True, slots=True)
 class Preview:
     organization: Organization
@@ -137,8 +146,8 @@ class Preview:
 
 
 async def preview(db: AsyncSession, token: str, *, now: datetime) -> Preview:
-    """What the invitee sees before accepting: organization, role and e-mail. Whether an
-    account with that e-mail exists is not revealed (decision R8)."""
+    """What the invitee sees before accepting: organization, role and the e-mail (masked by
+    the router). Whether an account with that e-mail exists is not revealed (decision R8)."""
     invitation = await open_by_token(db, token, now=now)
     organization = await db.get(Organization, invitation.org_id)
     if organization is None:  # deleted meanwhile

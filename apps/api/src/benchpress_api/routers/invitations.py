@@ -118,7 +118,10 @@ class InvitedOrganization(BaseModel):
 class InvitationPreview(BaseModel):
     organization: InvitedOrganization
     role: Role
-    email: str
+    email: str = Field(
+        description="The invited e-mail, masked: its first character, then the domain "
+        "(a•••@example.com). The invitee types the full address to accept."
+    )
     # The same for every invitee, so it does not tell whether an account exists (R8);
     # the set-password form checks lengths before sending.
     password_policy: PasswordPolicy
@@ -131,7 +134,7 @@ async def preview_invitation(body: TokenIn, db: ReadOnlySession) -> InvitationPr
     return InvitationPreview(
         organization=InvitedOrganization(id=found.organization.id, name=found.organization.name),
         role=Role(found.invitation.role),
-        email=found.invitation.email,
+        email=invitations.masked_email(found.invitation.email),
         password_policy=password_policy(),
     )
 

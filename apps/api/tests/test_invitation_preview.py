@@ -22,6 +22,7 @@ from benchpress_api.db import ReadOnlySession, get_read_only_session
 from benchpress_api.main import create_app
 from benchpress_api.models import Invitation
 from benchpress_api.security.passwords import MAX_LENGTH, MIN_LENGTH
+from benchpress_api.services import invitations
 from benchpress_api.settings import Settings
 
 from world import World, invite, sign_in, token_of
@@ -47,7 +48,7 @@ async def test_preview_shows_organization_role_and_email_without_a_session(
     assert response.json() == {
         "organization": {"id": str(everyone.org_a), "name": "A"},
         "role": "member",
-        "email": "new@example.com",
+        "email": "n•••@example.com",
         "password_policy": {"min_length": MIN_LENGTH, "max_length": MAX_LENGTH},
     }
 
@@ -60,8 +61,8 @@ async def test_preview_looks_the_same_for_a_new_and_an_existing_account(
     existing_token = await _token(client, everyone, email="bob@example.com")
     existing = (await other_client.post(PREVIEW, json={"token": existing_token})).json()
 
-    assert existing.pop("email") == "bob@example.com"
-    assert new.pop("email") == "new@example.com"
+    assert existing.pop("email") == "b•••@example.com"
+    assert new.pop("email") == "n•••@example.com"
     assert existing == new  # same keys, same types, same password policy
 
 
@@ -156,3 +157,16 @@ def test_invitation_context_is_used_only_by_the_invitation_service() -> None:
         if "enter_invitation_context" in path.read_text(encoding="utf-8")
     )
     assert referencing == ["services/invitations.py", "tenancy.py"]
+
+
+@pytest.mark.parametrize(
+    ("email", "masked"),
+    [
+        ("ann@example.com", "a•••@example.com"),
+        ("a@x.co", "a•••@x.co"),  # one letter: shown whole (accepted, ADR-0004)
+        ("ёлка@пример.рф", "ё•••@пример.рф"),
+        ("first.last+tag@sub.example.com", "f•••@sub.example.com"),
+    ],
+)
+def test_masked_email(email: str, masked: str) -> None:
+    assert invitations.masked_email(email) == masked

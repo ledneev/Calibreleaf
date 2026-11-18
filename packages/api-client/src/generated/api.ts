@@ -149,6 +149,7 @@ export interface PasswordPolicy {
 export interface InvitationPreview {
   organization: InvitedOrganization;
   role: Role;
+  /** The invited e-mail, masked: its first character, then the domain (a•••@example.com). The invitee types the full address to accept. */
   email: string;
   password_policy: PasswordPolicy;
 }

@@ -1570,7 +1570,8 @@
           },
           "email": {
             "type": "string",
-            "title": "Email"
+            "title": "Email",
+            "description": "The invited e-mail, masked: its first character, then the domain (a•••@example.com). The invitee types the full address to accept."
           },
           "password_policy": {
             "$ref": "#/components/schemas/PasswordPolicy"
