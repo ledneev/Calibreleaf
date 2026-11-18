@@ -1,5 +1,6 @@
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import { ApiError } from "api-client";
+import { ApiError, getGetSessionQueryKey } from "api-client";
+import { mutationObserverCount } from "@/shared/api/mutation-observers";
 
 /**
  * A `401` means the session was already gone, so an error of signing out (or of revoking this
@@ -25,4 +26,24 @@ export function emptyCache(queryClient: QueryClient, { except }: { except?: Quer
     if (query.getObserversCount() === 0) cache.remove(query);
     else query.reset();
   }
+  // Mutations (security review INFO-4): a finished one nobody observes goes, its variables and
+  // data with it, whatever gcTime its hook set. A pending one stays (removing it would not stop
+  // its request), and so does one a mounted component observes. Only for a client that counts
+  // observers (createQueryClient); `remove` is typed but marked internal in query-core.
+  const mutations = queryClient.getMutationCache();
+  for (const mutation of mutations.getAll()) {
+    if (mutation.state.status === "pending") continue;
+    if (mutationObserverCount(queryClient, mutation) === 0) mutations.remove(mutation);
+  }
+}
+
+/**
+ * Empties the cache and makes the guard ask `GET /session` again; its `401` sends the user to
+ * sign-in with `next`, so the guard stays the one place that leaves a page for sign-in when a
+ * session ends (Р-2b-10). `clear()` alone would not do: removing a query notifies no observer,
+ * so the guard would not render again. Resetting the session query does notify it.
+ */
+export function forgetSessionAndAskAgain(queryClient: QueryClient): void {
+  emptyCache(queryClient, { except: getGetSessionQueryKey() });
+  void queryClient.resetQueries({ queryKey: getGetSessionQueryKey(), exact: true });
 }

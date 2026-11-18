@@ -15,6 +15,8 @@ import { routes } from "@/router";
 import { MESSAGES } from "@/shared/api/errors";
 import { THEME_STORAGE_KEY } from "@/shared/theme/theme";
 import {
+  accountPageEndpoints,
+  cacheMentionsUserA,
   renderRoutes,
   sessionEndpoint,
   sessionOf,
@@ -37,6 +39,11 @@ const BETA: MyOrganization = {
   role: "member",
 };
 
+beforeEach(() => {
+  // The account page (/account) asks for its sessions and the limits.
+  accountPageEndpoints();
+});
+
 function signedIn(...organizations: MyOrganization[]) {
   sessionEndpoint([
     () => HttpResponse.json<SessionOut>({ ...sessionOf(USER_A, "tok-a"), organizations }),
@@ -47,6 +54,9 @@ function signedIn(...organizations: MyOrganization[]) {
 function orgEndpoint(...orgs: MyOrganization[]) {
   const calls: string[] = [];
   server.use(
+    // The members page lists the members of the organization it opens.
+    http.get("/api/orgs/:orgId/members", () => HttpResponse.json([])),
+    http.get("/api/orgs/:orgId/invitations", () => HttpResponse.json([])),
     http.get("/api/orgs/:orgId", ({ params }) => {
       const org = orgs.find((o) => o.id === params.orgId);
       calls.push(String(params.orgId));
@@ -107,6 +117,41 @@ describe("the full shell of an organization", () => {
     // The guard's load and the sign-in page's own request.
     expect(session.calls()).toBe(2);
   });
+
+  test.each([["/account"], [`/orgs/${ACME.id}/projects`]])(
+    "sign-out from the menu on %s removes no query a mounted component observes",
+    async (path) => {
+      const session = sessionEndpoint([
+        () =>
+          HttpResponse.json<SessionOut>({ ...sessionOf(USER_A, "tok-a"), organizations: [ACME] }),
+        unauthenticated,
+      ]);
+      orgEndpoint(ACME);
+      server.use(http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })));
+      const { queryClient } = renderRoutes(path, routes);
+      await screen.findByRole("button", { name: /^Account: / });
+      await settle();
+      // Every query removed from now on, with how many components still observed it then.
+      const removed: { key: string; observers: number }[] = [];
+      queryClient.getQueryCache().subscribe((event) => {
+        if (event.type === "removed") {
+          removed.push({
+            key: JSON.stringify(event.query.queryKey),
+            observers: event.query.getObserversCount(),
+          });
+        }
+      });
+
+      await signOutFromMenu();
+
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+      await settle();
+      expect(removed.filter((r) => r.observers > 0)).toEqual([]);
+      expect(cacheMentionsUserA(queryClient)).toEqual([]);
+      // The guard's load and the sign-in page's own request, as after revoking this session.
+      expect(session.calls()).toBe(2);
+    },
+  );
 });
 
 describe("the organization switcher", () => {
@@ -291,4 +336,120 @@ describe("sign-out from /account (PR-2b-1 security review L2)", () => {
     await settle();
     expect(session.calls()).toBe(2);
   });
+});
+
+describe("the way back from a page outside any organization", () => {
+  async function openAccountFromMenu() {
+    await userEvent.click(await screen.findByRole("button", { name: /^Account: / }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Account" }));
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+  }
+
+  test("opened from the second of two organizations: a link back to that one", async () => {
+    signedIn(ACME, BETA);
+    orgEndpoint(ACME, BETA);
+    const { address } = renderRoutes(`/orgs/${BETA.id}/projects`, routes);
+    await screen.findByRole("navigation", { name: "Main" });
+
+    await openAccountFromMenu();
+    const back = screen.getByRole("link", { name: "← Back to Beta" });
+    expect(back).toHaveAttribute("href", `/orgs/${BETA.id}/projects`);
+    expect(screen.queryByRole("link", { name: "← Back to Acme" })).toBeNull();
+
+    await userEvent.click(back);
+    expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
+    expect(address()).toBe(`/orgs/${BETA.id}/projects`);
+  });
+
+  test.each([
+    ["/account opened directly", "/account"],
+    ["an unknown address", "/no-such-page"],
+  ])("%s: the organization is unknown, the link goes to /", async (_name, path) => {
+    signedIn(ACME, BETA);
+    orgEndpoint(ACME, BETA);
+    renderRoutes(path, routes);
+    const back = await screen.findByRole("link", { name: "← Back to your organizations" });
+    expect(back).toHaveAttribute("href", "/");
+  });
+
+  test("an organization the session no longer lists is not linked to", async () => {
+    signedIn(ACME);
+    orgEndpoint(ACME);
+    const { router } = renderRoutes("/", routes);
+    await screen.findByRole("navigation", { name: "Main" });
+    await act(async () => {
+      await router.navigate("/account", { state: { cameFromOrg: BETA.id } });
+    });
+    expect(
+      await screen.findByRole("link", { name: "← Back to your organizations" }),
+    ).toHaveAttribute("href", "/");
+  });
+});
+
+describe("sign-out while it is on its way (security review LOW-1, the same class)", () => {
+  test("the account menu does not open again; one POST /logout", async () => {
+    signedIn(ACME);
+    orgEndpoint(ACME);
+    let release: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let logouts = 0;
+    server.use(
+      http.post(getLogoutUrl(), async () => {
+        logouts += 1;
+        await pending;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+    await screen.findByRole("navigation", { name: "Main" });
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole("button", { name: /^Account: / });
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+    await waitFor(() => {
+      expect(trigger).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    await user.pointer({ keys: "[MouseLeft>]", target: trigger });
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.pointer({ keys: "[/MouseLeft]", target: trigger });
+    trigger.focus();
+    for (const key of ["{Enter}", " ", "{ArrowDown}", "{ArrowUp}"]) {
+      await user.keyboard(key);
+      expect(screen.queryByRole("menu")).toBeNull();
+    }
+    expect(logouts).toBe(1);
+
+    release();
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(logouts).toBe(1);
+  });
+});
+
+test("sign-out leaves no finished mutation's data behind, even one without gcTime 0 or reset() (INFO-4)", async () => {
+  sessionEndpoint([
+    () => HttpResponse.json<SessionOut>({ ...sessionOf(USER_A, "tok-a"), organizations: [ACME] }),
+    unauthenticated,
+  ]);
+  orgEndpoint(ACME);
+  server.use(http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })));
+  const { queryClient } = renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+  await screen.findByRole("navigation", { name: "Main" });
+  // What a future hook that forgot gcTime 0 and reset() would leave: the user's data, kept.
+  const forgotten = queryClient.getMutationCache().build(queryClient, {
+    mutationFn: () => Promise.resolve({ email: USER_A.email }),
+    gcTime: 300_000,
+  });
+  await act(async () => {
+    await forgotten.execute(undefined);
+  });
+  expect(cacheMentionsUserA(queryClient).some((e) => e.startsWith('["mutation"'))).toBe(true);
+
+  await signOutFromMenu();
+
+  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  expect(cacheMentionsUserA(queryClient)).toEqual([]);
 });

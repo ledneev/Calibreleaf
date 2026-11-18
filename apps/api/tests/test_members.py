@@ -80,6 +80,25 @@ async def test_admin_manages_members_and_admins_but_not_owners(
     }
 
 
+async def test_an_admin_removes_another_admin(
+    everyone: World, client: AsyncClient, app_sessions: Sessions
+) -> None:
+    """ADR-0004 (rights, revision of 2026-11-10): an admin changes and removes members and
+    admins. The web UI offers this (features/members/permissions.ts); nothing here tested it
+    before."""
+    await set_role(app_sessions, everyone.org_a, everyone.carol, "admin")
+    await add_member(app_sessions, everyone.org_a, everyone.bob, "admin")
+    headers = await sign_in(client, "carol@example.com")
+
+    removed = await client.delete(members(everyone, everyone.bob), headers=headers)
+
+    assert removed.status_code == 204
+    assert await roles_in_a(client, everyone) == {
+        "alice@example.com": "owner",
+        "carol@example.com": "admin",
+    }
+
+
 async def test_members_cannot_change_anyone(
     everyone: World, client: AsyncClient, app_sessions: Sessions
 ) -> None:

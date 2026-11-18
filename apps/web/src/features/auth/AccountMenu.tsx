@@ -1,10 +1,11 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
-import { SIGN_IN_PATH } from "@/shared/auth/paths";
+import { useLeaveSignedOut } from "@/shared/auth/leave-signed-out";
 import { isSessionAlreadyGone } from "@/shared/auth/session-gone";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { cn } from "@/shared/lib/cn";
+import { blockOpeningWhile } from "@/shared/ui/menu-trigger";
+import { cameFromState } from "@/shared/org/came-from";
 import { ThemeMenuItems } from "@/shared/theme/ThemeSwitch";
 import { Alert } from "@/shared/ui/alert";
 import { Avatar } from "@/shared/ui/avatar";
@@ -25,12 +26,10 @@ import { useSignOut } from "./use-sign-out";
 export function AccountMenu() {
   const session = useSessionData();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  // Under /orgs/:orgId the account page can link back to this organization.
+  const { orgId } = useParams();
   // The user chose to leave: nothing of theirs stays, sign-in without a notice.
-  const { signOut, isPending, isError, error } = useSignOut(() => {
-    queryClient.clear();
-    void navigate(SIGN_IN_PATH, { replace: true });
-  });
+  const { signOut, isPending, isError, error } = useSignOut(useLeaveSignedOut());
   const email = session?.user.email ?? "";
   const showError = isError && !isSessionAlreadyGone(error);
 
@@ -40,6 +39,8 @@ export function AccountMenu() {
         <DropdownMenuTrigger
           aria-label={`Account: ${email}`}
           aria-busy={isPending || undefined}
+          // A second Sign out would replace the callbacks of the first, still on its way.
+          {...blockOpeningWhile(isPending)}
           className={cn(
             "flex w-full items-center gap-2 rounded-sm p-1 text-left text-label hover:bg-background",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
@@ -51,7 +52,7 @@ export function AccountMenu() {
         <DropdownMenuContent align="start" side="top">
           <DropdownMenuItem
             onSelect={() => {
-              void navigate("/account");
+              void navigate("/account", { state: cameFromState(orgId) });
             }}
           >
             Account

@@ -663,3 +663,62 @@ describe("a new invitation link in the same tab", () => {
     }
   });
 });
+
+describe("double submit", () => {
+  test("set a password: a second click and Enter create one account", async () => {
+    sessionEndpoint([unauthenticated]);
+    endpoint(getPreviewInvitationUrl(), [previewOk]);
+    let release: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const acceptNew = endpoint(getAcceptInvitationNewAccountUrl(), [
+      async () => {
+        await answered;
+        return status(409, "email_taken")();
+      },
+    ]);
+    renderRoutes(`/invite#token=${TOKEN}`, routes);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("E-mail"), PREVIEW.email);
+    await user.type(screen.getByLabelText("Password"), PASSWORD);
+    const submit = screen.getByRole("button", { name: "Create account and join" });
+    await user.click(submit);
+    await waitFor(() => {
+      expect(submit).toHaveAttribute("aria-busy", "true");
+    });
+
+    await user.click(submit);
+    await user.type(screen.getByLabelText("Password"), "{Enter}");
+    await settle();
+    expect(acceptNew.calls()).toBe(1);
+    release();
+    expect(await screen.findByText(MESSAGES.email_taken)).toBeInTheDocument();
+    expect(acceptNew.calls()).toBe(1);
+  });
+
+  test("signed in: a double click on Accept while it is on its way sends one accept", async () => {
+    sessionEndpoint([ok(USER_A, "tok-a")]);
+    endpoint(getPreviewInvitationUrl(), [previewOk]);
+    let release: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // An answer that arrives at once would end the request before the second click: that second
+    // click is then a new attempt after an error, not a duplicate. Held back, it is a duplicate.
+    const accept = endpoint(getAcceptInvitationUrl(), [
+      async () => {
+        await answered;
+        return status(409, "already_member")();
+      },
+    ]);
+    renderRoutes(`/invite#token=${TOKEN}`, routes);
+    const user = userEvent.setup();
+    await user.dblClick(await screen.findByRole("button", { name: "Accept invitation" }));
+    await settle();
+    expect(accept.calls()).toBe(1);
+    release();
+    expect(await screen.findByText(MESSAGES.already_member)).toBeInTheDocument();
+    expect(accept.calls()).toBe(1);
+  });
+});

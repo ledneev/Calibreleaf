@@ -13,6 +13,7 @@ import {
 import { type ReactNode, type SyntheticEvent, useEffect, useReducer, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { errorMessage, MESSAGES, WEAK_PASSWORD_MESSAGES } from "@/shared/api/errors";
+import { tokenFromHash } from "@/shared/auth/invite-link";
 import { SIGN_IN_PATH } from "@/shared/auth/paths";
 import { emptyCache, isSessionAlreadyGone } from "@/shared/auth/session-gone";
 import { lengthProblem, passwordHint } from "@/shared/lib/password";
@@ -24,7 +25,6 @@ import { SegmentedControl } from "@/shared/ui/segmented-control";
 import { Spinner } from "@/shared/ui/spinner";
 import { adoptSession } from "../adopt-session";
 import { useSignOut } from "../use-sign-out";
-import { tokenFromHash } from "./invite-token";
 import { useInvitationPreview } from "./use-invitation-preview";
 
 const ROLE: Record<string, string> = { owner: "an owner", admin: "an admin", member: "a member" };

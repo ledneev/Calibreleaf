@@ -1,10 +1,19 @@
 import { ApiError, IdentityChanged, ReauthenticationCancelled } from "api-client";
 import codesFile from "../../../../../packages/api-client/error-codes.json?raw";
 import {
+  ACCOUNT_MESSAGES,
+  accountErrorMessage,
   errorMessage,
+  INVITATION_CREATE_CODES,
+  INVITATION_MESSAGES,
+  INVITATION_REVOKE_CODES,
+  invitationErrorMessage,
   MESSAGES,
   messageForCode,
+  PASSWORD_CHANGE_CODES,
   retryAfterText,
+  SESSION_REVOKE_CODES,
+  SESSION_REVOKE_OTHERS_CODES,
   WEAK_PASSWORD_MESSAGES,
 } from "./errors";
 
@@ -98,5 +107,84 @@ describe("weak_password by reason", () => {
   it("a reason on another code changes nothing", () => {
     const other = new ApiError({ status: 422, code: "invalid_dataset", reason: "too_short" });
     expect(errorMessage(other)).toBe(MESSAGES.invalid_dataset);
+  });
+});
+
+describe("invitation errors (none falls through to the generic text)", () => {
+  it.each(INVITATION_CREATE_CODES)("create: %s", (code) => {
+    const text = invitationErrorMessage("create", apiError(403, code));
+    expect(text).not.toBe(MESSAGES.unknown);
+    expect(text).not.toMatch(/\d/);
+  });
+
+  it.each(INVITATION_REVOKE_CODES)("revoke: %s", (code) => {
+    const text = invitationErrorMessage("revoke", apiError(403, code));
+    expect(text).not.toBe(MESSAGES.unknown);
+  });
+
+  it("the context texts where the general one would mislead", () => {
+    expect(invitationErrorMessage("create", apiError(403, "forbidden"))).toBe(
+      INVITATION_MESSAGES.create_forbidden,
+    );
+    expect(invitationErrorMessage("revoke", apiError(403, "forbidden"))).toBe(
+      INVITATION_MESSAGES.revoke_forbidden,
+    );
+    expect(invitationErrorMessage("revoke", apiError(404, "not_found"))).toBe(
+      INVITATION_MESSAGES.revoke_not_found,
+    );
+    expect(invitationErrorMessage("create", new TypeError("Failed to fetch"))).toBe(
+      INVITATION_MESSAGES.unconfirmed,
+    );
+    expect(invitationErrorMessage("create", new ReauthenticationCancelled())).toBe(
+      MESSAGES.reauthentication_cancelled,
+    );
+  });
+
+  it("the code lists only hold codes the API knows (error-codes.json) or the client's own", () => {
+    const known = new Set([...codes, "validation_error"]);
+    for (const code of [...INVITATION_CREATE_CODES, ...INVITATION_REVOKE_CODES]) {
+      expect(known.has(code)).toBe(true);
+    }
+  });
+});
+
+describe("account errors (none falls through to the generic text)", () => {
+  it.each(PASSWORD_CHANGE_CODES)("password: %s", (code) => {
+    expect(accountErrorMessage("password", apiError(422, code))).not.toBe(MESSAGES.unknown);
+  });
+
+  it.each(Object.keys(WEAK_PASSWORD_MESSAGES))("password: weak_password, %s", (reason) => {
+    const error = new ApiError({ status: 422, code: "weak_password", reason });
+    expect(accountErrorMessage("password", error)).toBe(
+      WEAK_PASSWORD_MESSAGES[reason as keyof typeof WEAK_PASSWORD_MESSAGES],
+    );
+  });
+
+  it.each(SESSION_REVOKE_CODES)("revoke: %s", (code) => {
+    expect(accountErrorMessage("revoke", apiError(404, code))).not.toBe(MESSAGES.unknown);
+  });
+
+  it.each(SESSION_REVOKE_OTHERS_CODES)("revoke others: %s", (code) => {
+    expect(accountErrorMessage("revoke_others", apiError(403, code))).not.toBe(MESSAGES.unknown);
+  });
+
+  it("a session that is gone says so; the server being busy says when to retry", () => {
+    expect(accountErrorMessage("revoke", apiError(404, "not_found"))).toBe(
+      ACCOUNT_MESSAGES.session_not_found,
+    );
+    expect(accountErrorMessage("password", apiError(503, "hashing_busy", 3))).toBe(
+      "The server is busy. Try again in a few seconds.",
+    );
+  });
+
+  it("the code lists only hold codes the API knows (error-codes.json) or the client's own", () => {
+    const known = new Set([...codes, "validation_error"]);
+    for (const code of [
+      ...PASSWORD_CHANGE_CODES,
+      ...SESSION_REVOKE_CODES,
+      ...SESSION_REVOKE_OTHERS_CODES,
+    ]) {
+      expect(known.has(code)).toBe(true);
+    }
   });
 });

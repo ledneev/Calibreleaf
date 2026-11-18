@@ -1,15 +1,20 @@
 import { useSessionData } from "@/shared/auth/use-session-data";
+import { ChangePasswordSection } from "./ChangePasswordSection";
+import { SessionsSection } from "./SessionsSection";
 
-/** Temporary account page: sessions and the password change arrive in PR-2b-2. */
+/** The user's own account: the password and the live sessions. */
 export function AccountPage() {
-  // Reads the session guard's query, never fetches it (docs/frontend-rules.md).
+  // The e-mail comes from the session guard's data (useSessionData). A page may subscribe to the
+  // session query itself (docs/frontend-rules.md); this one has no reason to.
   const session = useSessionData();
   return (
-    <section aria-labelledby="account-heading" className="flex flex-col gap-2 p-6">
-      <h1 id="account-heading" className="font-heading text-headline">
-        Account
-      </h1>
-      <p className="text-muted-foreground">{session?.user.email}</p>
-    </section>
+    <div className="flex flex-col gap-8 p-6">
+      <header className="flex flex-col gap-2">
+        <h1 className="font-heading text-headline">Account</h1>
+        <p className="text-muted-foreground">{session?.user.email}</p>
+      </header>
+      <ChangePasswordSection />
+      <SessionsSection />
+    </div>
   );
 }

@@ -135,11 +135,35 @@ anything a mounted page observes: unobserved queries are removed, observed ones 
 session query is reset: that notifies the guard, which asks `GET /session`, gets `401` and goes
 to sign-in with `next` (decision Р-2b-10). `clear()` alone notifies no observer, so the guard
 would not render again. What follows a `204` is the caller's (`useSignOut(onSignedOut)`, run from
-the callback given to `mutate()`): the account menu clears the cache and goes to sign-in, the
-invitation page stays and shows its guest forms with the same token. The building blocks a page
-outside the auth feature needs for this live in `src/shared/auth`: `SIGN_IN_PATH`, the
-session-end reason store, `isSessionAlreadyGone` and `emptyCache` (remove what nobody observes,
-reset the rest).
+the callback given to `mutate()`): the account menu leaves through `useLeaveSignedOut`
+(`src/shared/auth/leave-signed-out.ts`: `emptyCache`, then `/sign-in` without `next` or a
+notice), the invitation page stays and shows its guest forms with the same token. The building
+blocks a page outside the auth feature needs for this live in `src/shared/auth`: `SIGN_IN_PATH`,
+the session-end reason store, `isSessionAlreadyGone`, `emptyCache` (remove what nobody observes,
+reset the rest), `forgetSessionAndAskAgain` (the unreported-`401` answer above) and
+`useLeaveSignedOut`. The leave function used `clear()` until PR-2b-2b; run with `clear()`, the
+account page's own-session test saw it remove three queries that mounted components still
+observed (the session, the limits, the sessions list). It did not see the extra
+`GET /api/auth/sessions` the plan had predicted (journal 2026-11-17-pr2b2b-members). Tests:
+`src/features/shell/shell.test.tsx` (menu sign-out on `/account` and on an organization page) and
+`src/features/account/account.test.tsx` (own-session revoke).
+
+`emptyCache` also empties the mutation cache of what nobody needs (PR-2b-2b security review
+INFO-4): a finished mutation without observers is removed whatever `gcTime` its hook set; a
+pending one stays (removing it would not stop its request) and so does one a mounted component
+observes. Query-core 5.107.1 keeps a mutation's observers private (`Mutation.#observers`,
+`src/mutation.ts:149` of the installed package); `createQueryClient` tracks them from the
+mutation cache's documented `observerAdded` and `observerRemoved` events
+(`src/shared/api/mutation-observers.ts`), as a set per mutation, not a count: query-core
+announces `observerRemoved` also for an observer the mutation no longer holds
+(`src/mutation.ts:217-227`), so a counter could fall to 0 while one is still mounted.
+`mutationCache.remove` is typed but marked `@internal`. The client's default mutation `gcTime` is
+0 (the documented option; that a finished mutation without observers then leaves at the next
+tick is from query-core's `Mutation.optionalRemove`, `src/mutation.ts:229-237`). Checked by
+docs-fact-checker on 2026-11-18 (journal 2026-11-18-pr2b2b-security-fixes). Since this rests on
+internal and undocumented behaviour, the `emptyCache` tests (`src/shared/auth/session-gone.test.ts`,
+the sign-out tests in `src/features/shell/shell.test.tsx`) are the only guarantee: rerun them on
+every `@tanstack/query-core` upgrade.
 
 A public page that shows the session (the invitation page) has no guard above it. A wrapper event
 makes `SessionEvents` call `clear()`, which removes the session query that page observes without
@@ -178,6 +202,143 @@ Rules that came with it:
   than its stale time, and follows nothing while a fetch runs: a list from before leaving an
   organization, or from before a removal, does not lead back into it. A fresh session is used as
   it is (no request). The switcher shows the same list.
+
+### The members page
+`src/features/members` (PR-2b-2b).
+- What a row offers mirrors the server's checks (`apps/api/src/benchpress_api/services/members.py`
+  `_check_permission`, lines 71-77; ADR-0004 lets an admin remove other admins): no action on
+  one's own row, an admin neither touches an owner nor grants owner, nobody grants a role above
+  their own. Actions the server would refuse are hidden (decision Р-2b-13). The table is
+  `rowActions` in `permissions.ts`, tested row by row against that matrix.
+- A refusal still happens when the role changed after the page loaded (plan review I2, M2). It is
+  read by `error.code`, not by status: `forbidden`, `not_found` and `last_owner` show a text on the
+  page and reload the organization (the guard's role), the members, the invitations and the
+  session (the switcher's roles). A success reloads the members, the invitations and the session.
+- Leaving an organization: after the `204` the session is invalidated, the app goes to `/`, and
+  only then are the organization's queries removed (`forgetOrganization`; a query a mounted page
+  observes is reset, not removed). `/` opens the next organization of the fresh session; with
+  none left it shows "No organizations yet" (`src/features/orgs/OrgIndex.tsx`).
+- Remove and leave go through an AlertDialog that stays open with a busy button until the request
+  ends (Escape and Cancel are ignored while busy, see "Busy controls"); focus then goes to the
+  list's heading (`tabIndex={-1}`), not to "the previous element".
+- One member change at a time: while a role change, a removal or leaving is pending, no row's
+  menu opens. The page has one observer per mutation, and a second `mutate()` on it replaces the
+  callbacks of the call still on its way and detaches from it (query-core 5.107.1,
+  `MutationObserver.mutate`, `src/mutationObserver.ts:217-231` of the installed package), so the
+  first answer, a refusal included, would never be handled (security review LOW-1).
+
+### Invitations
+`src/features/members/InvitationsSection.tsx`, for admins and owners only: for a member neither
+the section nor the list request exists.
+- The server builds the link from `allowed_origin`
+  (`apps/api/src/benchpress_api/services/invitations.py:59-61`), the token in the fragment. The link
+  comes only from the callback given to `mutate()`, lives in the dialog's state, is shown once in a
+  read-only input (never an `<a href>`), and is gone when the dialog closes. The mutation has
+  `gcTime: 0` and is reset in its callbacks, so the link is in no cache while it is on screen
+  either. Tests check the DOM, both caches, request URLs and `console.*` for the token.
+- The link is accepted only if it is a plain web link the invitation page would accept
+  (`checkedInviteLink` in `src/shared/auth/invite-link.ts`, the same token parser as `/invite`):
+  scheme `http:` or `https:`, no user name or password, path `/invite`, no query, a token of the
+  API's shape. The dialog shows and copies the link rebuilt from what was checked,
+  `<origin>/invite#token=<token>` (`inviteLinkFor`, next to the parser the invitation page uses),
+  never the raw string: other fragment parameters are dropped (security review LOW-2). Otherwise
+  the dialog says to revoke and invite again. When the link's origin is not the page's, it is
+  still shown (the invitation exists and its link cannot be shown again), with a warning that
+  names the origin as text and points to `BENCHPRESS_ALLOWED_ORIGIN`; Copy still works (decision
+  of 2026-11-17).
+- While the create request is on its way the dialog cannot be closed (Escape, the close button,
+  Cancel, outside clicks): a closed dialog would lose the link. Cancel in the re-authentication
+  dialog leaves it usable. No answer at all (the server may have created the invitation): no
+  link, the list is reloaded, a text says to check it and revoke and invite again.
+- Copy reports success only when `clipboard.writeText` resolves; otherwise it says to copy by
+  hand.
+- Revoke: pending invitations whose role is not above one's own, through a confirmation.
+- Every code `POST` and `DELETE /invitations` can answer has its text in `errors.ts`
+  (`INVITATION_*`), with a test that none falls through to the generic one.
+
+### The account page
+`src/features/account`.
+- The way back: the reduced shell (`/account`, unknown addresses) shows a link to the organization
+  the page was opened from (the account menu passes its id in the navigation state; only a
+  canonical id still listed in the session counts, `src/shared/org/came-from.ts`), otherwise to
+  `/`. A real link, not `history.back()`; not on `/`.
+- Password change, from the backend (`apps/api/src/benchpress_api/routers/auth.py:195-214`,
+  `services/auth.py:93-115`, `security/csrf.py:66-90`): the body holds only `new_password`; no
+  current password, the route needs a recent password entry (the wrapper's dialog and repeat).
+  The server ends every other session of the user and keeps this one; the cookie stays and the
+  CSRF token, bound to the session id, stays valid. So after a `204` the wrapper changes nothing
+  and only the sessions list is reloaded (a test checks the next write sends the same token).
+- The form has two fields (`autocomplete="new-password"`), compared exactly, without trimming;
+  on a mismatch nothing is sent, both values stay, the text is the repeat field's error and focus
+  moves there. Length is counted in code points with the limits from `GET /api/limits`. Both
+  fields are emptied after every answer; the mutation keeps nothing (`gcTime: 0`, `reset()`).
+  There is no password reset yet, so the second field is the only guard against a typo.
+- Sessions: `GET /api/auth/sessions`, the current one marked by the server's `current`. The
+  device (user agent) and the address are rendered as text, the device cut to one line in a
+  fixed-width table. Ending another session, or all others, goes through a confirmation.
+- Ending this tab's own session is signing out: the wrapper drops the token on the `204` (it
+  learnt the session id from the list), and the page leaves through `useLeaveSignedOut`, the same
+  function as the account menu (decision Р-2b-11).
+- Re-authentication: `change_password` is in `SENSITIVE` in
+  `apps/api/tests/test_reauth_window.py`, both session revokes are in `NOT_SENSITIVE`
+  ("protective"), so only the password change is tested with the wrapper's repeat.
+
+### Busy controls
+A busy `Button` sets `aria-busy` and `aria-disabled`, ignores clicks and its form's implicit
+submit, and is not `disabled`, so it keeps focus (a `disabled` button drops focus to `body`, which
+lost it after the re-authentication dialog closed). A Radix DropdownMenu trigger does not open on
+`click`, so a busy trigger also needs `blockOpeningWhile(busy)` (`src/shared/ui/menu-trigger.ts`),
+which calls `preventDefault` on the opening events. Found by a probe, not by a test: tests that
+only `click` did not reach that path (journal 2026-11-17-pr2b2b-members).
+
+What the installed code does (radix-ui 1.8.1 with `@radix-ui/react-dropdown-menu` 2.2.1 and
+`@radix-ui/primitive` 1.2.0, `dist/index.mjs` under `node_modules/.pnpm`, checked 2026-11-18):
+- The trigger opens on `pointerdown` with the main button and no Ctrl (`onOpenToggle`), and on
+  `keydown` of Enter and Space (toggle) and ArrowDown (open); it has no `click` handler
+  (react-dropdown-menu `dist/index.mjs:77-88`). ArrowUp does not open it; `blockOpeningWhile`
+  blocks ArrowUp too, which is harmless.
+- `composeEventHandlers(ours, radix)` runs our handler first and skips Radix's when ours called
+  `preventDefault` (primitive `dist/index.mjs:6-13`). That is why blocking works.
+
+The documentation says less: it lists Enter, Space and ArrowDown for the trigger and says nothing
+about `pointerdown` or about skipping on `preventDefault`. The tests in
+`src/features/members/members.test.tsx` and `src/features/shell/shell.test.tsx` (pointerdown and
+the keys on a busy trigger) are the guarantee across upgrades.
+
+The account menu's trigger is blocked the same way while signing out: a second "Sign out" would
+replace the callbacks of the first `POST /logout` still on its way (the LOW-1 class).
+
+A dialog whose request's answer must land in it stays open while the request is on its way:
+`closeUnlessBusy(busy, onClose)` (`src/shared/ui/close-guard.ts`) is its `onOpenChange`, so
+Escape, the close button, Cancel and outside clicks are ignored while busy, and Cancel is
+`aria-disabled`. Used by the create-invitation dialog (the link is shown once), the remove-member,
+leave-organization, revoke-invitation and sessions confirmations (a refusal's text would
+otherwise go into a closed dialog; security review INFO-1).
+
+### Nested dialogs
+The re-authentication dialog opens above an AlertDialog or a Dialog of a page. Observed with the
+real components in `src/features/members/members.test.tsx` (the re-authentication dialog above the
+remove AlertDialog): only the top dialog handles Escape, and after it closes focus returns to the
+busy button of the dialog below. That the top one alone traps focus is from the code, not a
+test.
+
+What the installed code does (radix-ui 1.8.1 with `@radix-ui/react-dismissable-layer` 1.2.1 and
+`@radix-ui/react-focus-scope` 1.3.1, `dist/index.mjs` under `node_modules/.pnpm`, checked
+2026-11-18):
+- Layers: every open layer joins one set in the default value of a module-level context, so
+  dialogs in different branches of the tree share it (dismissable-layer `dist/index.mjs:16-26`,
+  added `:117`, removed `:131`). The highest layer is the last one added (`:90`); only it listens
+  for Escape on the document in the capture phase (`:100-107`). Its handler calls
+  `onEscapeKeyDown` first and dismisses unless that called `preventDefault` (`:91-99`).
+- Focus: focus scopes form one module-level stack; adding a scope pauses the one below,
+  removing it resumes the new top (focus-scope `dist/index.mjs:246-263`); a paused scope does not
+  trap focus (`:53`, `:61`, `:125`). On unmount, after a `setTimeout(0)`, the scope dispatches its
+  unmount auto-focus event; unless that is prevented (`onCloseAutoFocus` with `preventDefault`), it
+  focuses the element that had focus before it opened, or `body` (`:105-118`).
+
+The documentation says less: that focus is trapped in a modal dialog, that Escape closes it and
+that focus returns to the trigger; nothing about stacking. The tests are the guarantee across
+upgrades.
 
 ### Code structure
 - Feature folders: `src/features/<feature>/{components,hooks,...}` plus `src/shared/` (ui kit,
@@ -285,8 +446,8 @@ Rules that came with it:
 
 Resolved on 2026-11-16: the user-facing theme switch lives in the app shell (step e, PR-2b).
 
-Accepted by the human on 2026-11-17, with two decisions the agent had taken in PR-2b-1 on its own
-recommendation and the human confirmed:
+Accepted by the human on 2026-11-17. Two decisions in it were taken by the agent in PR-2b-1 on
+its own recommendation and confirmed explicitly by the human on 2026-11-18:
 - Р-2b-9: the shell shows the navigation of an organization only once the membership guard has
   confirmed the membership (the same `GET /api/orgs/{orgId}`, no request of its own).
 - Р-2b-10: a sign-out `401` the wrapper did not report is left to the session guard: the cache
@@ -306,6 +467,9 @@ recommendation and the human confirmed:
 - Every new screen needs loading, empty and error states (see docs/frontend-rules.md).
 - Changing the visual language means editing token values, not components.
 - The lint rule for feature boundaries and the contrast test are part of CI.
+- Deployment (for the deployment ADR): `BENCHPRESS_ALLOWED_ORIGIN` must equal the public origin
+  of the web app. The server builds invitation links from it; a different value gives links the
+  members page shows with a warning and that do not open the app.
 
 ## Sources
 1. ADR-0002 (OpenAPI contract), ADR-0004 (authentication, CSRF, sessions), ADR-0005 (datasets).

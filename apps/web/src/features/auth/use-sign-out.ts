@@ -1,6 +1,6 @@
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { getGetSessionQueryKey, useLogout } from "api-client";
-import { emptyCache, isSessionAlreadyGone } from "@/shared/auth/session-gone";
+import { useQueryClient } from "@tanstack/react-query";
+import { useLogout } from "api-client";
+import { forgetSessionAndAskAgain, isSessionAlreadyGone } from "@/shared/auth/session-gone";
 import { peekSessionEnd } from "@/shared/auth/session-end";
 
 /**
@@ -28,15 +28,4 @@ export function useSignOut(onSignedOut: () => void) {
     });
   };
   return { signOut, isPending: logout.isPending, isError: logout.isError, error: logout.error };
-}
-
-/**
- * Empties the cache and makes the guard ask `GET /session` again; its `401` sends the user to
- * sign-in with `next`, so the guard stays the one place that leaves a page for sign-in when a
- * session ends (Р-2b-10). `clear()` alone would not do: removing a query notifies no observer,
- * so the guard would not render again. Resetting the session query does notify it.
- */
-function forgetSessionAndAskAgain(queryClient: QueryClient): void {
-  emptyCache(queryClient, { except: getGetSessionQueryKey() });
-  void queryClient.resetQueries({ queryKey: getGetSessionQueryKey(), exact: true });
 }

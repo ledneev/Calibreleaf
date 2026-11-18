@@ -32,7 +32,11 @@ If a rule is wrong or blocks you, say so and ask; do not work around it.
   (ADR-0006, "The route guard").
 - Secrets (an invitation token, a password, an invitation link) never sit in a mutation's state
   while the page is mounted: `gcTime: 0` plus `reset()` in the `mutate()` callbacks, or a direct
-  call kept in component state.
+  call kept in component state. Test it after the request settled, with the page still mounted.
+- When this tab's own session ends by the user's choice (sign-out, revoking this session), leave
+  through `useLeaveSignedOut` (`src/shared/auth`); the page does not call `queryClient.clear()`
+  itself there. Sign-in (`adopt-session.ts`: `clear()` before `setQueryData`) and `SessionEvents`
+  keep their own `clear()`.
 - Callbacks given to `useMutation(...)` (hook level) still run after `queryClient.clear()`: the
   clear removes the mutation from the cache but does not cancel its request, so a response that
   arrives after a sign-in, sign-out, expiry or identity change would write the previous user's
@@ -49,6 +53,20 @@ If a rule is wrong or blocks you, say so and ask; do not work around it.
 - Never conveys a state by color alone; always add a text label.
 - Destructive actions use a confirmation dialog; sensitive actions can trigger the
   re-authentication dialog (handled by the fetch wrapper, not per screen).
+- Actions the server would refuse for the user's role are hidden, with the rule mirrored from the
+  service and tested row by row; a refusal that still comes shows a text and reloads the
+  organization and the affected lists.
+- A dialog waiting for its request's answer (a link shown once, a refusal's text) cannot be
+  closed while the request is on its way: use `closeUnlessBusy` (`src/shared/ui/close-guard.ts`)
+  as its `onOpenChange` and mark Cancel `aria-disabled`.
+- One `use*` mutation hook serves many controls (rows of a table): a second `mutate()` replaces
+  the callbacks of the first, still on its way. While it is pending, block every control that
+  could call it again (busy, `blockOpeningWhile`), not only the one that started it.
+- A busy button keeps focus and is not disabled: `busy` sets `aria-disabled` and ignores clicks
+  and the implicit submit of its form. A control that opens something on `pointerdown` or on
+  keys (a menu trigger) needs `blockOpeningWhile(busy)` (`shared/ui/menu-trigger.ts`) too; a new
+  menu trigger with busy needs a reopen test (pointerdown, Enter, Space, arrows) and a test that
+  Tab still leaves it.
 
 ## Design system
 - Use tokens (CSS variables) only. No raw hex, no arbitrary colors.
@@ -62,7 +80,17 @@ If a rule is wrong or blocks you, say so and ask; do not work around it.
 - The shadcn CLI is not used. Write components by hand following shadcn/ui patterns.
 
 ## Security
-- Render user data as text. Never use `dangerouslySetInnerHTML`.
+- Render user data as text. Never use `dangerouslySetInnerHTML`. Client-sent strings (a user
+  agent) are shown cut to one line, never as markup.
+- A link from the API shown to the user is checked to be a plain web link (`http:`/`https:`, no
+  user name or password) and is rebuilt from what was checked: the invitation link is
+  `inviteLinkFor(origin, token)` (`src/shared/auth/invite-link.ts`), never the raw string or its
+  parsed `href`.
+- A one-time secret shown on screen (an invitation link) goes into a read-only input with Copy,
+  never an `<a href>`, and is gone when its dialog closes. Copy reports success only when the
+  clipboard call resolved.
+- New-password fields: `autocomplete="new-password"`, emptied after every server answer, never in
+  URLs, caches or logs.
 - An invitation token from the URL fragment is read, cleared with `history.replaceState`, and sent
   only in a POST body.
 - No external scripts, fonts or runtime network calls besides the API. After a production build,

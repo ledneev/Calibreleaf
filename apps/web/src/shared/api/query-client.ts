@@ -1,6 +1,7 @@
 import { ApiError, getGetSessionQueryKey, type SessionOut } from "api-client";
 import { QueryCache, QueryClient, hashKey } from "@tanstack/react-query";
 import { recordReauthWindow } from "@/shared/auth/reauth-deadline";
+import { trackMutationObservers } from "./mutation-observers";
 
 /** Queries are retried at most once. */
 const MAX_QUERY_RETRIES = 1;
@@ -35,11 +36,15 @@ export function createQueryClient(): QueryClient {
       queries: { retry: shouldRetryQuery },
       // Mutations are never retried by the cache: the fetch wrapper alone decides when a
       // repeated write is safe.
-      mutations: { retry: 0 },
+      // gcTime 0: a finished mutation nobody observes leaves the cache at the next tick, data and
+      // variables with it (the documented option; the removal rule is from query-core's
+      // Mutation.optionalRemove: no observer and not pending). A hook may still set a longer one.
+      mutations: { retry: 0, gcTime: 0 },
     },
   });
   // refetchOnWindowFocus stays on (library default): coming back to the tab reloads the session
   // and its re-authentication deadline, which may have stalled while the computer slept.
+  trackMutationObservers(queryClient);
   queryClient.setQueryDefaults(getGetSessionQueryKey(), { staleTime: SESSION_STALE_TIME_MS });
   return queryClient;
 }
