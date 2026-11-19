@@ -1,5 +1,5 @@
 import { ApiError, useGetOrganization } from "api-client";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatches, useParams } from "react-router";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { cn } from "@/shared/lib/cn";
@@ -81,6 +81,7 @@ function TopBar({
     setOpen(false);
   }
   const title = usePageTitle(variant);
+  useCloseFromLg(open, setOpen);
 
   return (
     <header className="sticky top-0 z-30 flex items-center gap-1 border-b border-border bg-muted px-2 pt-[env(safe-area-inset-top)] lg:hidden">
@@ -103,6 +104,29 @@ function TopBar({
       </div>
     </header>
   );
+}
+
+/** Tailwind's `lg` breakpoint (64rem): from here the sidebar shows and the top bar hides. */
+const LG_QUERY = "(min-width: 64rem)";
+
+/**
+ * Closes the open sheet once the screen is lg or wider (a tablet turned, a window widened).
+ * Layout still comes from CSS only; this ends a modal that has nothing to do there: open, it
+ * would cover the sidebar and keep the page inert. Without `matchMedia` (jsdom) it does nothing.
+ */
+function useCloseFromLg(open: boolean, setOpen: (open: boolean) => void) {
+  useEffect(() => {
+    if (!open || typeof window.matchMedia !== "function") return;
+    const wide = window.matchMedia(LG_QUERY);
+    const check = () => {
+      if (wide.matches) setOpen(false);
+    };
+    check();
+    wide.addEventListener("change", check);
+    return () => {
+      wide.removeEventListener("change", check);
+    };
+  }, [open, setOpen]);
 }
 
 function Navigation({ variant }: { variant: Variant }) {

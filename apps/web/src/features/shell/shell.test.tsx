@@ -527,6 +527,40 @@ describe("below lg: the top bar and the navigation sheet (mobile design 3d)", ()
     },
   );
 
+  test("the sheet closes once the screen becomes lg or wider", async () => {
+    // jsdom has no matchMedia: a query list whose answer the test changes.
+    const listeners = new Set<() => void>();
+    const wide = {
+      matches: false,
+      addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+    };
+    const matchMedia = vi.fn((query: string) => {
+      expect(query).toBe("(min-width: 64rem)");
+      return wide;
+    });
+    vi.stubGlobal("matchMedia", matchMedia);
+    try {
+      signedIn(ACME);
+      orgEndpoint(ACME);
+      renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+      await screen.findByRole("navigation", { name: "Main" });
+      await openSheet();
+      expect(listeners.size).toBe(1);
+
+      wide.matches = true;
+      act(() => {
+        for (const listener of listeners) listener();
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+      });
+      expect(listeners.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   test("choosing another organization in the sheet closes it", async () => {
     signedIn(ACME, BETA);
     orgEndpoint(ACME, BETA);
