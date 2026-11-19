@@ -129,7 +129,9 @@ describe("what each role is offered (Р-2b-13)", () => {
     expect(screen.getByText("(you)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Leave organization…" })).toBeInTheDocument();
     // Below md the role and the date sit under each e-mail (mobile design 3e).
-    expect(screen.getAllByText((text) => /^(Owner|Admin|Member) · \S/.test(text))).toHaveLength(4);
+    expect(
+      screen.getAllByText((text) => /^(Owner|Admin|Member) · Joined \S/.test(text)),
+    ).toHaveLength(4);
   });
 
   test("an admin is offered no role above their own", async () => {

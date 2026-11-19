@@ -248,7 +248,7 @@ function InvitationsTable({
                 values={[
                   ROLE_LABEL[invitation.role],
                   STATUS_LABEL[invitation.status],
-                  expires.format(new Date(invitation.expires_at)),
+                  `Expires ${expires.format(new Date(invitation.expires_at))}`,
                 ]}
               />
             </TableCell>

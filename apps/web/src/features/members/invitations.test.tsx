@@ -191,7 +191,9 @@ describe("who sees invitations", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Expired")).toBeInTheDocument();
     // Below md the columns hide; the status is in the line under the e-mail, as text.
-    expect(screen.getByText((text) => text.startsWith("Member · Expired · "))).toBeInTheDocument();
+    expect(
+      screen.getByText((text) => text.startsWith("Member · Expired · Expires ")),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Revoke the invitation for old@example.com" }),
     ).toBeNull();

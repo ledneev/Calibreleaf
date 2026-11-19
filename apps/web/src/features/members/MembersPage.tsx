@@ -327,7 +327,10 @@ function MembersTable({
                 {member.email}
                 {self && <span className="text-muted-foreground"> (you)</span>}
                 <TableMeta
-                  values={[ROLE_LABEL[member.role], joined.format(new Date(member.joined_at))]}
+                  values={[
+                    ROLE_LABEL[member.role],
+                    `Joined ${joined.format(new Date(member.joined_at))}`,
+                  ]}
                 />
               </TableCell>
               <TableCell className={FROM_MD}>{ROLE_LABEL[member.role]}</TableCell>
