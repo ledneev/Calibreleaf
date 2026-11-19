@@ -40,7 +40,18 @@ import {
 } from "@/shared/ui/dropdown-menu";
 import { blockOpeningWhile } from "@/shared/ui/menu-trigger";
 import { Spinner } from "@/shared/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
+import {
+  FROM_MD,
+  HEADER_FROM_MD,
+  MAIN_CELL,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableMeta,
+  TableRow,
+} from "@/shared/ui/table";
 import { InvitationsSection } from "./InvitationsSection";
 import { ROLE_LABEL, rowActions } from "./permissions";
 import { cn } from "@/shared/lib/cn";
@@ -295,11 +306,11 @@ function MembersTable({
   if (state.data.length === 0) return <p className="text-muted-foreground">No members.</p>;
   return (
     <Table>
-      <TableHeader>
+      <TableHeader className={HEADER_FROM_MD}>
         <TableRow>
           <TableHead>E-mail</TableHead>
-          <TableHead>Role</TableHead>
-          <TableHead>Joined</TableHead>
+          <TableHead className={FROM_MD}>Role</TableHead>
+          <TableHead className={FROM_MD}>Joined</TableHead>
           <TableHead>
             <span className="sr-only">Actions</span>
           </TableHead>
@@ -312,12 +323,15 @@ function MembersTable({
           const offered = actions.roles.length > 0 || actions.canRemove;
           return (
             <TableRow key={member.user_id}>
-              <TableCell>
+              <TableCell className={MAIN_CELL}>
                 {member.email}
                 {self && <span className="text-muted-foreground"> (you)</span>}
+                <TableMeta
+                  values={[ROLE_LABEL[member.role], joined.format(new Date(member.joined_at))]}
+                />
               </TableCell>
-              <TableCell>{ROLE_LABEL[member.role]}</TableCell>
-              <TableCell className="font-data">
+              <TableCell className={FROM_MD}>{ROLE_LABEL[member.role]}</TableCell>
+              <TableCell className={cn("font-data", FROM_MD)}>
                 {joined.format(new Date(member.joined_at))}
               </TableCell>
               <TableCell className="text-right">

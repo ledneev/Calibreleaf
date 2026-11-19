@@ -401,8 +401,10 @@ describe("the sessions list", () => {
     const device = screen.getByText(long);
     expect(device).toHaveClass("truncate", "min-w-0");
     expect(device).toHaveAttribute("title", long);
-    // The column widths are fixed: the long name cannot widen the table.
-    expect(table).toHaveClass("table-fixed");
+    // The long name cannot widen the table: fixed column widths from md, below md the cell
+    // takes the room the button leaves and no more.
+    expect(table).toHaveClass("md:table-fixed");
+    expect(device.closest("td")).toHaveClass("max-md:w-full", "max-md:max-w-0");
   });
 
   test("loading, then an error with Try again, then the list", async () => {
@@ -430,6 +432,10 @@ describe("the sessions list", () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Sign out the session on Phone" }));
+    // Below md the address and the dates sit under each device (mobile design 3e).
+    expect(
+      screen.getAllByText((text) => / · Signed in .+ · Last active .+$/.test(text)),
+    ).toHaveLength(3);
     const confirm = await screen.findByRole("alertdialog", { name: "Sign out this session?" });
     expect(revokes.calls).toHaveLength(0);
     await user.click(within(confirm).getByRole("button", { name: "Sign out session" }));

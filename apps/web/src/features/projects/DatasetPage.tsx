@@ -172,7 +172,14 @@ function Dataset({ projectId, datasetId }: { projectId: string; datasetId: strin
         )}
       </div>
 
-      <div className="overflow-x-auto">
+      {/* Columns are the user's own data and can be many: this table alone scrolls sideways,
+          the page does not (mobile design 3a). Focusable so the keyboard can scroll it. */}
+      <div
+        role="region"
+        aria-label="Rows preview, scrolls sideways"
+        tabIndex={0}
+        className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
         <Table aria-labelledby="page-heading">
           <TableHeader>
             <TableRow>

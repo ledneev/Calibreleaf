@@ -1,3 +1,4 @@
+import { cn } from "@/shared/lib/cn";
 import { type UseQueryResult, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
@@ -32,7 +33,18 @@ import { Dialog, DialogContent, DialogFooter } from "@/shared/ui/dialog";
 import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { Spinner } from "@/shared/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
+import {
+  FROM_MD,
+  HEADER_FROM_MD,
+  MAIN_CELL,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableMeta,
+  TableRow,
+} from "@/shared/ui/table";
 import { canInvite, canRevoke, ROLE_LABEL } from "./permissions";
 
 /** A refusal that means the page is out of date: the organization (role) is asked again. */
@@ -216,12 +228,12 @@ function InvitationsTable({
   }
   return (
     <Table aria-labelledby="invitations-heading">
-      <TableHeader>
+      <TableHeader className={HEADER_FROM_MD}>
         <TableRow>
           <TableHead>E-mail</TableHead>
-          <TableHead>Role</TableHead>
-          <TableHead>Status</TableHead>
-          <TableHead>Expires</TableHead>
+          <TableHead className={FROM_MD}>Role</TableHead>
+          <TableHead className={FROM_MD}>Status</TableHead>
+          <TableHead className={FROM_MD}>Expires</TableHead>
           <TableHead>
             <span className="sr-only">Actions</span>
           </TableHead>
@@ -230,11 +242,20 @@ function InvitationsTable({
       <TableBody>
         {state.data.map((invitation) => (
           <TableRow key={invitation.id}>
-            <TableCell>{invitation.email}</TableCell>
-            <TableCell>{ROLE_LABEL[invitation.role]}</TableCell>
+            <TableCell className={MAIN_CELL}>
+              {invitation.email}
+              <TableMeta
+                values={[
+                  ROLE_LABEL[invitation.role],
+                  STATUS_LABEL[invitation.status],
+                  expires.format(new Date(invitation.expires_at)),
+                ]}
+              />
+            </TableCell>
+            <TableCell className={FROM_MD}>{ROLE_LABEL[invitation.role]}</TableCell>
             {/* The server's status (by its clock), not a comparison with this computer's. */}
-            <TableCell>{STATUS_LABEL[invitation.status]}</TableCell>
-            <TableCell className="font-data">
+            <TableCell className={FROM_MD}>{STATUS_LABEL[invitation.status]}</TableCell>
+            <TableCell className={cn("font-data", FROM_MD)}>
               {expires.format(new Date(invitation.expires_at))}
             </TableCell>
             <TableCell className="text-right">
