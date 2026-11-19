@@ -25,7 +25,8 @@ const NETWORK_MESSAGE =
   "Direct network calls are forbidden: use the generated hooks from api-client (ADR-0006).";
 
 export default defineConfig([
-  globalIgnores(["dist"]),
+  // Playwright writes its report and traces here (e2e).
+  globalIgnores(["dist", "playwright-report", "test-results"]),
   {
     files: ["**/*.{ts,tsx}"],
     extends: [
