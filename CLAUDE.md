@@ -65,6 +65,12 @@ docs/journal/   AI-assisted development log, one file per entry (docs/journal.md
 - Frontend tests: `pnpm --filter web test`
 - Frontend lint/types: `pnpm --filter web lint && pnpm --filter web typecheck`
 - All TS checks at once (same as CI): `pnpm turbo run lint typecheck test`
+- E2E smoke (Playwright, `apps/web/e2e`): `docker compose up -d postgres`, migrations, stop the
+  dev API (port 8000 must be free), then `pnpm --filter web e2e`. Playwright builds the app,
+  starts `benchpress serve` and `vite preview` (port 4173) itself and makes a new owner per run
+  with `create-owner` (local runs leave E2E organizations in the dev DB). First time:
+  `pnpm --filter web exec playwright install chromium`. Failure traces in
+  `apps/web/test-results/` hold the generated password in plain text.
 - Regenerate API client after any API change: `pnpm --filter api-client generate`, commit
   `packages/api-client` together with the API change (CI job `contract` fails otherwise).
 - All Python commands run from the repo root (uv workspace); `apps/api` is a workspace member.
