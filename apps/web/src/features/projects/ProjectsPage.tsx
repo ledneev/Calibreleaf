@@ -36,9 +36,22 @@ import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { blockOpeningWhile } from "@/shared/ui/menu-trigger";
 import { Spinner } from "@/shared/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
+import {
+  FROM_MD,
+  HEADER_FROM_MD,
+  MAIN_CELL,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableMeta,
+  TableRow,
+} from "@/shared/ui/table";
 import { canModifyProject } from "./permissions";
 import { ProjectDialog, type ProjectNameLimits } from "./ProjectDialog";
+import { cn } from "@/shared/lib/cn";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 /** The server refused because what the page showed is out of date (the project, the role). */
 const STALE_CODES = new Set(["forbidden", "not_found"]);
@@ -106,7 +119,7 @@ export function ProjectsPage() {
   const nameMatches = deleting !== null && normalizedText(confirmName) === deleting.name;
 
   return (
-    <section aria-labelledby="page-heading" className="flex flex-col gap-4 p-6">
+    <section aria-labelledby="page-heading" className={cn("flex flex-col gap-4", PAGE_PADDING)}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-col gap-1">
           <p className="overline-label text-muted-foreground">{org.name}</p>
@@ -270,11 +283,11 @@ function ProjectsTable({
   }
   return (
     <Table aria-labelledby="page-heading">
-      <TableHeader>
+      <TableHeader className={HEADER_FROM_MD}>
         <TableRow>
           <TableHead>Name</TableHead>
-          <TableHead>Description</TableHead>
-          <TableHead>Created</TableHead>
+          <TableHead className={FROM_MD}>Description</TableHead>
+          <TableHead className={FROM_MD}>Created</TableHead>
           <TableHead>
             <span className="sr-only">Actions</span>
           </TableHead>
@@ -283,16 +296,24 @@ function ProjectsTable({
       <TableBody>
         {state.data.map((project) => (
           <TableRow key={project.id}>
-            <TableCell className="font-medium">
+            <TableCell className={cn("font-medium", MAIN_CELL)}>
               <Link
                 to={project.id}
                 className="text-primary-text underline-offset-2 hover:underline"
               >
                 {project.name}
               </Link>
+              <TableMeta
+                values={[
+                  ...(project.description ? [project.description] : []),
+                  `Created ${created.format(new Date(project.created_at))}`,
+                ]}
+              />
             </TableCell>
-            <TableCell className="text-muted-foreground">{project.description}</TableCell>
-            <TableCell className="font-data">
+            <TableCell className={cn("text-muted-foreground", FROM_MD)}>
+              {project.description}
+            </TableCell>
+            <TableCell className={cn("font-data", FROM_MD)}>
               {created.format(new Date(project.created_at))}
             </TableCell>
             <TableCell className="text-right">

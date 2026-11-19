@@ -82,3 +82,33 @@ export function SortableHead({ children, sort, onSort, className }: SortableHead
     </TableHead>
   );
 }
+
+/*
+ * Tables on small screens (mobile design 3a, 3e): one row per record. Below md only the main
+ * cell and the actions show; the other columns' values sit in a meta line under the main
+ * value. From md the columns and the header appear. Same markup, breakpoint classes only.
+ */
+
+/** A column shown from md. Its value must also be in the row's `TableMeta`. */
+export const FROM_MD = "hidden md:table-cell";
+
+/** The header of such a table: hidden below md for the eye, still read by screen readers. */
+export const HEADER_FROM_MD = "max-md:sr-only";
+
+/** The main cell's text: long e-mails and names wrap instead of widening the page. */
+export const MAIN_CELL = "wrap-anywhere";
+
+/**
+ * The values of the columns hidden below md, under the main value, joined with " · ". One text
+ * node, so a query for one value finds the cell, not this line as well.
+ */
+export function TableMeta({ values }: { values: readonly string[] }) {
+  return (
+    <div
+      data-slot="table-meta"
+      className="text-caption font-normal text-muted-foreground md:hidden"
+    >
+      {values.join(" · ")}
+    </div>
+  );
+}

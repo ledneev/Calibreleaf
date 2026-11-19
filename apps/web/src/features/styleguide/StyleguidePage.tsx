@@ -3,7 +3,7 @@ import { SegmentedControl } from "@/shared/ui/segmented-control";
 import { Buttons, FormControls, Inputs } from "./Controls";
 import { Alerts, Cards, DataElements, Tables } from "./DataDisplay";
 import { ColorTokens, ContrastPairs, ShapeAndDepth, TypeScale } from "./Foundations";
-import { Dialogs, Menus } from "./Overlays";
+import { Dialogs, Menus, Sheets } from "./Overlays";
 
 const THEMES = [
   { value: "system", label: "System" },
@@ -42,6 +42,7 @@ export function StyleguidePage() {
         <Tables />
         <Menus />
         <Dialogs />
+        <Sheets />
       </main>
     </div>
   );

@@ -2,7 +2,7 @@ import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/shared/lib/cn";
 import { Button } from "./button";
-import { dialogPanelClass, overlayClass } from "./dialog-styles";
+import { dialogPanelClass, footerClass, overlayClass } from "./dialog-styles";
 
 export const AlertDialog = AlertDialogPrimitive.Root;
 export const AlertDialogTrigger = AlertDialogPrimitive.Trigger;
@@ -49,7 +49,7 @@ export function AlertDialogContent({
 }
 
 export function AlertDialogFooter({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cn("flex items-center justify-end gap-2", className)} {...props} />;
+  return <div className={cn(footerClass, className)} {...props} />;
 }
 
 export function AlertDialogCancel({

@@ -117,6 +117,10 @@ describe("the projects list", () => {
     expect(within(rows[1] as HTMLElement).getByText("Alpha")).toBeInTheDocument();
     expect(within(rows[1] as HTMLElement).getByText("Support answers")).toBeInTheDocument();
     expect(within(rows[1] as HTMLElement).getByText("Nov 1, 2026")).toBeInTheDocument();
+    // Below md the columns hide and their values sit under the name (mobile design 3e).
+    expect(
+      within(rows[1] as HTMLElement).getByText("Support answers · Created Nov 1, 2026"),
+    ).toBeInTheDocument();
   });
 
   test("empty", async () => {

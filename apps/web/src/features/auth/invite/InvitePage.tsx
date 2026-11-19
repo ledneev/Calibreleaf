@@ -10,7 +10,7 @@ import {
   useGetSession,
   useLogin,
 } from "api-client";
-import { type ReactNode, type SyntheticEvent, useEffect, useReducer, useState } from "react";
+import { type SyntheticEvent, useEffect, useReducer, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { errorMessage, MESSAGES, WEAK_PASSWORD_MESSAGES } from "@/shared/api/errors";
 import { tokenFromHash } from "@/shared/auth/invite-link";
@@ -24,6 +24,7 @@ import { Input } from "@/shared/ui/input";
 import { SegmentedControl } from "@/shared/ui/segmented-control";
 import { Spinner } from "@/shared/ui/spinner";
 import { adoptSession } from "../adopt-session";
+import { AuthFrame } from "../AuthFrame";
 import { useSignOut } from "../use-sign-out";
 import { useInvitationPreview } from "./use-invitation-preview";
 
@@ -80,14 +81,14 @@ function InvitationByToken({ token }: { token: string | null }) {
   if (state.status === "loading") return <PageLoading />;
   if (state.status === "error") {
     return (
-      <Page title="Invitation">
+      <AuthFrame title="Invitation">
         <Alert variant="destructive">
           <span>{errorMessage(state.error)}</span>
           <Button variant="secondary" size="sm" onClick={retry}>
             Try again
           </Button>
         </Alert>
-      </Page>
+      </AuthFrame>
     );
   }
   return <Invitation token={token} preview={state.preview} onInvalid={markInvalid} />;
@@ -230,7 +231,7 @@ function Invitation({
 
   if (session.data !== undefined) {
     return (
-      <Page title={`Join ${preview.organization.name}`}>
+      <AuthFrame title={`Join ${preview.organization.name}`}>
         {intro}
         <p>
           Signed in as <span className="font-medium">{session.data.user.email}</span>.
@@ -247,7 +248,7 @@ function Invitation({
             Sign out to use another account
           </Button>
         </div>
-      </Page>
+      </AuthFrame>
     );
   }
 
@@ -256,7 +257,7 @@ function Invitation({
     if (session.isPending || sessionError instanceof IdentityChanged) return <PageLoading />;
     // Not a guest, only not known: no form that would create an account (plan review M4).
     return (
-      <Page title={`Join ${preview.organization.name}`}>
+      <AuthFrame title={`Join ${preview.organization.name}`}>
         <Alert variant="destructive">
           <span>{errorMessage(sessionError)}</span>
           <Button
@@ -269,14 +270,15 @@ function Invitation({
             Try again
           </Button>
         </Alert>
-      </Page>
+      </AuthFrame>
     );
   }
 
   return (
-    <Page title={`Join ${preview.organization.name}`}>
+    <AuthFrame title={`Join ${preview.organization.name}`}>
       {intro}
       <SegmentedControl
+        stretch
         label="How to join"
         options={WAYS}
         value={way}
@@ -329,33 +331,27 @@ function Invitation({
           {way === "new" ? "Create account and join" : "Sign in and accept"}
         </Button>
       </form>
-    </Page>
-  );
-}
-
-function Page({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <main className="mx-auto flex max-w-sm flex-col gap-4 p-6">
-      <h1 className="font-heading text-headline">{title}</h1>
-      {children}
-    </main>
+    </AuthFrame>
   );
 }
 
 function InvalidInvitation() {
   return (
-    <Page title="Invitation not available">
+    <AuthFrame title="Invitation not available">
       <p className="text-muted-foreground">{MESSAGES.invitation_invalid}</p>
       <Link to={SIGN_IN_PATH} className="self-start text-primary-text underline underline-offset-2">
         Go to sign in
       </Link>
-    </Page>
+    </AuthFrame>
   );
 }
 
 function PageLoading() {
   return (
-    <main aria-busy="true" className="flex items-center gap-2 p-6 text-label text-muted-foreground">
+    <main
+      aria-busy="true"
+      className="flex items-center gap-2 px-6 pt-10 text-label text-muted-foreground"
+    >
       <Spinner />
       <span>Loading…</span>
     </main>

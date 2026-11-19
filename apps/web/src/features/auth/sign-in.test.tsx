@@ -26,6 +26,7 @@ import {
   sessionEndpoint,
   sessionOf,
   settle,
+  accountTrigger,
   signOutFromMenu,
   status,
   unauthenticated,
@@ -439,7 +440,7 @@ describe("sign-out", () => {
     const logout = logoutEndpoint([unauthenticated]);
     const events = recordEvents();
     const { address, navigations, queryClient } = renderRoutes("/", routes);
-    await screen.findByRole("button", { name: /^Account: / });
+    await accountTrigger();
     await act(async () => {
       await listSessions();
       await revokeSession(own);

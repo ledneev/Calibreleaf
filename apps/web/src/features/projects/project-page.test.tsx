@@ -96,6 +96,12 @@ describe("the project page", () => {
     expect(mine.getByText("120")).toBeInTheDocument();
     expect(mine.getByText("2")).toBeInTheDocument();
     expect(await mine.findByText(USER_A.email)).toBeInTheDocument();
+    // Below md the columns hide and their values sit under the name (mobile design 3e).
+    expect(
+      mine.getByText((text) =>
+        text.startsWith(`120 rows · 2 columns · Added by ${USER_A.email} · Created `),
+      ),
+    ).toBeInTheDocument();
     // An author who left (or whose account is gone) is not shown as an id.
     expect(within(rows[2] as HTMLElement).getByText("Former member")).toBeInTheDocument();
   });

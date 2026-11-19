@@ -9,6 +9,8 @@ type SegmentedControlProps<T extends string> = {
   options: readonly Option<T>[];
   value: T;
   onValueChange: (value: T) => void;
+  /** Fills the width of its container, the options sharing it equally (a choice of form). */
+  stretch?: boolean;
   className?: string;
 };
 
@@ -22,6 +24,7 @@ export function SegmentedControl<T extends string>({
   options,
   value,
   onValueChange,
+  stretch = false,
   className,
 }: SegmentedControlProps<T>) {
   return (
@@ -34,7 +37,8 @@ export function SegmentedControl<T extends string>({
         if (option) onValueChange(option.value);
       }}
       className={cn(
-        "inline-flex gap-0.5 rounded-sm border border-border bg-background p-0.5",
+        "gap-0.5 rounded-sm border border-border bg-background p-0.5",
+        stretch ? "flex w-full" : "inline-flex",
         className,
       )}
     >
@@ -43,7 +47,8 @@ export function SegmentedControl<T extends string>({
           key={option.value}
           value={option.value}
           className={cn(
-            "h-6 cursor-pointer rounded-sm px-2.5 text-label font-medium text-muted-foreground",
+            "h-11 cursor-pointer rounded-sm px-2.5 lg:h-6 text-label font-medium text-muted-foreground",
+            stretch && "min-w-0 flex-1",
             "data-[state=on]:bg-foreground data-[state=on]:text-background",
             "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
           )}

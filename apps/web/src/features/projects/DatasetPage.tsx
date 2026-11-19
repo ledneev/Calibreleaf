@@ -29,6 +29,8 @@ import { closeUnlessBusy } from "@/shared/ui/close-guard";
 import { Spinner } from "@/shared/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
 import { canModifyProject } from "./permissions";
+import { cn } from "@/shared/lib/cn";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 /** Rows per page; the API allows up to 100. */
 export const PAGE_SIZE = 50;
@@ -82,7 +84,7 @@ function Dataset({ projectId, datasetId }: { projectId: string; datasetId: strin
     }
     if (error instanceof IdentityChanged) return <Loading />;
     return (
-      <div className="p-6">
+      <div className={PAGE_PADDING}>
         <Alert variant="destructive">
           <span>{errorMessage(error)}</span>
           <Button
@@ -136,7 +138,10 @@ function Dataset({ projectId, datasetId }: { projectId: string; datasetId: strin
 
   const last = Math.min(offset + items.length, dataset.row_count);
   return (
-    <section aria-labelledby="page-heading" className="flex min-w-0 flex-col gap-4 p-6">
+    <section
+      aria-labelledby="page-heading"
+      className={cn("flex min-w-0 flex-col gap-4", PAGE_PADDING)}
+    >
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-col gap-1">
           <Link
@@ -167,7 +172,14 @@ function Dataset({ projectId, datasetId }: { projectId: string; datasetId: strin
         )}
       </div>
 
-      <div className="overflow-x-auto">
+      {/* Columns are the user's own data and can be many: this table alone scrolls sideways,
+          the page does not (mobile design 3a). Focusable so the keyboard can scroll it. */}
+      <div
+        role="region"
+        aria-label="Rows preview, scrolls sideways"
+        tabIndex={0}
+        className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
         <Table aria-labelledby="page-heading">
           <TableHeader>
             <TableRow>
@@ -270,7 +282,10 @@ function Value({ value }: { value: string | number | boolean | null | undefined 
 
 function Loading() {
   return (
-    <div aria-busy="true" className="flex items-center gap-2 p-6 text-label text-muted-foreground">
+    <div
+      aria-busy="true"
+      className={cn("flex items-center gap-2 text-label text-muted-foreground", PAGE_PADDING)}
+    >
       <Spinner />
       <span>Loading…</span>
     </div>

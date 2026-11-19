@@ -35,7 +35,7 @@ export function DropdownMenuItem({ className, destructive = false, ...props }: I
   return (
     <MenuPrimitive.Item
       className={cn(
-        "cursor-pointer rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-muted",
+        "flex min-h-11 cursor-pointer items-center rounded-sm px-2 py-1.5 outline-none lg:min-h-8 select-none data-highlighted:bg-muted",
         "data-disabled:cursor-default data-disabled:text-muted-foreground",
         destructive && "text-destructive",
         className,
@@ -72,7 +72,7 @@ export function DropdownMenuRadioItem({
   return (
     <MenuPrimitive.RadioItem
       className={cn(
-        "flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-muted",
+        "flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 outline-none lg:min-h-8 select-none data-highlighted:bg-muted",
         "data-disabled:cursor-default data-disabled:text-muted-foreground",
         className,
       )}

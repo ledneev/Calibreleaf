@@ -9,6 +9,8 @@ import { OrgContext } from "@/shared/org/org-context";
 import { Alert } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
+import { cn } from "@/shared/lib/cn";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 /**
  * Layout route over every page of `/orgs/:orgId` (decision Р-2b-2). The organization and the
@@ -62,7 +64,7 @@ function Membership({ orgId }: { orgId: string }) {
   }
   if (org.isPending) return <OrgLoading />;
   return (
-    <div className="p-6">
+    <div className={PAGE_PADDING}>
       <Alert variant="destructive">
         <span>{errorMessage(error)}</span>
         <Button
@@ -81,7 +83,10 @@ function Membership({ orgId }: { orgId: string }) {
 
 function OrgLoading() {
   return (
-    <div aria-busy="true" className="flex items-center gap-2 p-6 text-label text-muted-foreground">
+    <div
+      aria-busy="true"
+      className={cn("flex items-center gap-2 text-label text-muted-foreground", PAGE_PADDING)}
+    >
       <Spinner />
       <span>Loading…</span>
     </div>

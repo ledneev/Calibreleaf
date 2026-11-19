@@ -1,3 +1,4 @@
+import { cn } from "@/shared/lib/cn";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   getListSessionsQueryKey,
@@ -23,7 +24,17 @@ import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { closeUnlessBusy } from "@/shared/ui/close-guard";
 import { Spinner } from "@/shared/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
+import {
+  FROM_MD,
+  HEADER_FROM_MD,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableMeta,
+  TableRow,
+} from "@/shared/ui/table";
 
 const when = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 
@@ -212,13 +223,13 @@ function SessionsTable({
     return <p className="text-muted-foreground">No active sessions.</p>;
   }
   return (
-    <Table aria-labelledby="sessions-heading" className="table-fixed">
-      <TableHeader>
+    <Table aria-labelledby="sessions-heading" className="md:table-fixed">
+      <TableHeader className={HEADER_FROM_MD}>
         <TableRow>
-          <TableHead className="w-2/5">Device</TableHead>
-          <TableHead>Address</TableHead>
-          <TableHead>Signed in</TableHead>
-          <TableHead>Last active</TableHead>
+          <TableHead className="md:w-2/5">Device</TableHead>
+          <TableHead className={FROM_MD}>Address</TableHead>
+          <TableHead className={FROM_MD}>Signed in</TableHead>
+          <TableHead className={FROM_MD}>Last active</TableHead>
           <TableHead>
             <span className="sr-only">Actions</span>
           </TableHead>
@@ -227,7 +238,9 @@ function SessionsTable({
       <TableBody>
         {sessions.map((session) => (
           <TableRow key={session.id}>
-            <TableCell>
+            {/* Below md the layout is auto: the device takes all the room the button leaves
+                (w-full) and still truncates (max-w-0). From md the layout is fixed. */}
+            <TableCell className="max-md:w-full max-md:max-w-0">
               <div className="flex min-w-0 items-center gap-2">
                 {/* Sent by the client: text only, cut to one line, the whole of it in the title. */}
                 <span
@@ -239,10 +252,21 @@ function SessionsTable({
                 </span>
                 {session.current && <Badge>This device</Badge>}
               </div>
+              <TableMeta
+                values={[
+                  session.ip ?? "Unknown",
+                  `Signed in ${when.format(new Date(session.created_at))}`,
+                  `Last active ${when.format(new Date(session.last_seen_at))}`,
+                ]}
+              />
             </TableCell>
-            <TableCell className="truncate font-data">{session.ip ?? "Unknown"}</TableCell>
-            <TableCell className="font-data">{when.format(new Date(session.created_at))}</TableCell>
-            <TableCell className="font-data">
+            <TableCell className={cn("truncate font-data", FROM_MD)}>
+              {session.ip ?? "Unknown"}
+            </TableCell>
+            <TableCell className={cn("font-data", FROM_MD)}>
+              {when.format(new Date(session.created_at))}
+            </TableCell>
+            <TableCell className={cn("font-data", FROM_MD)}>
               {when.format(new Date(session.last_seen_at))}
             </TableCell>
             <TableCell className="text-right">

@@ -1,6 +1,8 @@
 import { useGetSession } from "api-client";
 import { Navigate } from "react-router";
 import { Spinner } from "@/shared/ui/spinner";
+import { cn } from "@/shared/lib/cn";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 /**
  * `/`: the first organization of the session (the API lists them by name), or an empty state.
@@ -19,7 +21,7 @@ export function OrgIndex() {
     return (
       <div
         aria-busy="true"
-        className="flex items-center gap-2 p-6 text-label text-muted-foreground"
+        className={cn("flex items-center gap-2 text-label text-muted-foreground", PAGE_PADDING)}
       >
         <Spinner />
         <span>Loading…</span>
@@ -29,7 +31,10 @@ export function OrgIndex() {
   const [first] = session.data.organizations;
   if (first !== undefined) return <Navigate to={`/orgs/${first.id}/projects`} replace />;
   return (
-    <section aria-labelledby="no-orgs-heading" className="flex max-w-170 flex-col gap-3 p-6">
+    <section
+      aria-labelledby="no-orgs-heading"
+      className={cn("flex max-w-170 flex-col gap-3", PAGE_PADDING)}
+    >
       <h1 id="no-orgs-heading" className="text-title">
         No organizations yet
       </h1>

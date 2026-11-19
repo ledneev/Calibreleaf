@@ -7,6 +7,8 @@ import { Spinner } from "@/shared/ui/spinner";
 import { ReauthDialog } from "./ReauthDialog";
 import { signInTarget } from "./routes";
 import { useSessionEnd } from "./use-session-end";
+import { cn } from "@/shared/lib/cn";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 /**
  * Layout route over every page that needs a session; the only place that sends the user to
@@ -58,7 +60,10 @@ export function RequireSession() {
 
 function SessionLoading() {
   return (
-    <main aria-busy="true" className="flex items-center gap-2 p-6 text-label text-muted-foreground">
+    <main
+      aria-busy="true"
+      className={cn("flex items-center gap-2 text-label text-muted-foreground", PAGE_PADDING)}
+    >
       <Spinner />
       <span>Loading…</span>
     </main>
@@ -67,7 +72,7 @@ function SessionLoading() {
 
 function SessionError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <main className="p-6">
+    <main className={PAGE_PADDING}>
       <Alert variant="destructive">
         <span>{message}</span>
         <Button variant="secondary" size="sm" onClick={onRetry}>

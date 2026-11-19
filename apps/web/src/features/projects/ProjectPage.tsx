@@ -21,8 +21,21 @@ import { useOrg } from "@/shared/org/org-context";
 import { Alert } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
+import {
+  FROM_MD,
+  HEADER_FROM_MD,
+  MAIN_CELL,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableMeta,
+  TableRow,
+} from "@/shared/ui/table";
 import { UploadDatasetDialog, type UploadLimits } from "./UploadDatasetDialog";
+import { cn } from "@/shared/lib/cn";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 const created = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
@@ -49,14 +62,14 @@ function Project({ projectId }: { projectId: string }) {
   if (project.data === undefined) {
     if (sessionGone) return <Spinner />;
     return (
-      <div className="p-6">
+      <div className={PAGE_PADDING}>
         <Loaded state={project} />
       </div>
     );
   }
   if (project.data.id !== projectId) return <NotFoundPage kind="project" />;
   return (
-    <section aria-labelledby="page-heading" className="flex flex-col gap-4 p-6">
+    <section aria-labelledby="page-heading" className={cn("flex flex-col gap-4", PAGE_PADDING)}>
       <div className="flex flex-col gap-1">
         <Link
           to={`/orgs/${org.id}/projects`}
@@ -124,30 +137,38 @@ function Datasets({ orgId, projectId }: { orgId: string; projectId: string }) {
         </p>
       ) : (
         <Table aria-labelledby="datasets-heading">
-          <TableHeader>
+          <TableHeader className={HEADER_FROM_MD}>
             <TableRow>
               <TableHead>Name</TableHead>
-              <TableHead>Rows</TableHead>
-              <TableHead>Columns</TableHead>
-              <TableHead>Added by</TableHead>
-              <TableHead>Created</TableHead>
+              <TableHead className={FROM_MD}>Rows</TableHead>
+              <TableHead className={FROM_MD}>Columns</TableHead>
+              <TableHead className={FROM_MD}>Added by</TableHead>
+              <TableHead className={FROM_MD}>Created</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {datasets.data.map((dataset) => (
               <TableRow key={dataset.id}>
-                <TableCell className="font-medium">
+                <TableCell className={cn("font-medium", MAIN_CELL)}>
                   <Link
                     to={`datasets/${dataset.id}`}
                     className="text-primary-text underline-offset-2 hover:underline"
                   >
                     {dataset.name}
                   </Link>
+                  <TableMeta
+                    values={[
+                      `${String(dataset.row_count)} rows`,
+                      `${String(dataset.columns.length)} columns`,
+                      `Added by ${author(dataset.created_by)}`,
+                      `Created ${created.format(new Date(dataset.created_at))}`,
+                    ]}
+                  />
                 </TableCell>
-                <TableCell className="font-data">{dataset.row_count}</TableCell>
-                <TableCell className="font-data">{dataset.columns.length}</TableCell>
-                <TableCell>{author(dataset.created_by)}</TableCell>
-                <TableCell className="font-data">
+                <TableCell className={cn("font-data", FROM_MD)}>{dataset.row_count}</TableCell>
+                <TableCell className={cn("font-data", FROM_MD)}>{dataset.columns.length}</TableCell>
+                <TableCell className={FROM_MD}>{author(dataset.created_by)}</TableCell>
+                <TableCell className={cn("font-data", FROM_MD)}>
                   {created.format(new Date(dataset.created_at))}
                 </TableCell>
               </TableRow>

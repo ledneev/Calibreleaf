@@ -1,5 +1,5 @@
 import { focusManager, type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   getGetLimitsUrl,
@@ -133,8 +133,18 @@ export async function settle(): Promise<void> {
 }
 
 /** Signs out the way a user does: the account menu at the foot of the sidebar, then Sign out. */
+/**
+ * The account menu's trigger in the sidebar. The shell also mounts one in the top bar (below
+ * lg); CSS shows one of them, jsdom applies no CSS and sees both.
+ */
+export async function accountTrigger(): Promise<HTMLElement> {
+  return within(await screen.findByRole("complementary")).findByRole("button", {
+    name: /^Account: /,
+  });
+}
+
 export async function signOutFromMenu(): Promise<void> {
-  await userEvent.click(await screen.findByRole("button", { name: /^Account: / }));
+  await userEvent.click(await accountTrigger());
   await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
 }
 

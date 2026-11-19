@@ -1,5 +1,5 @@
 import { isValidElement, type ComponentType } from "react";
-import { matchRoutes, type RouteObject } from "react-router";
+import { matchRoutes, Navigate, type RouteObject } from "react-router";
 import { RequireSession } from "@/features/auth/RequireSession";
 import { isPublicPath, isSignInPath, PUBLIC_ROUTES } from "@/features/auth/routes";
 import { SignInPage } from "@/features/auth/SignInPage";
@@ -32,6 +32,10 @@ interface Page {
   layout: boolean;
   guarded: boolean;
   member: boolean;
+  /** The route redirects (`element: <Navigate>`) instead of rendering a page. */
+  redirect: boolean;
+  /** `handle.title`: the page's name in the top bar below lg. */
+  title: unknown;
 }
 
 /** The route renders this component, as `Component` or as `element`. */
@@ -73,6 +77,8 @@ function pages(tree: RouteObject[], prefix = "", ancestors: RouteObject[] = []):
       layout,
       guarded: chain.some((r) => renders(r, RequireSession)),
       member: chain.some((r) => renders(r, RequireMembership)),
+      redirect: isValidElement(route.element) && route.element.type === Navigate,
+      title: (route.handle as { title?: unknown } | undefined)?.title,
     });
     if (route.children !== undefined && route.children.length > 0) {
       const own = route.path === undefined ? [] : [entry(true)];
@@ -137,6 +143,22 @@ describe("pages of an organization", () => {
 
   test("the organization's index is checked as a leaf", () => {
     expect(PAGES.map((page) => page.name)).toContain("/orgs/:orgId (index)");
+  });
+});
+
+describe("the top bar's title", () => {
+  // Every signed-in page names itself for the top bar below lg (features/shell). The index of an
+  // organization only redirects to its projects.
+  const titled = PAGES.filter((page) => page.guarded && !page.layout && !page.redirect);
+
+  test("the redirecting index is the only signed-in leaf left out", () => {
+    expect(
+      PAGES.filter((page) => page.guarded && !page.layout && page.redirect).map((p) => p.name),
+    ).toEqual(["/orgs/:orgId (index)"]);
+  });
+
+  test.each(titled.map((page) => [page.name, page] as const))("%s has a title", (_name, page) => {
+    expect(page.title).toEqual(expect.any(String));
   });
 });
 

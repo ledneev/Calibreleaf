@@ -94,6 +94,14 @@ export function FormControls() {
           max={100}
           format={(v) => `${String(v)}%`}
         />
+        <SegmentedControl
+          stretch
+          label="Prompt, stretched"
+          options={PROMPTS}
+          value={prompt}
+          onValueChange={setPrompt}
+          className="max-w-80"
+        />
         <Checkbox
           label="Hide below threshold"
           checked={hide}

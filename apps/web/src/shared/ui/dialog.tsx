@@ -1,7 +1,7 @@
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/shared/lib/cn";
-import { dialogPanelClass, overlayClass } from "./dialog-styles";
+import { dialogPanelClass, footerClass, overlayClass, stackedPanelClass } from "./dialog-styles";
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -12,6 +12,8 @@ type DialogContentProps = Omit<ComponentProps<typeof DialogPrimitive.Content>, "
   title: ReactNode;
   /** Required: describes what happens (aria-describedby). */
   description: ReactNode;
+  /** Opens over another dialog: sits 28 px lower so the one behind stays visible. */
+  stacked?: boolean;
 };
 
 /**
@@ -21,6 +23,7 @@ type DialogContentProps = Omit<ComponentProps<typeof DialogPrimitive.Content>, "
 export function DialogContent({
   title,
   description,
+  stacked = false,
   className,
   children,
   ...props
@@ -28,7 +31,10 @@ export function DialogContent({
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className={overlayClass} />
-      <DialogPrimitive.Content className={cn(dialogPanelClass, "max-w-105", className)} {...props}>
+      <DialogPrimitive.Content
+        className={cn(dialogPanelClass, "max-w-105", stacked && stackedPanelClass, className)}
+        {...props}
+      >
         <div className="flex items-start justify-between gap-4">
           <div className="flex flex-col gap-1">
             <DialogPrimitive.Title className="text-title font-semibold">
@@ -40,7 +46,7 @@ export function DialogContent({
           </div>
           <DialogPrimitive.Close
             aria-label="Close"
-            className="-mt-1 -mr-2 flex size-8 flex-none cursor-pointer items-center justify-center rounded-sm text-title text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+            className="-mt-2 -mr-3 flex size-11 flex-none cursor-pointer items-center justify-center rounded-sm text-title text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring lg:-mt-1 lg:-mr-2 lg:size-8"
           >
             <span aria-hidden="true">×</span>
           </DialogPrimitive.Close>
@@ -51,9 +57,7 @@ export function DialogContent({
   );
 }
 
-/** Footer row: an optional note on the left, actions on the right. */
+/** The actions: stacked full width below md (primary on top), a right-aligned row from md. */
 export function DialogFooter({ className, ...props }: ComponentProps<"div">) {
-  return (
-    <div className={cn("flex flex-wrap items-center justify-end gap-2", className)} {...props} />
-  );
+  return <div className={cn(footerClass, className)} {...props} />;
 }

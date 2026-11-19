@@ -54,34 +54,51 @@ export function appRoutes(children: RouteObject[]): RouteObject[] {
  * The signed-in pages. The shell (features/shell) gets the controls of other features as props,
  * so features never import each other (decision Р-2b-5). Pages outside an organization (/,
  * /account, any unknown address) and the pages of one organization each sit in their own shell
- * route; RequireMembership guards everything under /orgs/:orgId (Р-2b-2).
+ * route; RequireMembership guards everything under /orgs/:orgId (Р-2b-2). Each page names itself
+ * in `handle.title` for the top bar below lg.
  */
 const signedInPages: RouteObject[] = [
   {
     element: (
-      <AppShell variant="reduced" switcher={<OrgSwitcher />} accountMenu={<AccountMenu />} />
+      <AppShell
+        variant="reduced"
+        switcher={<OrgSwitcher />}
+        accountMenu={<AccountMenu />}
+        accountAvatar={<AccountMenu variant="avatar" />}
+      />
     ),
     ErrorBoundary: RouteError,
     children: [
-      { path: "/", Component: OrgIndex },
-      { path: "/account", Component: AccountPage },
+      { path: "/", Component: OrgIndex, handle: { title: "Organizations" } },
+      { path: "/account", Component: AccountPage, handle: { title: "Account" } },
       // Under the session guard: a guest goes to sign-in with next, a member sees not found.
-      { path: "*", element: <NotFoundPage /> },
+      { path: "*", element: <NotFoundPage />, handle: { title: "Not found" } },
     ],
   },
   {
     path: "/orgs/:orgId",
-    element: <AppShell variant="full" switcher={<OrgSwitcher />} accountMenu={<AccountMenu />} />,
+    element: (
+      <AppShell
+        variant="full"
+        switcher={<OrgSwitcher />}
+        accountMenu={<AccountMenu />}
+        accountAvatar={<AccountMenu variant="avatar" />}
+      />
+    ),
     ErrorBoundary: RouteError,
     children: [
       {
         Component: RequireMembership,
         children: [
           { index: true, element: <Navigate to="projects" replace /> },
-          { path: "projects", Component: ProjectsPage },
-          { path: "projects/:projectId", Component: ProjectPage },
-          { path: "projects/:projectId/datasets/:datasetId", Component: DatasetPage },
-          { path: "members", Component: MembersPage },
+          { path: "projects", Component: ProjectsPage, handle: { title: "Projects" } },
+          { path: "projects/:projectId", Component: ProjectPage, handle: { title: "Project" } },
+          {
+            path: "projects/:projectId/datasets/:datasetId",
+            Component: DatasetPage,
+            handle: { title: "Dataset" },
+          },
+          { path: "members", Component: MembersPage, handle: { title: "Members" } },
         ],
       },
     ],
