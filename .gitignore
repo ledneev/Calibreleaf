@@ -31,3 +31,7 @@ CLAUDE.local.md
 .claude/reports/
 # Screenshots, snapshots and console logs of the browser MCP (.mcp.json --output-dir)
 .playwright-mcp/
+
+# Playwright (apps/web e2e): report and traces of a run
+playwright-report/
+test-results/

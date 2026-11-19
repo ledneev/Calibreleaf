@@ -101,3 +101,80 @@ jobs:
             echo "::error::packages/api-client is out of date. Run 'pnpm --filter api-client generate' and commit the result."
             exit 1
           fi
+
+  e2e:
+    name: E2E (Playwright smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # From the repository, after checkout: the same image and role init script
+      # (docker/postgres/init) that Testcontainers mounts. A service container would start
+      # before checkout and not see the script.
+      - name: Start Postgres
+        run: docker compose up -d --wait postgres
+
+      # pg_isready answers during the image's init phase too; a TCP login as the app role
+      # proves the roles exist. The same query asserts the role the API and the CLI use is no
+      # superuser and does not bypass RLS (ADR-0004).
+      - name: Wait for the app role and check it is subject to RLS
+        run: |
+          for attempt in $(seq 1 30); do
+            if row=$(docker compose exec -T -e PGPASSWORD=benchpress_app postgres \
+                psql -h 127.0.0.1 -U benchpress_app -d benchpress -tAc \
+                "select current_user, rolsuper, rolbypassrls from pg_roles where rolname = current_user" \
+                2>/dev/null); then
+              break
+            fi
+            sleep 1
+          done
+          echo "app role: ${row:-none}"
+          if [ "${row:-}" != "benchpress_app|f|f" ]; then
+            echo "::error::Expected benchpress_app|f|f, got '${row:-none}'"
+            exit 1
+          fi
+
+      # setup-uv publishes only exact version tags, no floating major tag.
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      # As the owner role (BENCHPRESS_MIGRATIONS_DATABASE_URL defaults to docker compose).
+      - name: Migrations
+        run: uv run alembic -c apps/api/alembic.ini upgrade head
+
+      # Version comes from the packageManager field in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The pinned Playwright's Chromium and its system libraries. No cache: Playwright
+      # advises against caching browsers (restoring takes about as long as downloading).
+      - name: Install Chromium
+        run: pnpm --filter web exec playwright install --with-deps chromium
+
+      # Playwright starts the API (benchpress serve) and the built app (vite preview);
+      # global setup makes the owner with create-owner and a random password.
+      - name: E2E smoke
+        run: pnpm --filter web e2e
+
+      # Only on failure. The trace holds the generated password and the invitation link in
+      # plain text (Playwright cannot mask them): throwaway data of this job's fresh database.
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 7
