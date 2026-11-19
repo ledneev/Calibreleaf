@@ -1,23 +1,23 @@
-# ADR-0001: React/TypeScript фронтенд и Python (FastAPI) бэкенд
+# ADR-0001: React/TypeScript frontend and Python (FastAPI) backend
 
-Статус: принято
-Дата: 2026-11-08
+Status: accepted
+Date: 2026-11-08
 
-## Контекст
-Продукт — платформа оценки LLM-фич. Нужны богатый UI (дашборды, таблицы сравнения),
-фоновые прогоны и работа с LLM-библиотеками и метриками. Автор уверенно владеет React
-и FastAPI.
+## Context
+The product is a platform for evaluating LLM features. It needs a rich UI (dashboards,
+comparison tables), background runs, and work with LLM libraries and metrics. The author is
+fluent in React and FastAPI.
 
-## Решение
-Фронтенд: React + Vite + TypeScript. Бэкенд: FastAPI (Python), воркеры тоже на Python.
+## Decision
+Frontend: React + Vite + TypeScript. Backend: FastAPI (Python); the workers are in Python too.
 
-## Рассмотрено
-- Один язык (TypeScript, Fastify): общие типы, проще для агента, быстрее MVP.
-  Отвергнуто: экосистема Python богаче для оценки качества, и профиль лучше ложится
-  на AI-ориентированные роли.
-- NestJS: больше «магии», сложнее ревьюить результат агента.
+## Considered
+- One language (TypeScript, Fastify): shared types, simpler for the agent, a faster MVP.
+  Rejected: the Python ecosystem is richer for quality evaluation, and the profile fits
+  AI-oriented roles better.
+- NestJS: more "magic", harder to review what the agent produces.
 
-## Последствия
-- Два набора инструментов в монорепо и в CI.
-- Общие типы заменяются кодогенерацией клиента из OpenAPI (см. ADR-0002).
-- Естественная граница для параллельной работы агентов: бэк и фронт по контракту.
+## Consequences
+- Two sets of tools in the monorepo and in CI.
+- Shared types are replaced by generating the client from OpenAPI (see ADR-0002).
+- A natural boundary for agents working in parallel: backend and frontend meet at the contract.
