@@ -2,6 +2,7 @@ import { useRouteError } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
 import { Alert } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 /**
  * `ErrorBoundary` of the route objects: an error thrown while rendering a page. Only a fixed
@@ -10,7 +11,7 @@ import { Button } from "@/shared/ui/button";
 export function RouteError() {
   const error = useRouteError();
   return (
-    <main className="p-6">
+    <main className={PAGE_PADDING}>
       <Alert variant="destructive">
         <span>{errorMessage(error)}</span>
         <Button

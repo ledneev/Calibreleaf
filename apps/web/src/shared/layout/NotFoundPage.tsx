@@ -1,5 +1,7 @@
 import { Link } from "react-router";
 import { MESSAGES } from "@/shared/api/errors";
+import { cn } from "@/shared/lib/cn";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 type Kind = "page" | "organization" | "project" | "dataset";
 
@@ -16,7 +18,10 @@ const TEXT: Record<Kind, string> = {
  */
 export function NotFoundPage({ kind = "page" }: { kind?: Kind }) {
   return (
-    <section aria-labelledby="not-found-heading" className="flex max-w-170 flex-col gap-3 p-6">
+    <section
+      aria-labelledby="not-found-heading"
+      className={cn("flex max-w-170 flex-col gap-3", PAGE_PADDING)}
+    >
       <h1 id="not-found-heading" className="text-title">
         Not found
       </h1>

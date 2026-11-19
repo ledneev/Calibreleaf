@@ -43,6 +43,8 @@ import { Spinner } from "@/shared/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
 import { InvitationsSection } from "./InvitationsSection";
 import { ROLE_LABEL, rowActions } from "./permissions";
+import { cn } from "@/shared/lib/cn";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 /** The server refused because what the page showed is out of date (Р-2b-13, I2, M2, M3). */
 const STALE_CODES = new Set(["forbidden", "not_found", "last_owner"]);
@@ -160,7 +162,7 @@ export function MembersPage() {
   };
 
   return (
-    <section aria-labelledby="members-heading" className="flex flex-col gap-4 p-6">
+    <section aria-labelledby="members-heading" className={cn("flex flex-col gap-4", PAGE_PADDING)}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1
           id="members-heading"

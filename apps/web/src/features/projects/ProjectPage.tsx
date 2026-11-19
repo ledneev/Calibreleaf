@@ -23,6 +23,8 @@ import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
 import { UploadDatasetDialog, type UploadLimits } from "./UploadDatasetDialog";
+import { cn } from "@/shared/lib/cn";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 const created = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
@@ -49,14 +51,14 @@ function Project({ projectId }: { projectId: string }) {
   if (project.data === undefined) {
     if (sessionGone) return <Spinner />;
     return (
-      <div className="p-6">
+      <div className={PAGE_PADDING}>
         <Loaded state={project} />
       </div>
     );
   }
   if (project.data.id !== projectId) return <NotFoundPage kind="project" />;
   return (
-    <section aria-labelledby="page-heading" className="flex flex-col gap-4 p-6">
+    <section aria-labelledby="page-heading" className={cn("flex flex-col gap-4", PAGE_PADDING)}>
       <div className="flex flex-col gap-1">
         <Link
           to={`/orgs/${org.id}/projects`}

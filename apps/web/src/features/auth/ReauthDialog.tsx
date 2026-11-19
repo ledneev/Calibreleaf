@@ -115,6 +115,7 @@ export function ReauthDialog() {
       }}
     >
       <DialogContent
+        stacked
         title="Confirm your password"
         description={MESSAGES.reauthentication_required}
         onInteractOutside={(event) => {

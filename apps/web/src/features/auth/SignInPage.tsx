@@ -6,6 +6,7 @@ import { Alert } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
+import { AuthFrame } from "./AuthFrame";
 import { sessionEndNotice } from "./notice";
 import { safeNext } from "./routes";
 import { clearSessionEnd, peekSessionEnd } from "@/shared/auth/session-end";
@@ -37,8 +38,7 @@ export function SignInPage() {
   }
 
   return (
-    <main className="mx-auto flex max-w-sm flex-col gap-4 p-6">
-      <h1 className="font-heading text-headline">Sign in</h1>
+    <AuthFrame title="Sign in">
       {notice !== null && <Alert role="alert">{notice}</Alert>}
       <form
         className="flex flex-col gap-3"
@@ -86,6 +86,6 @@ export function SignInPage() {
           Sign in
         </Button>
       </form>
-    </main>
+    </AuthFrame>
   );
 }

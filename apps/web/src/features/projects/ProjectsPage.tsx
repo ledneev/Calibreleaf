@@ -39,6 +39,8 @@ import { Spinner } from "@/shared/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
 import { canModifyProject } from "./permissions";
 import { ProjectDialog, type ProjectNameLimits } from "./ProjectDialog";
+import { cn } from "@/shared/lib/cn";
+import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
 /** The server refused because what the page showed is out of date (the project, the role). */
 const STALE_CODES = new Set(["forbidden", "not_found"]);
@@ -106,7 +108,7 @@ export function ProjectsPage() {
   const nameMatches = deleting !== null && normalizedText(confirmName) === deleting.name;
 
   return (
-    <section aria-labelledby="page-heading" className="flex flex-col gap-4 p-6">
+    <section aria-labelledby="page-heading" className={cn("flex flex-col gap-4", PAGE_PADDING)}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-col gap-1">
           <p className="overline-label text-muted-foreground">{org.name}</p>
