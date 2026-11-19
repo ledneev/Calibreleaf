@@ -29,6 +29,7 @@ import {
 import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { SegmentedControl } from "@/shared/ui/segmented-control";
+import { Sheet, SheetContent, SheetTrigger } from "@/shared/ui/sheet";
 import { Example, Section } from "./Section";
 
 const STATES = [
@@ -185,6 +186,31 @@ export function Dialogs() {
           </AlertDialogContent>
         </AlertDialog>
       </Example>
+    </Section>
+  );
+}
+
+export function Sheets() {
+  return (
+    <Section
+      title="Sheet"
+      note="The navigation below lg opens in a sheet from the left. Escape, × or a tap beside it closes it; focus returns to the trigger."
+    >
+      <Sheet>
+        <SheetTrigger asChild>
+          <Button variant="secondary" className="self-start">
+            Open sheet
+          </Button>
+        </SheetTrigger>
+        <SheetContent title="Example sheet">
+          <p className="text-label text-muted-foreground">
+            320 px wide, never wider than the screen minus 56 px.
+          </p>
+          <Button variant="ghost" className="justify-start">
+            A control inside
+          </Button>
+        </SheetContent>
+      </Sheet>
     </Section>
   );
 }

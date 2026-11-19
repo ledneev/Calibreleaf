@@ -21,6 +21,7 @@ import {
   sessionEndpoint,
   sessionOf,
   settle,
+  accountTrigger,
   signOutFromMenu,
   status,
   unauthenticated,
@@ -131,7 +132,7 @@ describe("the full shell of an organization", () => {
       orgEndpoint(ACME);
       server.use(http.post(getLogoutUrl(), () => new HttpResponse(null, { status: 204 })));
       const { queryClient } = renderRoutes(path, routes);
-      await screen.findByRole("button", { name: /^Account: / });
+      await accountTrigger();
       await settle();
       // Every query removed from now on, with how many components still observed it then.
       const removed: { key: string; observers: number }[] = [];
@@ -342,7 +343,7 @@ describe("sign-out from /account (PR-2b-1 security review L2)", () => {
 
 describe("the way back from a page outside any organization", () => {
   async function openAccountFromMenu() {
-    await userEvent.click(await screen.findByRole("button", { name: /^Account: / }));
+    await userEvent.click(await accountTrigger());
     await userEvent.click(await screen.findByRole("menuitem", { name: "Account" }));
     expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
   }
@@ -407,7 +408,7 @@ describe("sign-out while it is on its way (security review LOW-1, the same class
     renderRoutes(`/orgs/${ACME.id}/projects`, routes);
     await screen.findByRole("navigation", { name: "Main" });
     const user = userEvent.setup();
-    const trigger = await screen.findByRole("button", { name: /^Account: / });
+    const trigger = await accountTrigger();
     await user.click(trigger);
     await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
     await waitFor(() => {
@@ -454,4 +455,121 @@ test("sign-out leaves no finished mutation's data behind, even one without gcTim
 
   expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   expect(cacheMentionsUserA(queryClient)).toEqual([]);
+});
+
+describe("below lg: the top bar and the navigation sheet (mobile design 3d)", () => {
+  const banner = () => screen.findByRole("banner");
+  const openSheet = async () => {
+    await userEvent.click(within(await banner()).getByRole("button", { name: "Open navigation" }));
+    return screen.findByRole("dialog", { name: "Navigation" });
+  };
+
+  test("the page's title, and the sheet with the switcher, navigation and who is signed in", async () => {
+    signedIn(ACME);
+    orgEndpoint(ACME);
+    renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+    await screen.findByRole("navigation", { name: "Main" });
+    expect(await within(await banner()).findByText("Projects")).toBeInTheDocument();
+    expect(
+      within(await banner()).getByRole("button", { name: `Account: ${USER_A.email}` }),
+    ).toBeInTheDocument();
+
+    const sheet = await openSheet();
+    expect(within(sheet).getByRole("button", { name: "Acme" })).toBeInTheDocument();
+    const nav = within(sheet).getByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Members" })).toBeInTheDocument();
+    expect(within(sheet).getByText(USER_A.email)).toBeInTheDocument();
+    // Who is signed in, not a second account menu: sign-out opens from the avatar only.
+    expect(within(sheet).queryByRole("button", { name: /^Account: / })).toBeNull();
+  });
+
+  test("Escape closes the sheet and focus returns to the menu button", async () => {
+    signedIn(ACME);
+    orgEndpoint(ACME);
+    renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+    await screen.findByRole("navigation", { name: "Main" });
+    await openSheet();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+    });
+    expect(within(await banner()).getByRole("button", { name: "Open navigation" })).toHaveFocus();
+  });
+
+  test.each(["Members", "Projects"])(
+    "a link closes the sheet, also the one to the page already open (%s)",
+    async (name) => {
+      signedIn(ACME);
+      orgEndpoint(ACME);
+      const { address } = renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+      await screen.findByRole("navigation", { name: "Main" });
+      const sheet = await openSheet();
+      await userEvent.click(within(sheet).getByRole("link", { name }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+      });
+      expect(address()).toBe(`/orgs/${ACME.id}/${name.toLowerCase()}`);
+    },
+  );
+
+  test("choosing another organization in the sheet closes it", async () => {
+    signedIn(ACME, BETA);
+    orgEndpoint(ACME, BETA);
+    const { address } = renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+    await screen.findByRole("navigation", { name: "Main" });
+    const sheet = await openSheet();
+    await userEvent.click(within(sheet).getByRole("button", { name: "Acme" }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: /Beta/ }));
+    await waitFor(() => {
+      expect(address()).toBe(`/orgs/${BETA.id}/projects`);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+    });
+  });
+
+  test("no title over an organization that is not found", async () => {
+    signedIn(ACME);
+    orgEndpoint(ACME);
+    renderRoutes(`/orgs/${BETA.id}/projects`, routes);
+    expect(await screen.findByText(MESSAGES.organization_not_found)).toBeInTheDocument();
+    expect(within(await banner()).queryByText("Projects")).toBeNull();
+  });
+
+  test("a sign-out from the avatar on its way keeps the sidebar's menu closed too; one POST", async () => {
+    signedIn(ACME);
+    orgEndpoint(ACME);
+    let release: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let logouts = 0;
+    server.use(
+      http.post(getLogoutUrl(), async () => {
+        logouts += 1;
+        await pending;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+    await screen.findByRole("navigation", { name: "Main" });
+    const user = userEvent.setup();
+    await user.click(within(await banner()).getByRole("button", { name: /^Account: / }));
+    await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+
+    const other = await accountTrigger();
+    await waitFor(() => {
+      expect(other).toHaveAttribute("aria-busy", "true");
+    });
+    await user.click(other);
+    expect(screen.queryByRole("menu")).toBeNull();
+    other.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(logouts).toBe(1);
+
+    release();
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(logouts).toBe(1);
+  });
 });

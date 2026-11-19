@@ -82,7 +82,9 @@ describe("/", () => {
     expect(
       await screen.findByRole("heading", { name: "No organizations yet" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Account: / })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("complementary")).getByRole("button", { name: /^Account: / }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
   });
 
@@ -238,7 +240,9 @@ describe("an unknown address", () => {
       orgEndpoint({ [ACME.id]: [found(ACME)] });
       renderRoutes(path, routes);
       expect(await screen.findByText(MESSAGES.page_not_found)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /^Account: / })).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("complementary")).getByRole("button", { name: /^Account: / }),
+      ).toBeInTheDocument();
       await waitFor(() => {
         expect(screen.getAllByRole("main")).toHaveLength(1);
       });
