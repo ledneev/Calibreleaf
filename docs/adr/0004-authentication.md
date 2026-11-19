@@ -185,7 +185,7 @@ logout and accepting an invitation:
      cookie, and it never leaves the server. It is not in the token itself: OWASP requires
      that the session value does not appear in the token in plain text [15];
    - `r` is 16 random bytes (`secrets.token_bytes`). This is the anti-collision part of the
-     OWASP recommendation [15]: two tokens of one session never match;
+     OWASP recommendation [15]: two tokens of one session differ;
    - the fields are encoded with a length prefix, so different `sid`/`r` pairs cannot produce
      the same HMAC input;
    - `csrf_secret` is a separate secret from the settings (`BENCHPRESS_CSRF_SECRET`),
@@ -281,7 +281,7 @@ cannot probe whether an e-mail is taken either.
   an extension of option B of 2026-11-18):
   - **an invitation grants the member role only** (on acceptance the membership is always
     member, even for an old row with a higher role). Admin and owner come only from promoting
-    a member who has already signed in. Before, an owner could invite an owner, and a leaked
+    an existing member (someone who has already joined the organization). Before, an owner could invite an owner, and a leaked
     link gave full control over the organization (a new owner can demote or remove the one
     who invited them). The body of `POST /invitations` has no `role` field, and extra fields
     give `422`: an old browser tab will not silently get a member invitation instead of an
