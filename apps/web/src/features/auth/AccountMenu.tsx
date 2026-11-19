@@ -42,7 +42,7 @@ export function AccountMenu() {
           // A second Sign out would replace the callbacks of the first, still on its way.
           {...blockOpeningWhile(isPending)}
           className={cn(
-            "flex w-full items-center gap-2 rounded-sm p-1 text-left text-label hover:bg-background",
+            "flex min-h-11 w-full items-center gap-2 rounded-sm p-1 text-left text-label hover:bg-background lg:min-h-0",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
           )}
         >

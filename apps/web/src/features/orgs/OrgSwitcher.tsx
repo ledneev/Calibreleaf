@@ -29,7 +29,7 @@ export function OrgSwitcher() {
     <DropdownMenu>
       <DropdownMenuTrigger
         className={cn(
-          "flex h-9 w-full items-center gap-2 rounded-sm border border-border bg-background px-2 text-left font-medium",
+          "flex h-11 w-full items-center gap-2 rounded-sm border lg:h-9 border-border bg-background px-2 text-left font-medium",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
         )}
       >

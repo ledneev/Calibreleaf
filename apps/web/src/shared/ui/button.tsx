@@ -19,8 +19,8 @@ const buttonVariants = cva(
         destructive: "bg-destructive text-destructive-foreground",
       },
       size: {
-        md: "h-9 px-3.5 text-body",
-        sm: "h-7 px-3 text-label",
+        md: "h-11 px-3.5 text-body lg:h-9",
+        sm: "h-11 px-3 text-label lg:h-7",
       },
     },
     defaultVariants: { variant: "primary", size: "md" },

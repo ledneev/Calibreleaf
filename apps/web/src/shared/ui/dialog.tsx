@@ -40,7 +40,7 @@ export function DialogContent({
           </div>
           <DialogPrimitive.Close
             aria-label="Close"
-            className="-mt-1 -mr-2 flex size-8 flex-none cursor-pointer items-center justify-center rounded-sm text-title text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+            className="-mt-2 -mr-3 flex size-11 flex-none cursor-pointer items-center justify-center rounded-sm text-title text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring lg:-mt-1 lg:-mr-2 lg:size-8"
           >
             <span aria-hidden="true">×</span>
           </DialogPrimitive.Close>

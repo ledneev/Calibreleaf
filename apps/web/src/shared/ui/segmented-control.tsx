@@ -43,7 +43,7 @@ export function SegmentedControl<T extends string>({
           key={option.value}
           value={option.value}
           className={cn(
-            "h-6 cursor-pointer rounded-sm px-2.5 text-label font-medium text-muted-foreground",
+            "h-11 cursor-pointer rounded-sm px-2.5 lg:h-6 text-label font-medium text-muted-foreground",
             "data-[state=on]:bg-foreground data-[state=on]:text-background",
             "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
           )}

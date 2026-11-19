@@ -74,7 +74,7 @@ function BackLink() {
   return (
     <Link
       to={org === undefined ? "/" : `/orgs/${org.id}/projects`}
-      className="flex h-8 items-center rounded-sm px-2 text-label text-muted-foreground hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="flex h-11 items-center rounded-sm lg:h-8 px-2 text-label text-muted-foreground hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       {org === undefined ? "← Back to your organizations" : `← Back to ${org.name}`}
     </Link>
@@ -87,7 +87,7 @@ function ShellLink({ to, children }: { to: string; children: ReactNode }) {
       to={to}
       className={({ isActive }) =>
         cn(
-          "flex h-8 items-center rounded-sm border px-2 text-label focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          "flex h-11 items-center rounded-sm lg:h-8 border px-2 text-label focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
           isActive
             ? "border-border bg-background font-medium text-foreground"
             : "border-transparent text-muted-foreground hover:bg-background",
