@@ -278,6 +278,7 @@ function Invitation({
     <AuthFrame title={`Join ${preview.organization.name}`}>
       {intro}
       <SegmentedControl
+        stretch
         label="How to join"
         options={WAYS}
         value={way}

@@ -45,6 +45,20 @@ describe("SegmentedControl", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  test("stretch: the group fills its container, the options share it", () => {
+    render(
+      <SegmentedControl
+        stretch
+        label="How to join"
+        options={PROMPTS}
+        value="all"
+        onValueChange={() => undefined}
+      />,
+    );
+    expect(screen.getByRole("radiogroup", { name: "How to join" })).toHaveClass("flex", "w-full");
+    for (const radio of screen.getAllByRole("radio")) expect(radio).toHaveClass("flex-1");
+  });
+
   test("arrow keys move between options", async () => {
     const user = userEvent.setup();
     render(<PromptFilter onChange={() => undefined} />);
