@@ -479,8 +479,23 @@ describe("below lg: the top bar and the navigation sheet (mobile design 3d)", ()
     const nav = within(sheet).getByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("link", { name: "Members" })).toBeInTheDocument();
     expect(within(sheet).getByText(USER_A.email)).toBeInTheDocument();
-    // Who is signed in, not a second account menu: sign-out opens from the avatar only.
-    expect(within(sheet).queryByRole("button", { name: /^Account: / })).toBeNull();
+  });
+
+  test("the account row in the sheet opens the account menu, as in the sidebar", async () => {
+    signedIn(ACME);
+    orgEndpoint(ACME);
+    const { address } = renderRoutes(`/orgs/${ACME.id}/projects`, routes);
+    await screen.findByRole("navigation", { name: "Main" });
+    const sheet = await openSheet();
+    await userEvent.click(within(sheet).getByRole("button", { name: `Account: ${USER_A.email}` }));
+    expect(await screen.findByRole("menuitemradio", { name: "Dark" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Account" }));
+    await waitFor(() => {
+      expect(address()).toBe("/account");
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+    });
   });
 
   test("Escape closes the sheet and focus returns to the menu button", async () => {

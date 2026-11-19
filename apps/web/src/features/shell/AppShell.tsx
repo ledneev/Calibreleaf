@@ -5,7 +5,6 @@ import { useSessionData } from "@/shared/auth/use-session-data";
 import { cn } from "@/shared/lib/cn";
 import { isCanonicalUuid } from "@/shared/lib/uuid";
 import { cameFromOrg } from "@/shared/org/came-from";
-import { Avatar } from "@/shared/ui/avatar";
 import { Sheet, SheetContent, SheetTrigger } from "@/shared/ui/sheet";
 
 type Variant = "full" | "reduced";
@@ -30,14 +29,19 @@ export function AppShell({
 }: {
   variant: Variant;
   switcher: ReactNode;
-  /** The account menu at the foot of the sidebar (lg and up). */
+  /** The account menu at the foot of the sidebar (lg and up) and of the sheet (below lg). */
   accountMenu: ReactNode;
   /** The account menu opened from the avatar in the top bar (below lg). */
   accountAvatar: ReactNode;
 }) {
   return (
     <div className="flex min-h-dvh flex-col bg-background lg:flex-row">
-      <TopBar variant={variant} switcher={switcher} accountAvatar={accountAvatar} />
+      <TopBar
+        variant={variant}
+        switcher={switcher}
+        accountMenu={accountMenu}
+        accountAvatar={accountAvatar}
+      />
       <aside className="hidden w-54 flex-none flex-col gap-4 border-r border-border bg-muted p-3 lg:flex">
         {switcher}
         <Navigation variant={variant} />
@@ -53,16 +57,19 @@ export function AppShell({
 /**
  * Below lg. The sheet closes when the address changes: a link (react-router gives a new location
  * key also for the link to the page already open; shell.test.tsx checks both) or the
- * organization switcher. The sheet has no account menu of its own, only who is signed in; the menu opens from the
- * avatar (design 3d), so a second sign-out path does not sit in the sheet.
+ * organization switcher. The sheet repeats the sidebar, account menu included: a row that looks
+ * like the sidebar's must work like it. Every account menu stays closed while a sign-out of any
+ * of them is on its way (AccountMenu).
  */
 function TopBar({
   variant,
   switcher,
+  accountMenu,
   accountAvatar,
 }: {
   variant: Variant;
   switcher: ReactNode;
+  accountMenu: ReactNode;
   accountAvatar: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -88,7 +95,7 @@ function TopBar({
           <SheetContent title="Navigation">
             {switcher}
             <Navigation variant={variant} />
-            <SignedInAs />
+            <div className="mt-auto">{accountMenu}</div>
           </SheetContent>
         </Sheet>
         <p className="min-w-0 flex-1 truncate px-1 font-medium">{title}</p>
@@ -100,17 +107,6 @@ function TopBar({
 
 function Navigation({ variant }: { variant: Variant }) {
   return variant === "full" ? <OrgNavigation /> : <BackLink />;
-}
-
-/** Who is signed in, at the foot of the sheet. Reads the session guard's data, never fetches. */
-function SignedInAs() {
-  const email = useSessionData()?.user.email ?? "";
-  return (
-    <div className="mt-auto flex min-h-11 items-center gap-2 border-t border-border pt-3 text-label">
-      <Avatar email={email} />
-      <span className="min-w-0 flex-1 truncate">{email}</span>
-    </div>
-  );
 }
 
 /**
