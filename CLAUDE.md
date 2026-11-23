@@ -23,7 +23,7 @@ so they can pick the cheapest model that passes their tests.
 - Monorepo: pnpm workspaces + Turborepo (JS/TS), uv (Python)
 - Frontend (`apps/web`): React + Vite + TypeScript (strict), TanStack Query, Tailwind + shadcn/ui
 - Backend (`apps/api`): FastAPI + Pydantic v2, SQLAlchemy 2 (async) + Alembic, PostgreSQL
-- Workers (`apps/worker`): arq + Redis (decision to be re-checked against docs in ADR-0003)
+- Workers (`apps/worker`): asyncio worker, job queue in Postgres (`job_queue`, ADR-0003)
 - Contract: OpenAPI from FastAPI -> generated TS client in `packages/api-client`
 - Tests: pytest + Testcontainers (backend), Vitest (frontend), Playwright (e2e)
 - Lint/types: Ruff + pyright (Python), ESLint + Prettier + tsc (TS)
@@ -41,7 +41,7 @@ docs/journal/   AI-assisted development log, one file per entry (docs/journal.md
 
 ## Commands (fill in as the scaffolding is created)
 - Install: `pnpm install` and `uv sync`
-- Dev stack: `docker compose up -d` (Postgres 18, Redis 8), then:
+- Dev stack: `docker compose up -d` (Postgres 18), then:
   - Migrations: `uv run alembic -c apps/api/alembic.ini upgrade head`
   - API: `BENCHPRESS_ENVIRONMENT=dev uv run benchpress serve --reload` (PowerShell:
     `$env:BENCHPRESS_ENVIRONMENT="dev"` first). Health: `GET /health`. Never start it with

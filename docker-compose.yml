@@ -24,18 +24,5 @@ services:
       timeout: 3s
       retries: 10
 
-  redis:
-    image: redis:8-alpine
-    ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
 volumes:
   postgres-data:
-  redis-data:
