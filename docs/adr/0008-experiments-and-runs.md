@@ -534,8 +534,9 @@ bound, and the manual retry takes a new reservation (section 9).
   open cell; a worker crash or hard kill, after which the lease expires and the next claim of
   the job marks the leftover `running` rows `unknown` and continues (section 5: no exit
   handler is involved); deleting an experiment or its project is
-  refused while it runs (`409 experiments_running`, section 12), so it is stopped first and
-  reaches `cancelled`, which closes the reservation before the rows go. A manual retry of `unknown` rows takes **a new reservation** for them, and **the original
+  refused while it runs (`409 experiments_running`, section 12, built together with the
+  budget), so it is stopped first and reaches `cancelled`, which closes the reservation
+  before the rows go. A manual retry of `unknown` rows takes **a new reservation** for them, and **the original
   upper-bound `actual` of those rows stays**: the first call may have been billed (that is why
   it is unknown), so writing a compensating `release` when the retry succeeds would undercount
   in exactly the case the bound exists for. The overcount is documented in the UI ("includes N
@@ -553,6 +554,13 @@ bound, and the manual retry takes a new reservation (section 9).
 ### 10. Cancellation, partial results, progress
 - Cancel sets `cancelling`; the worker checks it before each call, lets the call in flight
   finish; remaining rows `cancelled`; the reservation is reconciled. Results so far stay.
+- A queued experiment (no worker owns it yet) is cancelled by the API at once: experiment
+  and cells `cancelled`, so a stopped worker cannot leave it `cancelling` forever. Every
+  status change, by the API and by the worker, is compare-and-set on the statuses it may
+  start from (`UPDATE ... WHERE status IN (...)`, the experiment row before its cells), so
+  a cancel racing the worker's claim or finish either wins or changes nothing; a cancel of a
+  `cancelling` or finished experiment answers with its state (PR-2a, tested).
+- Who: the experiment's author or an admin/owner (the rule of project edits).
 - Progress by polling (ADR-0006: TanStack Query with a refetch interval while running); SSE
   later through `LISTEN`/`NOTIFY` (ADR-0003).
 
@@ -568,9 +576,17 @@ bound, and the manual retry takes a new reservation (section 9).
 - Deleting a dataset that experiments use: `409 dataset_in_use` with the list of blocking
   experiments (id and name) in the error details; a new code in
   `packages/api-client/error-codes.json` and its handling in the dataset page of `apps/web`.
+  PR-2a: the code without the list (the list comes with the experiments list of the
+  project). The foreign keys from experiments and results to datasets cascade, so a project
+  delete never depends on the order of its cascades; the protection is the service, the
+  only code that deletes a dataset: it locks the row and checks for experiments.
 - Deleting a project or an experiment: cascades to prompts, experiments and results (a project
   is confirmed by typing its name, as today); running experiments are stopped first: the API
-  answers `409 experiments_running` until none runs, and the UI offers "Stop runs". The
+  answers `409 experiments_running` until none runs, and the UI offers "Stop runs".
+  Deferred to the budget PR: without a reservation there is nothing to close, and the
+  cascade removes the job, so the worker's ownership fence stops a running cell (PR-2a). A
+  member deletes their own project only while it holds no one else's experiments or
+  prompts (`409 project_has_foreign_runs`, as for datasets). The
   budget ledger keeps its rows untouched (`experiment_id` is a soft reference without a
   foreign key, section 9), so the organization's balance does not change when history is
   deleted; a ledger row may then name an experiment that no longer exists.
@@ -698,7 +714,9 @@ For `packages/api-client/error-codes.json` and `apps/api/tests/test_error_codes.
 | `unpriced_model_requires_admin` | 403 | a member launches a cell whose model has no price |
 | `budget_insufficient` | 409 | the reservation exceeds the pool's balance |
 | `storage_quota_exceeded` | 409 | the launch would exceed `org_storage_quota_bytes` |
-| `dataset_in_use` | 409 | deleting a dataset that experiments use (details list them) |
+| `dataset_in_use` | 409 | deleting a dataset that experiments use (details list them; PR-2a: no list yet) |
+| `project_has_foreign_runs` | 409 | a member deletes their own project that holds someone else's experiments or prompts |
+| `model_unavailable` | 422 | no such provider and model here (the fake model exists in development only) |
 | `experiments_running` | 409 | deleting a project while its experiments run |
 | `request_exceeds_tpm` | 422 | `max_output_tokens` alone is above the model's tokens per minute |
 Codes stored on rows, not returned as HTTP errors (documented with them): `budget_exhausted`,

@@ -15,6 +15,7 @@ from benchpress_api.db import (
 from benchpress_api.errors import UploadsBusy
 from benchpress_api.routers import auth as auth_router
 from benchpress_api.routers import datasets as datasets_router
+from benchpress_api.routers import experiments as experiments_router
 from benchpress_api.routers import invitations as invitations_router
 from benchpress_api.routers import limits as limits_router
 from benchpress_api.routers import members as members_router
@@ -101,5 +102,7 @@ def create_app(
     app.include_router(projects_router.router)
     app.include_router(datasets_router.router)
     app.include_router(prompts_router.router)
+    app.include_router(experiments_router.router)
+    app.include_router(experiments_router.models_router)
 
     return app

@@ -27,6 +27,22 @@ async def get(db: AsyncSession, ctx: OrgContext, dataset_id: uuid.UUID) -> Datas
     )
 
 
+async def get_for_update(
+    db: AsyncSession, ctx: OrgContext, dataset_id: uuid.UUID
+) -> Dataset | None:
+    """Lock the dataset row (only in the delete path).
+
+    FOR UPDATE conflicts with the FOR KEY SHARE that an experiment's insert takes through
+    its foreign key, so a launch on this dataset either commits first (and the delete then
+    sees it) or waits until the delete is done (and then finds no dataset).
+    """
+    return await db.scalar(
+        select(Dataset)
+        .where(Dataset.org_id == ctx.org_id, Dataset.id == dataset_id)
+        .with_for_update()
+    )
+
+
 async def insert_items(
     db: AsyncSession, ctx: OrgContext, dataset_id: uuid.UUID, items: list[dict[str, Any]]
 ) -> None:

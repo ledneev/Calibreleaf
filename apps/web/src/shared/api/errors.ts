@@ -11,6 +11,8 @@ export const MESSAGES = {
   cross_site_request:
     "The request was blocked because it did not come from this site. Reload the page and try again.",
   csrf_invalid: "Your session needs to be refreshed. Reload the page and try again.",
+  dataset_in_use:
+    "Runs use this dataset, so it cannot be deleted. Results of those runs would be lost.",
   email_taken: "An account with this e-mail already exists. Sign in instead.",
   forbidden: "Your role does not allow this. Ask an admin of the organization.",
   hashing_busy: "The server is busy.",
@@ -19,12 +21,18 @@ export const MESSAGES = {
   invalid_prompt: "The prompt could not be saved. Check its text and try again.",
   invitation_email_mismatch: "This invitation was sent to a different e-mail address.",
   last_owner: "The organization needs at least one owner. Make someone else an owner first.",
+  max_output_tokens_too_large: "The output limit is too high for this model. Choose a lower one.",
+  model_unavailable: "This model is not available here. Choose another one.",
   name_taken: "This name is already used here. Choose another one.",
   not_authenticated: "Your session has ended. Sign in again.",
   not_found: "This item does not exist or you do not have access to it.",
   payload_too_large: "The file is too large to upload.",
   project_has_foreign_datasets:
     "This project holds datasets of other members, so you cannot delete it. Ask an admin.",
+  project_has_foreign_runs:
+    "This project holds runs or prompts of other members, so you cannot delete it. Ask an admin.",
+  prompt_column_missing:
+    "The prompt uses a column the dataset does not have. Check the names between the braces.",
   rate_limited: "Too many attempts.",
   reauthentication_required: "Confirm your password to continue.",
   uploads_busy: "The server is busy with other uploads.",
@@ -189,6 +197,7 @@ export const PROJECT_UPDATE_CODES = [
 ] as const;
 export const PROJECT_DELETE_CODES = [
   "project_has_foreign_datasets",
+  "project_has_foreign_runs",
   "forbidden",
   "not_found",
   "validation_error",
@@ -298,6 +307,7 @@ export function datasetUploadErrorMessage(error: unknown): string {
 
 /** Deleting a dataset: the author or an admin/owner (services/datasets.py delete, R13). */
 export const DATASET_DELETE_CODES = [
+  "dataset_in_use",
   "forbidden",
   "not_found",
   "validation_error",
