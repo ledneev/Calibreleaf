@@ -2,6 +2,14 @@
 
 from benchpress_api.db import Base
 from benchpress_api.models.dataset import Dataset, DatasetItem
+from benchpress_api.models.experiment import (
+    Experiment,
+    ExperimentCell,
+    Job,
+    Prompt,
+    PromptVersion,
+    Result,
+)
 from benchpress_api.models.invitation import Invitation
 from benchpress_api.models.login_attempt import LoginAttempt
 from benchpress_api.models.membership import Membership
@@ -17,11 +25,17 @@ metadata = Base.metadata
 __all__ = [
     "Dataset",
     "DatasetItem",
+    "Experiment",
+    "ExperimentCell",
     "Invitation",
+    "Job",
     "LoginAttempt",
     "Membership",
     "Organization",
     "Project",
+    "Prompt",
+    "PromptVersion",
+    "Result",
     "User",
     "UserSession",
     "metadata",
