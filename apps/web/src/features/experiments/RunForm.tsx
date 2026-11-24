@@ -101,10 +101,13 @@ function Form({
     Partial<Record<"name" | "system" | "template" | "tokens", string>>
   >({});
 
-  // Any change is another launch: a new id, a new prompt version (use-run.ts).
+  // Any change is another launch: a new id, a new prompt version (use-run.ts). While a Run is
+  // on its way, or its outcome is being checked, the form keeps what was sent: the fields are
+  // read-only, not disabled, so focus stays where it is (ADR-0006, "Busy controls").
   const edit =
     <T,>(set: (value: T) => void) =>
     (value: T) => {
+      if (launch.busy) return;
       set(value);
       setProblems({});
       launch.changed();
@@ -140,10 +143,11 @@ function Form({
       onSubmit={submit}
       className="flex flex-col gap-4"
     >
-      <fieldset disabled={launch.busy} className="flex min-w-0 flex-col gap-4">
+      <div aria-busy={launch.busy || undefined} className="flex min-w-0 flex-col gap-4">
         <Field label="Name" error={problems.name}>
           {(c) => (
             <Input
+              readOnly={launch.busy}
               value={name}
               onChange={(e) => {
                 edit(setName)(e.target.value);
@@ -159,6 +163,7 @@ function Form({
         >
           {(c) => (
             <Textarea
+              readOnly={launch.busy}
               rows={2}
               value={system}
               onChange={(e) => {
@@ -177,6 +182,7 @@ function Form({
         >
           {(c) => (
             <Textarea
+              readOnly={launch.busy}
               rows={4}
               value={template}
               onChange={(e) => {
@@ -209,6 +215,7 @@ function Form({
         >
           {(c) => (
             <Input
+              readOnly={launch.busy}
               inputMode="numeric"
               value={tokens}
               onChange={(e) => {
@@ -218,7 +225,7 @@ function Form({
             />
           )}
         </Field>
-      </fieldset>
+      </div>
 
       {launch.error !== null && serverField === null && (
         <Alert variant="destructive">{runErrorMessage(launch.error)}</Alert>

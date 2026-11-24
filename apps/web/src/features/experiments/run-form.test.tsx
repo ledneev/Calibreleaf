@@ -217,6 +217,32 @@ describe("the run form on the dataset page", () => {
     expect(prompts).toEqual([]);
   });
 
+  test("while Run is on its way the fields are read-only, not disabled: focus stays put", async () => {
+    // Never answers, so the Run stays in flight for the whole test.
+    setup({ launch: [() => new Promise<Response>(() => undefined)] });
+    const run = await form();
+    await typeText(within(run).getByRole("textbox", { name: "Prompt" }), "Q: {{question}}");
+    const name = within(run).getByRole("textbox", { name: "Name" });
+
+    await userEvent.click(name);
+    await userEvent.keyboard("{Enter}"); // implicit submit from the field
+
+    const button = within(run).getByRole("button", { name: "Run" });
+    await waitFor(() => {
+      expect(button).toHaveAttribute("aria-busy", "true");
+    });
+    expect(name).toHaveFocus();
+    expect(name).not.toBeDisabled();
+    expect(name).toHaveAttribute("readonly");
+    await userEvent.type(name, "x");
+    expect(name).toHaveValue("Tickets run");
+    for (const label of ["System message (optional)", "Prompt", "Max output tokens"]) {
+      const field = within(run).getByRole("textbox", { name: label });
+      expect(field).not.toBeDisabled();
+      expect(field).toHaveAttribute("readonly");
+    }
+  });
+
   test("a refusal for one field is shown at that field", async () => {
     const { launches } = setup({
       launch: [
