@@ -20,6 +20,8 @@ from benchpress_api.routers import limits as limits_router
 from benchpress_api.routers import members as members_router
 from benchpress_api.routers import orgs as orgs_router
 from benchpress_api.routers import projects as projects_router
+from benchpress_api.routers import prompts as prompts_router
+from benchpress_api.run_settings import RunSettings, load_run_settings
 from benchpress_api.security.csrf import FetchMetadataMiddleware
 from benchpress_api.security.in_flight import InFlight, KeyedSlots, Slots
 from benchpress_api.security.passwords import PasswordHasher
@@ -36,13 +38,16 @@ class HealthResponse(BaseModel):
     status: str
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, run_settings: RunSettings | None = None
+) -> FastAPI:
     """Application factory; run it with `benchpress serve` (cli.py), not plain uvicorn.
 
     There is no module-level app: importing this module must not read the environment,
     which is required (BENCHPRESS_ENVIRONMENT has no default).
     """
     app_settings = settings or load_settings()
+    app_run_settings = run_settings or load_run_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -69,6 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.state.settings = app_settings
+    app.state.run_settings = app_run_settings
     # One password hash per invitation token at a time (accept-new).
     app.state.invitation_hashing = InFlight()
     app.state.upload_slots = Slots(app_settings.dataset_max_concurrent_uploads)
@@ -94,5 +100,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(members_router.router)
     app.include_router(projects_router.router)
     app.include_router(datasets_router.router)
+    app.include_router(prompts_router.router)
 
     return app

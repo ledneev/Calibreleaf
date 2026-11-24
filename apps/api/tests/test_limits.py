@@ -6,6 +6,7 @@ import pytest
 from httpx import AsyncClient
 from pydantic import TypeAdapter, ValidationError
 
+from benchpress_api.run_settings import RunSettings
 from benchpress_api.security.passwords import MAX_LENGTH, MIN_LENGTH
 from benchpress_api.settings import Settings
 from benchpress_api.validation import (
@@ -56,6 +57,10 @@ async def test_limits_come_from_settings_and_validators(
             },
         },
         "password": {"min_length": MIN_LENGTH, "max_length": MAX_LENGTH},
+        "run": {
+            "max_output_tokens_cap": RunSettings().max_output_tokens_cap,
+            "prompt_text_max_bytes": RunSettings().prompt_text_max_bytes,
+        },
     }
 
 

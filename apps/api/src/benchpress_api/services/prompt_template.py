@@ -1,0 +1,34 @@
+"""Our own minimal prompt templates (ADR-0008 section 2): `{{column}}`, nothing else.
+
+A variable is `{{name}}` with a name matching `[A-Za-z_][A-Za-z0-9_]{0,63}`, written
+without spaces; anything else between braces (`{{ x }}`, an expression, a longer name) is
+plain text. Rendering is one pass over the template: a value that itself contains
+`{{x}}` is inserted as is and never expanded again. No Jinja, no escaping, no logic.
+"""
+
+import json
+import re
+from collections.abc import Mapping
+
+from benchpress_api.services.datasets import Scalar
+
+VARIABLE = re.compile(r"\{\{([A-Za-z_][A-Za-z0-9_]{0,63})\}\}")
+
+
+def variables(template: str) -> list[str]:
+    """The variable names of a template, each once, in first-seen order."""
+    return list(dict.fromkeys(m[1] for m in VARIABLE.finditer(template)))
+
+
+def value_text(value: Scalar | None) -> str:
+    """How a dataset value is written into a prompt: a string as is, a number or a boolean
+    as JSON text, null (or a column the item does not have) as nothing."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value)  # bool before int is handled by json: true / false
+
+
+def render(template: str, item: Mapping[str, Scalar]) -> str:
+    return VARIABLE.sub(lambda m: value_text(item.get(m[1])), template)

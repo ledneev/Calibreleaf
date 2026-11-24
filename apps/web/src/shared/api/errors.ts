@@ -16,6 +16,7 @@ export const MESSAGES = {
   hashing_busy: "The server is busy.",
   invalid_credentials: "The e-mail or password is incorrect.",
   invalid_dataset: "The dataset could not be read. Check the file format and try again.",
+  invalid_prompt: "The prompt could not be saved. Check its text and try again.",
   invitation_email_mismatch: "This invitation was sent to a different e-mail address.",
   last_owner: "The organization needs at least one owner. Make someone else an owner first.",
   name_taken: "This name is already used here. Choose another one.",

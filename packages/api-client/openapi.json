@@ -1319,6 +1319,68 @@
           }
         }
       }
+    },
+    "/api/orgs/{org_id}/projects/{project_id}/prompts": {
+      "post": {
+        "tags": ["prompts"],
+        "summary": "Create Prompt",
+        "description": "A prompt with its first version. Members create.",
+        "operationId": "create_prompt",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1653,10 +1715,13 @@
           "password": {
             "$ref": "#/components/schemas/PasswordPolicy",
             "description": "Policy for a new password."
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunLimits"
           }
         },
         "type": "object",
-        "required": ["dataset", "names", "password"],
+        "required": ["dataset", "names", "password", "run"],
         "title": "LimitsOut"
       },
       "LoginRequest": {
@@ -1877,6 +1942,108 @@
         "type": "object",
         "title": "ProjectPatch"
       },
+      "PromptIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "system": {
+            "type": "string",
+            "title": "System",
+            "description": "The system message, not a template. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits).",
+            "default": ""
+          },
+          "user_template": {
+            "type": "string",
+            "title": "User Template",
+            "description": "The user message. `{{column}}` (a name of letters, digits and _, at most 64, not starting with a digit, no spaces inside the braces) is replaced by the item's value of that column, once; everything else is text. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits)."
+          }
+        },
+        "type": "object",
+        "required": ["name", "user_template"],
+        "title": "PromptIn"
+      },
+      "PromptOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "version": {
+            "$ref": "#/components/schemas/PromptVersionOut"
+          }
+        },
+        "type": "object",
+        "required": ["id", "project_id", "name", "created_by", "created_at", "version"],
+        "title": "PromptOut"
+      },
+      "PromptVersionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "system": {
+            "type": "string",
+            "title": "System"
+          },
+          "user_template": {
+            "type": "string",
+            "title": "User Template"
+          },
+          "variables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Variables",
+            "description": "The template's columns, in first-seen order."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": ["id", "version", "system", "user_template", "variables", "created_at"],
+        "title": "PromptVersionOut"
+      },
       "Role": {
         "type": "string",
         "enum": ["owner", "admin", "member"],
@@ -1891,6 +2058,23 @@
         "type": "object",
         "required": ["role"],
         "title": "RoleIn"
+      },
+      "RunLimits": {
+        "properties": {
+          "max_output_tokens_cap": {
+            "type": "integer",
+            "title": "Max Output Tokens Cap",
+            "description": "Highest max_output_tokens of an experiment; a model's own limit (GET /api/models) can be lower."
+          },
+          "prompt_text_max_bytes": {
+            "type": "integer",
+            "title": "Prompt Text Max Bytes",
+            "description": "Maximum size of a prompt's system text and of its user template, each, in UTF-8 bytes as sent (not normalized, not trimmed)."
+          }
+        },
+        "type": "object",
+        "required": ["max_output_tokens_cap", "prompt_text_max_bytes"],
+        "title": "RunLimits"
       },
       "SessionInfo": {
         "properties": {

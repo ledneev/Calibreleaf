@@ -177,11 +177,19 @@ export interface NameLimits {
   column_name: TextLimit;
 }
 
+export interface RunLimits {
+  /** Highest max_output_tokens of an experiment; a model's own limit (GET /api/models) can be lower. */
+  max_output_tokens_cap: number;
+  /** Maximum size of a prompt's system text and of its user template, each, in UTF-8 bytes as sent (not normalized, not trimmed). */
+  prompt_text_max_bytes: number;
+}
+
 export interface LimitsOut {
   dataset: DatasetLimits;
   names: NameLimits;
   /** Policy for a new password. */
   password: PasswordPolicy;
+  run: RunLimits;
 }
 
 export interface LoginRequest {
@@ -245,6 +253,37 @@ export interface ProjectOut {
 export interface ProjectPatch {
   name?: string | null;
   description?: string | null;
+}
+
+export interface PromptIn {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /** The system message, not a template. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits). */
+  system?: string;
+  /** The user message. `{{column}}` (a name of letters, digits and _, at most 64, not starting with a digit, no spaces inside the braces) is replaced by the item's value of that column, once; everything else is text. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits). */
+  user_template: string;
+}
+
+export interface PromptVersionOut {
+  id: string;
+  version: number;
+  system: string;
+  user_template: string;
+  /** The template's columns, in first-seen order. */
+  variables: string[];
+  created_at: string;
+}
+
+export interface PromptOut {
+  id: string;
+  project_id: string;
+  name: string;
+  created_by: string | null;
+  created_at: string;
+  version: PromptVersionOut;
 }
 
 export interface RoleIn {
@@ -3722,3 +3761,110 @@ export function useListDatasetItems<
 
   return withQueryKey(query, queryOptions.queryKey);
 }
+
+export const getCreatePromptUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/prompts`;
+};
+
+/**
+ * A prompt with its first version. Members create.
+ * @summary Create Prompt
+ */
+export const createPrompt = async (
+  orgId: string,
+  projectId: string,
+  promptIn: PromptIn,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<PromptOut> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<PromptOut>(getCreatePromptUrl(orgId, projectId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(promptIn),
+  });
+};
+
+export const getCreatePromptMutationKey = () => ["createPrompt"] as const;
+
+export const getCreatePromptMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createPrompt>>,
+    TError,
+    CreatePromptMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createPrompt>>,
+  TError,
+  CreatePromptMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCreatePromptMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createPrompt>>,
+    CreatePromptMutationVariables
+  > = (props) => {
+    const { orgId, projectId, data } = props ?? {};
+
+    return createPrompt(orgId, projectId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreatePromptMutationResult = NonNullable<Awaited<ReturnType<typeof createPrompt>>>;
+export type CreatePromptMutationBody = PromptIn;
+export type CreatePromptMutationError = HTTPValidationError;
+export type CreatePromptMutationVariables = { orgId: string; projectId: string; data: PromptIn };
+
+/**
+ * @summary Create Prompt
+ */
+export const useCreatePrompt = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof createPrompt>>,
+      TError,
+      CreatePromptMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof createPrompt>>,
+  TError,
+  CreatePromptMutationVariables,
+  TContext
+> => {
+  return useMutation(getCreatePromptMutationOptions(options), queryClient);
+};

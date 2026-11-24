@@ -216,6 +216,14 @@ outweighs this.
   `{{x}}` is inserted as is and never expanded again (a test). Every variable must be a column
   of the dataset when the experiment is created (`422 prompt_column_missing`); only those
   columns are sent to the model.
+- The rules in detail (PR-2a, `services/prompt_template.py`): a variable is written without
+  spaces (`{{ q }}`, an expression or a name longer than 64 is plain text); only the user
+  template is a template, the system text is sent as is; a string value is inserted as is,
+  a number or a boolean as JSON text (`3`, `2.5`, `true`), and `null` or a column the item
+  does not have as nothing. The system text and the user template are stored and counted
+  as sent (UTF-8 bytes, not trimmed or normalized: whitespace in a prompt is content), each
+  at most `prompt_text_max_bytes`; U+0000 and lone surrogates, which Postgres cannot store,
+  and an empty or blank template are refused with `422 invalid_prompt` and a `reason`.
 - Dataset values are untrusted input to the model (a value can carry instructions: prompt
   injection is the dataset owner's test material, not something the platform can prevent),
   and the model's answer is untrusted text: stored and shown only as text (ADR-0006: no
@@ -614,6 +622,7 @@ reasoned, not yet confirmed where it matters.
 | `limiter_overhead_tokens_default` | 128 | [chosen] | gpt-oss about 70 [measured], stored in its price entry | 0008 s.7 |
 | `budget_overhead_tokens_default` | 512 | [chosen] | covers the chat format's special tokens and default system text [38]; not measured beyond gpt-oss | 0008 s.9 |
 | `max_output_tokens_cap` | 16,384 | [chosen] | | 0008 s.2 |
+| `prompt_text_max_bytes` | 65,536 (64 KiB) each, system text and user template | [chosen] | PR-2a | 0008 s.2 |
 | `reasoning_default_max_output_tokens` | 4096 | [chosen] | 2000 left the answer empty [measured] | 0008 s.2 |
 | `max_cells_per_experiment` | 12 | [chosen] | the human, 2026-11-19 | 0008 s.8 |
 | `max_calls_per_experiment` | 20,000 | [chosen] | the human, 2026-11-19 | 0008 s.8 |
@@ -682,6 +691,7 @@ For `packages/api-client/error-codes.json` and `apps/api/tests/test_error_codes.
 |---|---|---|
 | `provider_key_rejected` | 422 | ADR-0007: the provider refused the key on save |
 | `prompt_column_missing` | 422 | a prompt variable is not a dataset column |
+| `invalid_prompt` | 422 | a prompt text breaks a rule of section 2 (`reason`: `too_large`, `invalid_unicode`, `empty_template`) |
 | `max_output_tokens_too_large` | 422 | above `max_output_tokens_cap` or the model's limit |
 | `schema_keyword_not_allowed` | 422 | a check's JSON Schema uses a keyword outside the allowlist |
 | `schema_too_large` | 422 | the schema is over `schema_max_bytes` or `schema_max_depth` |

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field
 
 from benchpress_api import validation
-from benchpress_api.auth import CurrentSessionDep, SettingsDep
+from benchpress_api.auth import CurrentSessionDep, RunSettingsDep, SettingsDep
 from benchpress_api.security import passwords
 
 router = APIRouter(prefix="/api/limits", tags=["limits"])
@@ -60,15 +60,30 @@ def password_policy() -> PasswordPolicy:
     return PasswordPolicy(min_length=passwords.MIN_LENGTH, max_length=passwords.MAX_LENGTH)
 
 
+class RunLimits(BaseModel):
+    max_output_tokens_cap: int = Field(
+        description="Highest max_output_tokens of an experiment; a model's own limit "
+        "(GET /api/models) can be lower."
+    )
+    prompt_text_max_bytes: int = Field(
+        description="Maximum size of a prompt's system text and of its user template, "
+        "each, in UTF-8 bytes as sent (not normalized, not trimmed)."
+    )
+
+
 class LimitsOut(BaseModel):
     dataset: DatasetLimits
     names: NameLimits
     password: PasswordPolicy = Field(description="Policy for a new password.")
+    run: RunLimits
 
 
 @router.get("")
 async def get_limits(
-    _current: CurrentSessionDep, settings: SettingsDep, response: Response
+    _current: CurrentSessionDep,
+    settings: SettingsDep,
+    run_settings: RunSettingsDep,
+    response: Response,
 ) -> LimitsOut:
     """For signed-in users only (decision e-R4, docs/journal/2026-11-16-step-e-decisions.md)."""
     response.headers["Cache-Control"] = "private"
@@ -93,4 +108,8 @@ async def get_limits(
             ),
         ),
         password=password_policy(),
+        run=RunLimits(
+            max_output_tokens_cap=run_settings.max_output_tokens_cap,
+            prompt_text_max_bytes=run_settings.prompt_text_max_bytes,
+        ),
     )

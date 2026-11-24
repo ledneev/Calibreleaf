@@ -110,6 +110,16 @@ class InvalidDataset(DomainError):
         self.reason = reason
 
 
+class InvalidPrompt(DomainError):
+    """A prompt's text breaks a rule; `reason` says which (safe to show)."""
+
+    code = "invalid_prompt"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 class WeakPassword(DomainError):
     """The new password violates the policy; `reason` says which rule (safe to show)."""
 

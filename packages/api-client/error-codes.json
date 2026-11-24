@@ -11,6 +11,7 @@
     "hashing_busy",
     "invalid_credentials",
     "invalid_dataset",
+    "invalid_prompt",
     "invitation_email_mismatch",
     "last_owner",
     "name_taken",
