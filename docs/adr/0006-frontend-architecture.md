@@ -319,7 +319,31 @@ the section nor the list request exists.
   one without any answer (`TypeError`) have an unknown outcome: the dialog closes, the page says
   so and asks the list again; nothing is repeated on its own, and a repeat by the user under the
   same name is refused (`409 name_taken`). There is no general request timeout: other dialogs
-  still wait for their answer (accepted risk, backlog).
+  still wait for their answer (accepted risk, backlog). Run and Stop of a run have their own
+  (see "Runs").
+
+### Runs
+`src/features/experiments` (stage 2, PR-2a).
+- The run form sits on the dataset page as a slot the router passes (`runPanel`), so
+  `features/projects` does not import `features/experiments` (decision Р-2b-5). Its models
+  come from `GET /api/models`; with none (production today) it says so and offers no form.
+  The prompt is checked as the server checks it (`{{column}}` names that the dataset lacks,
+  sizes in UTF-8 bytes as sent, not trimmed: whitespace in a prompt is content).
+- Run creates the prompt, then the experiment with an id the page chose once per launch.
+  The server answers a repeat of the same launch with the first one, so a Run without an
+  answer is safe to repeat by hand. Run and Stop use their own `useMutation` with
+  `AbortSignal.timeout(REQUEST_TIMEOUT_MS)` instead of a timeout in the fetch wrapper: with
+  no answer (network or timeout) the page says the outcome is unknown and reads the run by
+  its id; nothing is sent again on its own. A Run again repeats the same launch (same id,
+  the prompt version reused); any edit is another launch with a new id.
+- The run page polls one request, the run with a page of its rows, every `POLL_MS` (2 s)
+  until the status is terminal: status and rows never disagree, and a finished run is not
+  asked again. Statuses and row codes come from the generated constants (the API's Literal
+  types, pinned to the database's CHECK sets), and a test fails when one has no text.
+- Model output is untrusted text (ADR-0008 section 2): rendered as text only.
+- Stop goes through an AlertDialog with `closeUnlessBusy`, offered to the author and admins
+  (mirrors `services/experiments.py` `cancel`, tested row by row). Below md the rows are list
+  rows with tokens and latency in the meta line, as in the responsive baseline.
 - Rows: fifty per page (`limit` up to 100), values as text; `null` and a missing field are shown
   apart. A dataset never changes after upload (ADR-0005), so its pages have `staleTime: Infinity`.
 
@@ -482,7 +506,8 @@ upgrades.
   without zod (zod is postponed, decision of 2026-11-16). Revisit with that first form.
 - Density switch: postponed; compact only.
 - Chart library for results (open, stage 3).
-- Real-time updates for run progress: polling or SSE (open, stage 2).
+- Real-time updates for run progress: polling in stage 2 (resolved, see "Runs"); SSE later
+  through Postgres `LISTEN`/`NOTIFY` (ADR-0003).
 
 Resolved on 2026-11-16: the user-facing theme switch lives in the app shell (step e, PR-2b).
 

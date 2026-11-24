@@ -54,8 +54,12 @@ docs/journal/   AI-assisted development log, one file per entry (docs/journal.md
     (prompts for the password; `--password-stdin` for scripts; never pass it in argv).
   - Web: `pnpm --filter web dev`; dev-only styleguide at `/dev/styleguide` (tokens, type, every
     `src/shared/ui` state; absent from production builds)
-- DB roles are created by `docker/postgres/init/` only on an empty volume; after changing
-  it, run `docker compose down -v` (wipes local data).
+- DB roles (`benchpress_owner`, `benchpress_app`, `benchpress_worker`, ADR-0003/0004) are
+  created by `docker/postgres/init/` only on an empty volume; after changing it, run
+  `docker compose down -v` (wipes local data). A volume from before stage 2 lacks the worker
+  role: migration 0009 stops with that message.
+- Run settings: `BENCHPRESS_RUN_*` (`RunSettings`, ADR-0008 section 14: every run value in
+  one place). The fake model exists only with `BENCHPRESS_ENVIRONMENT=dev`.
 - Config: `BENCHPRESS_DATABASE_URL` (app role) and `BENCHPRESS_MIGRATIONS_DATABASE_URL`
   (owner role); defaults point at docker compose.
 - New migration: `uv run alembic -c apps/api/alembic.ini revision --autogenerate -m "<msg>"`

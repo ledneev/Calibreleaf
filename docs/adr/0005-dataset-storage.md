@@ -114,7 +114,11 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
   A correction is a new dataset. Names are unique per project, ignoring case.
 - Permissions (decision R13): members read and upload; the author or an admin/owner
   deletes. A member may delete their own project only while it holds no one else's
-  datasets.
+  datasets (and, since stage 2, no one else's experiments or prompts).
+- A dataset an experiment uses cannot be deleted: `409 dataset_in_use` (stage 2, ADR-0008
+  section 12). The service is the only code that deletes a dataset; it locks the row and
+  checks for experiments, since the foreign keys from experiments and results cascade (for
+  the project delete).
 
 ## Consequences
 - Items are inserted with one `executemany` in the request transaction, so the
@@ -132,7 +136,8 @@ them. Stage 1 needs upload, listing, paging through items and deletion. Decision
   memory limit of 1.5 GiB, which leaves headroom for other requests. Raising the slots,
   the hashing concurrency or the body limit means recomputing this. There is no API
   container yet (the API runs from `uv` locally); the deployment ADR must set the limit.
-- Stage 2 run results can reference items by `(dataset_id, idx)`.
+- Stage 2 run results reference items by `(dataset_id, idx)` with a foreign key, so an
+  item cannot change or go while results point at it.
 - Raising the limits is a settings change; storing files larger than a few tens of MB is
   a new decision (option 3), not a settings change.
 - Nested values, if added later, need a change in validation only; the column list then
