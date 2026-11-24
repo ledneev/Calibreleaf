@@ -53,6 +53,8 @@ export const MESSAGES = {
   page_not_found: "This page does not exist. Check the link or go back to your organizations.",
   dataset_not_found:
     "This dataset does not exist or was deleted. Check the link or pick a dataset from its project.",
+  experiment_not_found:
+    "This run does not exist or was deleted with its project. Check the link or start a run from a dataset.",
   project_not_found:
     "This project does not exist or was deleted. Check the link or pick a project from the list.",
   // An unknown, used, revoked or expired token look the same (the API answers 404 for all).

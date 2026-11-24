@@ -24,4 +24,5 @@ export const COVERED_UI = [
   "slider",
   "spinner",
   "table",
+  "textarea",
 ] as const;

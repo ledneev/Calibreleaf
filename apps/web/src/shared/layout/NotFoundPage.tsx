@@ -3,13 +3,14 @@ import { MESSAGES } from "@/shared/api/errors";
 import { cn } from "@/shared/lib/cn";
 import { PAGE_PADDING } from "@/shared/layout/page-padding";
 
-type Kind = "page" | "organization" | "project" | "dataset";
+type Kind = "page" | "organization" | "project" | "dataset" | "experiment";
 
 const TEXT: Record<Kind, string> = {
   page: MESSAGES.page_not_found,
   organization: MESSAGES.organization_not_found,
   project: MESSAGES.project_not_found,
   dataset: MESSAGES.dataset_not_found,
+  experiment: MESSAGES.experiment_not_found,
 };
 
 /**

@@ -3,6 +3,7 @@ import { Button } from "@/shared/ui/button";
 import { Checkbox } from "@/shared/ui/checkbox";
 import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
+import { Textarea } from "@/shared/ui/textarea";
 import { SegmentedControl } from "@/shared/ui/segmented-control";
 import { Slider } from "@/shared/ui/slider";
 import { Example, Section } from "./Section";
@@ -38,6 +39,9 @@ export function Buttons() {
   );
 }
 
+// Built with a code, not an escape typed in the source (a newline in a JSX attribute).
+const SAMPLE_PROMPT = ["Answer briefly.", "Q: {{question}}"].join(String.fromCharCode(10));
+
 export function Inputs() {
   return (
     <Section
@@ -61,6 +65,15 @@ export function Inputs() {
           }
         >
           {(c) => <Input type="password" autoComplete="current-password" {...c} />}
+        </Field>
+        <Field label="Textarea" hint="Multi-line text, for example a prompt.">
+          {(c) => <Textarea defaultValue={SAMPLE_PROMPT} {...c} />}
+        </Field>
+        <Field label="Textarea error" error="Enter the prompt">
+          {(c) => <Textarea {...c} />}
+        </Field>
+        <Field label="Textarea disabled">
+          {(c) => <Textarea disabled defaultValue="Read only" {...c} />}
         </Field>
       </div>
     </Section>

@@ -9,6 +9,8 @@ import { OrgIndex } from "@/features/orgs/OrgIndex";
 import { OrgSwitcher } from "@/features/orgs/OrgSwitcher";
 import { MembersPage } from "@/features/members/MembersPage";
 import { DatasetPage } from "@/features/projects/DatasetPage";
+import { ExperimentPage } from "@/features/experiments/ExperimentPage";
+import { RunForm } from "@/features/experiments/RunForm";
 import { ProjectPage } from "@/features/projects/ProjectPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { RequireMembership } from "@/features/orgs/RequireMembership";
@@ -95,8 +97,25 @@ const signedInPages: RouteObject[] = [
           { path: "projects/:projectId", Component: ProjectPage, handle: { title: "Project" } },
           {
             path: "projects/:projectId/datasets/:datasetId",
-            Component: DatasetPage,
+            // The run form comes from the experiments feature as a slot (decision Р-2b-5).
+            element: (
+              <DatasetPage
+                runPanel={(dataset) => (
+                  <RunForm
+                    projectId={dataset.project_id}
+                    datasetId={dataset.id}
+                    datasetName={dataset.name}
+                    columns={dataset.columns}
+                  />
+                )}
+              />
+            ),
             handle: { title: "Dataset" },
+          },
+          {
+            path: "experiments/:experimentId",
+            Component: ExperimentPage,
+            handle: { title: "Run" },
           },
           { path: "members", Component: MembersPage, handle: { title: "Members" } },
         ],
