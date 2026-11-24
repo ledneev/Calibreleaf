@@ -156,8 +156,9 @@ Variant 5 in detail:
 - Grants (rls-migration-reviewer, MEDIUM-1 and MEDIUM-2):
   - the default privileges of `01-roles.sh` give `benchpress_app` full DML on every new table,
     so the migration that creates `job_queue` runs `REVOKE ALL ON job_queue FROM
-    benchpress_app; GRANT INSERT ON job_queue TO benchpress_app;` (as 0002 does for
-    `alembic_version`), with a symmetric downgrade. The same migration narrows the app
+    benchpress_app; GRANT INSERT (id, org_id, cell_id) ON job_queue TO benchpress_app;` (the
+    REVOKE as 0002 does for `alembic_version`; INSERT on the key columns only, so a job
+    always starts queued, without a lease or claims), with a symmetric downgrade. The same migration narrows the app
     on the other run tables to what the API does (PR-2a): `results` `SELECT` only (rows and
     their outcomes are written by the worker under its fence); `experiments` and
     `experiment_cells` `SELECT`, `INSERT` and `UPDATE (status, finished_at)` (a cancel);

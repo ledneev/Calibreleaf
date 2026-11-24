@@ -326,7 +326,9 @@ def upgrade() -> None:
     # The app: only what the API does (create, read, cancel). A table-level REVOKE first,
     # since a column-level REVOKE would not undo the table-level default grant.
     op.execute("REVOKE ALL ON job_queue FROM benchpress_app")
-    op.execute("GRANT INSERT ON job_queue TO benchpress_app")
+    # Only the key columns: state, lease, counters and run_after keep their defaults, so an
+    # API bug cannot enqueue a job that looks claimed, finished or delayed.
+    op.execute("GRANT INSERT (id, org_id, cell_id) ON job_queue TO benchpress_app")
     op.execute("REVOKE UPDATE, DELETE ON prompts, prompt_versions FROM benchpress_app")
     op.execute("REVOKE UPDATE, DELETE ON experiments, experiment_cells FROM benchpress_app")
     op.execute(

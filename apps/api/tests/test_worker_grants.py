@@ -72,7 +72,6 @@ APP_TABLE_GRANTS_ON_NEW_TABLES = {
     ("experiment_cells", "SELECT"),
     ("experiments", "INSERT"),
     ("experiments", "SELECT"),
-    ("job_queue", "INSERT"),
     ("prompt_versions", "INSERT"),
     ("prompt_versions", "SELECT"),
     ("prompts", "INSERT"),
@@ -80,6 +79,10 @@ APP_TABLE_GRANTS_ON_NEW_TABLES = {
     ("results", "SELECT"),
 }
 APP_COLUMN_GRANTS = {
+    # Enqueue writes only the keys; state, lease and counters keep their defaults.
+    ("job_queue", "cell_id", "INSERT"),
+    ("job_queue", "id", "INSERT"),
+    ("job_queue", "org_id", "INSERT"),
     ("experiment_cells", "finished_at", "UPDATE"),
     ("experiment_cells", "status", "UPDATE"),
     ("experiments", "finished_at", "UPDATE"),
@@ -274,6 +277,36 @@ async def test_the_app_enqueues_only_for_its_own_organization(
         with pytest.raises(ProgrammingError, match="row-level security"):
             await s.execute(
                 insert(Job).values(id=uuid.uuid4(), org_id=world.org_a, cell_id=run_a.cell)
+            )
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("state", "'done'"),
+        ("claim_token", "7"),
+        ("lease_until", "now()"),
+        ("attempts", "2"),
+        ("run_after", "now() + interval '1 day'"),
+    ],
+)
+async def test_the_app_enqueues_only_the_key_columns(
+    run_a: Run, app_sessions: Sessions, worker_engine: AsyncEngine, column: str, value: str
+) -> None:
+    """A job the app inserts always starts as the defaults make it: queued, no lease, no
+    claims. An explicit value for any other column is refused."""
+    async with worker_engine.begin() as conn:
+        await conn.execute(update(Job).where(Job.id == run_a.job).values(state="done"))
+    async with app_sessions() as s, s.begin():
+        await s.execute(SET_ORG, {"v": str(run_a.org_id)})
+        with pytest.raises(ProgrammingError, match="permission denied"):
+            # Column and value come from the parameter list above, not from input.
+            await s.execute(
+                text(
+                    f"insert into job_queue (id, org_id, cell_id, {column})"
+                    f" values (:id, :org, :cell, {value})"
+                ),
+                {"id": uuid.uuid4(), "org": run_a.org_id, "cell": run_a.cell},
             )
 
 
