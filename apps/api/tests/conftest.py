@@ -5,7 +5,8 @@ A superuser or table owner bypasses row-level security, so isolation tests run a
 of them would pass even with broken policies. Rules:
 
 - `app_engine` and `settings.database_url` are the only ways to get an app connection;
-  `app_engine` re-checks the role on every new connection.
+  `app_engine` re-checks the role on every new connection. `worker_engine` is the same
+  for the worker role (ADR-0003).
 - the owner role is used only by Alembic (`alembic_config`) and by `clean_db`, which
   truncates tables between tests and never reads data or asserts anything.
 - the container superuser is reachable only through `superuser_database_url`, which
@@ -42,6 +43,7 @@ ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
 APP_ROLE = "benchpress_app"
 OWNER_ROLE = "benchpress_owner"
+WORKER_ROLE = "benchpress_worker"
 _SUPERUSER = "benchpress"
 
 
@@ -86,20 +88,32 @@ def settings(_postgres_container: PostgresContainer) -> Settings:
 
 
 @pytest.fixture(scope="session")
+def worker_database_url(_postgres_container: PostgresContainer) -> str:
+    """URL of the worker role, which has only the rights its migrations grant."""
+    return _database_url(_postgres_container, WORKER_ROLE)
+
+
+@pytest.fixture(scope="session")
 def superuser_database_url(_postgres_container: PostgresContainer) -> str:
     """Superuser URL. Only for negative-control tests, never for assertions about isolation."""
     return _database_url(_postgres_container, _SUPERUSER)
 
 
-def _assert_app_role(dbapi_connection: Any, _connection_record: Any) -> None:
-    cursor = dbapi_connection.cursor()
-    try:
-        cursor.execute("select current_user")
-        (role,) = cursor.fetchone()
-    finally:
-        cursor.close()
-    if role != APP_ROLE:
-        raise AssertionError(f"test connection runs as {role!r}, expected {APP_ROLE!r}")
+def _role_guard(expected: str) -> Callable[[Any, Any], None]:
+    def check(dbapi_connection: Any, _connection_record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("select current_user")
+            (role,) = cursor.fetchone()
+        finally:
+            cursor.close()
+        if role != expected:
+            raise AssertionError(f"test connection runs as {role!r}, expected {expected!r}")
+
+    return check
+
+
+_assert_app_role = _role_guard(APP_ROLE)
 
 
 @pytest.fixture
@@ -112,6 +126,16 @@ def app_role_guard() -> Callable[[Any, Any], None]:
 async def app_engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
     engine = create_engine(settings.database_url.get_secret_value())
     event.listen(engine.sync_engine, "connect", _assert_app_role)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def worker_engine(worker_database_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_engine(worker_database_url)
+    event.listen(engine.sync_engine, "connect", _role_guard(WORKER_ROLE))
     try:
         yield engine
     finally:

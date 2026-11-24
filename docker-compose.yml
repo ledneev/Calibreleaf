@@ -11,6 +11,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-benchpress}
       BENCHPRESS_OWNER_PASSWORD: ${BENCHPRESS_OWNER_PASSWORD:-benchpress_owner}
       BENCHPRESS_APP_PASSWORD: ${BENCHPRESS_APP_PASSWORD:-benchpress_app}
+      BENCHPRESS_WORKER_PASSWORD: ${BENCHPRESS_WORKER_PASSWORD:-benchpress_worker}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
