@@ -24,6 +24,15 @@ description = "Development in the active BenchPress checkout. Protected paths an
 
 [permissions.benchpress-dev.filesystem]
 glob_scan_max_depth = 6
+"~/.codex" = "deny"
+"~/.claude" = "deny"
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.azure" = "deny"
+"~/.config/gh" = "deny"
+"~/.git-credentials" = "deny"
+"~/.netrc" = "deny"
+"~/.docker/config.json" = "deny"
 
 [permissions.benchpress-dev.filesystem.":workspace_roots"]
 ".claude" = "read"
@@ -49,6 +58,15 @@ description = "Read-only review of a fixed BenchPress revision, without shell ne
 
 [permissions.benchpress-review.filesystem]
 glob_scan_max_depth = 6
+"~/.codex" = "deny"
+"~/.claude" = "deny"
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.azure" = "deny"
+"~/.config/gh" = "deny"
+"~/.git-credentials" = "deny"
+"~/.netrc" = "deny"
+"~/.docker/config.json" = "deny"
 
 [permissions.benchpress-review.filesystem.":workspace_roots"]
 "**/.env" = "deny"
