@@ -18,12 +18,19 @@ request_permissions_tool = false
 ignore_default_excludes = false
 exclude = ["BENCHPRESS_*", "POSTGRES_*", "DATABASE_URL", "PGPASSWORD", "OPENAI_API_KEY", "GITHUB_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY"]
 
+[shell_environment_policy.set]
+# The sandbox does not grant access to the personal Git config.
+GIT_CONFIG_GLOBAL = "/dev/null"
+
 [permissions.benchpress-dev]
-extends = ":workspace"
 description = "Development in the active BenchPress checkout. Protected paths and Git metadata are read-only."
 
 [permissions.benchpress-dev.filesystem]
 glob_scan_max_depth = 6
+":minimal" = "read"
+":tmpdir" = "write"
+"~/AppData/Local/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe" = "read"
+"~/AppData/Roaming/uv/python" = "read"
 "~/.codex" = "deny"
 "~/.claude" = "deny"
 "~/.ssh" = "deny"
@@ -35,7 +42,11 @@ glob_scan_max_depth = 6
 "~/.docker/config.json" = "deny"
 
 [permissions.benchpress-dev.filesystem.":workspace_roots"]
+"." = "write"
+".agents" = "read"
 ".claude" = "read"
+".codex" = "read"
+".git" = "read"
 ".mcp.json" = "read"
 "AGENTS.md" = "read"
 "CLAUDE.md" = "read"
@@ -45,19 +56,23 @@ glob_scan_max_depth = 6
 "packages/api-client/openapi.json" = "read"
 "packages/api-client/src/generated" = "read"
 "**/.env" = "deny"
+# Preserve checked-in placeholders and keep real secrets outside the workspace.
+"**/.env.[!es]*" = "deny"
 "**/.env.*.local" = "deny"
-"**/.env.local" = "deny"
-"**/.env.production*" = "deny"
+"**/.env.edge*" = "deny"
+"**/.env.sandbox*" = "deny"
+"**/.env.staging*" = "deny"
+"**/.env.secret*" = "deny"
 
 [permissions.benchpress-dev.network]
 enabled = false
 
 [permissions.benchpress-review]
-extends = ":read-only"
 description = "Read-only review of a fixed BenchPress revision, without shell network access."
 
 [permissions.benchpress-review.filesystem]
 glob_scan_max_depth = 6
+":minimal" = "read"
 "~/.codex" = "deny"
 "~/.claude" = "deny"
 "~/.ssh" = "deny"
@@ -69,10 +84,14 @@ glob_scan_max_depth = 6
 "~/.docker/config.json" = "deny"
 
 [permissions.benchpress-review.filesystem.":workspace_roots"]
+"." = "read"
 "**/.env" = "deny"
+"**/.env.[!es]*" = "deny"
 "**/.env.*.local" = "deny"
-"**/.env.local" = "deny"
-"**/.env.production*" = "deny"
+"**/.env.edge*" = "deny"
+"**/.env.sandbox*" = "deny"
+"**/.env.staging*" = "deny"
+"**/.env.secret*" = "deny"
 
 [permissions.benchpress-review.network]
 enabled = false

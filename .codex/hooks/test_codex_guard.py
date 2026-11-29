@@ -61,10 +61,11 @@ def test_malformed_patch_returns_an_explicit_denial() -> None:
     declined(call("invalid patch"))
 
 
-def test_destructive_git_checks_the_tool_checkout(tmp_path: Path) -> None:
+def test_destructive_git_is_rejected_even_for_a_clean_checkout(tmp_path: Path) -> None:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / "untracked.txt").touch()
     declined(call("git clean -fd", cwd=tmp_path, tool="Bash"))
+    declined(call('git -C "other checkout" reset --hard HEAD', cwd=tmp_path, tool="Bash"))
+    assert call("git clean -nd", cwd=tmp_path, tool="Bash") == {}
     assert call("git status --short", cwd=tmp_path, tool="Bash") == {}
 
 

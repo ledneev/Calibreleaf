@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".claude" / "hooks"
 import guard as checks
 
 PATCH_HEADERS = ("*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: ")
+GIT_WITH_DIRECTORY = re.compile(r"""\bgit(?:\.exe)?\s+-C\s+(?:"[^"]*"|'[^']*')""")
 
 
 def patch_paths(command: str, cwd: Path) -> list[Path]:
@@ -50,8 +52,14 @@ def run(mode: str, event: dict[str, Any]) -> str:
     notes = io.StringIO()
     with contextlib.redirect_stderr(notes):
         if tool == "Bash":
-            handler = checks.pre_bash if mode == "pre" else checks.post_bash
-            handler(event, root)
+            if mode == "post":
+                checks.post_bash(event, root)
+            # Classify the Git operation regardless of a quoted target directory.
+            elif checks.classify_git(GIT_WITH_DIRECTORY.sub("git -C .", command)):
+                print(
+                    "Destructive Git requires the owner's approval and operator terminal.",
+                    file=sys.stderr,
+                )
         elif tool == "apply_patch":
             handler = checks.pre_edit if mode == "pre" else checks.post_edit
             for path in patch_paths(command, cwd):
