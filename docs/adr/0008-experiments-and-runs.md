@@ -216,6 +216,14 @@ outweighs this.
   `{{x}}` is inserted as is and never expanded again (a test). Every variable must be a column
   of the dataset when the experiment is created (`422 prompt_column_missing`); only those
   columns are sent to the model.
+- The rules in detail (PR-2a, `services/prompt_template.py`): a variable is written without
+  spaces (`{{ q }}`, an expression or a name longer than 64 is plain text); only the user
+  template is a template, the system text is sent as is; a string value is inserted as is,
+  a number or a boolean as JSON text (`3`, `2.5`, `true`), and `null` or a column the item
+  does not have as nothing. The system text and the user template are stored and counted
+  as sent (UTF-8 bytes, not trimmed or normalized: whitespace in a prompt is content), each
+  at most `prompt_text_max_bytes`; U+0000 and lone surrogates, which Postgres cannot store,
+  and an empty or blank template are refused with `422 invalid_prompt` and a `reason`.
 - Dataset values are untrusted input to the model (a value can carry instructions: prompt
   injection is the dataset owner's test material, not something the platform can prevent),
   and the model's answer is untrusted text: stored and shown only as text (ADR-0006: no
@@ -526,8 +534,9 @@ bound, and the manual retry takes a new reservation (section 9).
   open cell; a worker crash or hard kill, after which the lease expires and the next claim of
   the job marks the leftover `running` rows `unknown` and continues (section 5: no exit
   handler is involved); deleting an experiment or its project is
-  refused while it runs (`409 experiments_running`, section 12), so it is stopped first and
-  reaches `cancelled`, which closes the reservation before the rows go. A manual retry of `unknown` rows takes **a new reservation** for them, and **the original
+  refused while it runs (`409 experiments_running`, section 12, built together with the
+  budget), so it is stopped first and reaches `cancelled`, which closes the reservation
+  before the rows go. A manual retry of `unknown` rows takes **a new reservation** for them, and **the original
   upper-bound `actual` of those rows stays**: the first call may have been billed (that is why
   it is unknown), so writing a compensating `release` when the retry succeeds would undercount
   in exactly the case the bound exists for. The overcount is documented in the UI ("includes N
@@ -545,6 +554,13 @@ bound, and the manual retry takes a new reservation (section 9).
 ### 10. Cancellation, partial results, progress
 - Cancel sets `cancelling`; the worker checks it before each call, lets the call in flight
   finish; remaining rows `cancelled`; the reservation is reconciled. Results so far stay.
+- A queued experiment (no worker owns it yet) is cancelled by the API at once: experiment
+  and cells `cancelled`, so a stopped worker cannot leave it `cancelling` forever. Every
+  status change, by the API and by the worker, is compare-and-set on the statuses it may
+  start from (`UPDATE ... WHERE status IN (...)`, the experiment row before its cells), so
+  a cancel racing the worker's claim or finish either wins or changes nothing; a cancel of a
+  `cancelling` or finished experiment answers with its state (PR-2a, tested).
+- Who: the experiment's author or an admin/owner (the rule of project edits).
 - Progress by polling (ADR-0006: TanStack Query with a refetch interval while running); SSE
   later through `LISTEN`/`NOTIFY` (ADR-0003).
 
@@ -560,9 +576,17 @@ bound, and the manual retry takes a new reservation (section 9).
 - Deleting a dataset that experiments use: `409 dataset_in_use` with the list of blocking
   experiments (id and name) in the error details; a new code in
   `packages/api-client/error-codes.json` and its handling in the dataset page of `apps/web`.
+  PR-2a: the code without the list (the list comes with the experiments list of the
+  project). The foreign keys from experiments and results to datasets cascade, so a project
+  delete never depends on the order of its cascades; the protection is the service, the
+  only code that deletes a dataset: it locks the row and checks for experiments.
 - Deleting a project or an experiment: cascades to prompts, experiments and results (a project
   is confirmed by typing its name, as today); running experiments are stopped first: the API
-  answers `409 experiments_running` until none runs, and the UI offers "Stop runs". The
+  answers `409 experiments_running` until none runs, and the UI offers "Stop runs".
+  Deferred to the budget PR: without a reservation there is nothing to close, and the
+  cascade removes the job, so the worker's ownership fence stops a running cell (PR-2a). A
+  member deletes their own project only while it holds no one else's experiments or
+  prompts (`409 project_has_foreign_runs`, as for datasets). The
   budget ledger keeps its rows untouched (`experiment_id` is a soft reference without a
   foreign key, section 9), so the organization's balance does not change when history is
   deleted; a ledger row may then name an experiment that no longer exists.
@@ -614,6 +638,7 @@ reasoned, not yet confirmed where it matters.
 | `limiter_overhead_tokens_default` | 128 | [chosen] | gpt-oss about 70 [measured], stored in its price entry | 0008 s.7 |
 | `budget_overhead_tokens_default` | 512 | [chosen] | covers the chat format's special tokens and default system text [38]; not measured beyond gpt-oss | 0008 s.9 |
 | `max_output_tokens_cap` | 16,384 | [chosen] | | 0008 s.2 |
+| `prompt_text_max_bytes` | 65,536 (64 KiB) each, system text and user template | [chosen] | PR-2a | 0008 s.2 |
 | `reasoning_default_max_output_tokens` | 4096 | [chosen] | 2000 left the answer empty [measured] | 0008 s.2 |
 | `max_cells_per_experiment` | 12 | [chosen] | the human, 2026-11-19 | 0008 s.8 |
 | `max_calls_per_experiment` | 20,000 | [chosen] | the human, 2026-11-19 | 0008 s.8 |
@@ -682,13 +707,16 @@ For `packages/api-client/error-codes.json` and `apps/api/tests/test_error_codes.
 |---|---|---|
 | `provider_key_rejected` | 422 | ADR-0007: the provider refused the key on save |
 | `prompt_column_missing` | 422 | a prompt variable is not a dataset column |
+| `invalid_prompt` | 422 | a prompt text breaks a rule of section 2 (`reason`: `too_large`, `invalid_unicode`, `empty_template`) |
 | `max_output_tokens_too_large` | 422 | above `max_output_tokens_cap` or the model's limit |
 | `schema_keyword_not_allowed` | 422 | a check's JSON Schema uses a keyword outside the allowlist |
 | `schema_too_large` | 422 | the schema is over `schema_max_bytes` or `schema_max_depth` |
 | `unpriced_model_requires_admin` | 403 | a member launches a cell whose model has no price |
 | `budget_insufficient` | 409 | the reservation exceeds the pool's balance |
 | `storage_quota_exceeded` | 409 | the launch would exceed `org_storage_quota_bytes` |
-| `dataset_in_use` | 409 | deleting a dataset that experiments use (details list them) |
+| `dataset_in_use` | 409 | deleting a dataset that experiments use (details list them; PR-2a: no list yet) |
+| `project_has_foreign_runs` | 409 | a member deletes their own project that holds someone else's experiments or prompts |
+| `model_unavailable` | 422 | no such provider and model here (the fake model exists in development only) |
 | `experiments_running` | 409 | deleting a project while its experiments run |
 | `request_exceeds_tpm` | 422 | `max_output_tokens` alone is above the model's tokens per minute |
 Codes stored on rows, not returned as HTTP errors (documented with them): `budget_exhausted`,

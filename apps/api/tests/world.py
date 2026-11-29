@@ -9,11 +9,25 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from httpx import AsyncClient, Response
-from sqlalchemy import text, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import insert, text, update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from benchpress_api.clock import utc_now
-from benchpress_api.models import Invitation, Membership, Organization, User
+from benchpress_api.models import (
+    Dataset,
+    DatasetItem,
+    Experiment,
+    ExperimentCell,
+    Invitation,
+    Job,
+    Membership,
+    Organization,
+    Project,
+    Prompt,
+    PromptVersion,
+    Result,
+    User,
+)
 from benchpress_api.services.sessions import hash_token
 
 PASSWORD = "correct horse battery staple"
@@ -140,3 +154,123 @@ async def legacy_invitation(
             )
         )
     return invitation_id
+
+
+SET_ORG = text("select set_config('app.org_id', :v, true)")
+
+
+@dataclass(frozen=True)
+class Run:
+    """One experiment with one cell over a dataset, and its queued job."""
+
+    org_id: uuid.UUID
+    project: uuid.UUID
+    dataset: uuid.UUID
+    prompt: uuid.UUID
+    version: uuid.UUID
+    experiment: uuid.UUID
+    cell: uuid.UUID
+    job: uuid.UUID
+    items: int
+
+
+async def seed_run(
+    sessions: async_sessionmaker[AsyncSession],
+    org_id: uuid.UUID,
+    created_by: uuid.UUID,
+    *,
+    items: int = 2,
+    user_template: str = "Q: {{q}}",
+) -> Run:
+    """A project, a dataset of `items` items with column q, a prompt version, a queued
+    experiment with one cell and its job, all inserted as the app in the org's context."""
+    now = utc_now()
+    run = Run(org_id, *(uuid.uuid4() for _ in range(7)), items=items)
+    async with sessions() as s, s.begin():
+        await s.execute(SET_ORG, {"v": str(org_id)})
+        s.add(
+            Project(id=run.project, org_id=org_id, name="P", created_by=created_by, created_at=now)
+        )
+        await s.flush()
+        s.add(
+            Dataset(
+                id=run.dataset,
+                org_id=org_id,
+                project_id=run.project,
+                name="D",
+                row_count=items,
+                columns=["q"],
+                created_by=created_by,
+                created_at=now,
+            )
+        )
+        s.add(
+            Prompt(id=run.prompt, org_id=org_id, project_id=run.project, name="Pr", created_at=now)
+        )
+        await s.flush()
+        s.add_all(
+            DatasetItem(org_id=org_id, dataset_id=run.dataset, idx=i, data={"q": f"q{i}"})
+            for i in range(items)
+        )
+        s.add(
+            PromptVersion(
+                id=run.version,
+                org_id=org_id,
+                prompt_id=run.prompt,
+                version=1,
+                system="",
+                user_template=user_template,
+                variables=["q"],
+                created_by=created_by,
+                created_at=now,
+            )
+        )
+        s.add(
+            Experiment(
+                id=run.experiment,
+                org_id=org_id,
+                project_id=run.project,
+                dataset_id=run.dataset,
+                name="E",
+                status="queued",
+                created_by=created_by,
+                created_at=now,
+            )
+        )
+        await s.flush()
+        s.add(
+            ExperimentCell(
+                id=run.cell,
+                org_id=org_id,
+                experiment_id=run.experiment,
+                prompt_version_id=run.version,
+                provider="fake",
+                model="fake",
+                max_output_tokens=64,
+                status="queued",
+                created_at=now,
+            )
+        )
+        await s.flush()
+        # Core INSERT without RETURNING: the app has no SELECT on job_queue (ADR-0003).
+        await s.execute(insert(Job).values(id=run.job, org_id=org_id, cell_id=run.cell))
+    return run
+
+
+async def add_results(worker_engine: AsyncEngine, run: Run, status: str = "pending") -> None:
+    """Result rows for every item, inserted the way the worker does (its own role)."""
+    async with worker_engine.begin() as conn:
+        await conn.execute(SET_ORG, {"v": str(run.org_id)})
+        await conn.execute(
+            insert(Result),
+            [
+                {
+                    "org_id": run.org_id,
+                    "cell_id": run.cell,
+                    "dataset_id": run.dataset,
+                    "item_idx": i,
+                    "status": status,
+                }
+                for i in range(run.items)
+            ],
+        )

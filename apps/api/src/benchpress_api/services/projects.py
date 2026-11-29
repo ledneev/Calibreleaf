@@ -8,9 +8,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.db import violated_constraint
-from benchpress_api.errors import Forbidden, NameTaken, NotFound, ProjectHasForeignDatasets
+from benchpress_api.errors import (
+    Forbidden,
+    NameTaken,
+    NotFound,
+    ProjectHasForeignDatasets,
+    ProjectHasForeignRuns,
+)
 from benchpress_api.models import Project
-from benchpress_api.repositories import datasets, projects
+from benchpress_api.repositories import datasets, experiments, projects
 from benchpress_api.tenancy import OrgContext, Role
 
 _NAME_UNIQUE = "uq_projects_org_id_name"
@@ -94,4 +100,10 @@ async def delete(db: AsyncSession, ctx: OrgContext, project_id: uuid.UUID) -> No
         db, ctx, project_id, ctx.user_id
     ):
         raise ProjectHasForeignDatasets
+    # The same rule for experiments and prompts (plan review M4): otherwise a member could
+    # delete other members' runs through their own project.
+    if not ctx.role.at_least(Role.ADMIN) and await experiments.has_runs_not_by(
+        db, ctx, project_id, ctx.user_id
+    ):
+        raise ProjectHasForeignRuns
     await projects.delete_one(db, ctx, project_id)

@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
+  type DatasetOut,
   getGetOrganizationQueryKey,
   getListDatasetItemsQueryKey,
   getListDatasetsQueryKey,
@@ -9,7 +10,7 @@ import {
   useDeleteDataset,
   useListDatasetItems,
 } from "api-client";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { datasetDeleteErrorMessage, errorMessage } from "@/shared/api/errors";
 import { useSessionData } from "@/shared/auth/use-session-data";
@@ -42,16 +43,30 @@ const STALE_CODES = new Set(["forbidden", "not_found"]);
  * shown only when it is the dataset of the URL and belongs to the project of the URL (an id the
  * API would not write is not found without a request). Values are text, never markup.
  */
-export function DatasetPage() {
+export function DatasetPage({ runPanel }: { runPanel?: (dataset: DatasetOut) => ReactNode }) {
   const { projectId, datasetId } = useParams();
   if (!isCanonicalUuid(projectId) || !isCanonicalUuid(datasetId)) {
     return <NotFoundPage kind="dataset" />;
   }
   // Another dataset starts at its first page.
-  return <Dataset key={datasetId} projectId={projectId} datasetId={datasetId} />;
+  return (
+    <Dataset key={datasetId} projectId={projectId} datasetId={datasetId} runPanel={runPanel} />
+  );
 }
 
-function Dataset({ projectId, datasetId }: { projectId: string; datasetId: string }) {
+/**
+ * `runPanel`: what the router puts between the header and the rows (the run form of the
+ * experiments feature), given only after the dataset was checked to be the one of the URL.
+ */
+function Dataset({
+  projectId,
+  datasetId,
+  runPanel,
+}: {
+  projectId: string;
+  datasetId: string;
+  runPanel: ((dataset: DatasetOut) => ReactNode) | undefined;
+}) {
   const org = useOrg();
   const me = useSessionData()?.user.id;
   const queryClient = useQueryClient();
@@ -171,6 +186,8 @@ function Dataset({ projectId, datasetId }: { projectId: string; datasetId: strin
           </Button>
         )}
       </div>
+
+      {runPanel?.(dataset)}
 
       {/* Columns are the user's own data and can be many: this table alone scrolls sideways,
           the page does not (mobile design 3a). Focusable so the keyboard can scroll it. */}

@@ -46,6 +46,19 @@ class ProjectHasForeignDatasets(Conflict):
     code = "project_has_foreign_datasets"
 
 
+class ProjectHasForeignRuns(Conflict):
+    """A member may delete their own project only while it holds no one else's experiments
+    or prompts (the rule of project_has_foreign_datasets, extended to runs)."""
+
+    code = "project_has_foreign_runs"
+
+
+class DatasetInUse(Conflict):
+    """An experiment uses the dataset, so deleting it would delete the experiment's results."""
+
+    code = "dataset_in_use"
+
+
 class LastOwner(Conflict):
     """The change would leave the organization without an owner."""
 
@@ -108,6 +121,38 @@ class InvalidDataset(DomainError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class InvalidPrompt(DomainError):
+    """A prompt's text breaks a rule; `reason` says which (safe to show)."""
+
+    code = "invalid_prompt"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class InvalidRun(DomainError):
+    """An experiment that cannot be launched as asked (422). Subclasses say why."""
+
+
+class PromptColumnMissing(InvalidRun):
+    """A variable of the prompt is not a column of the dataset."""
+
+    code = "prompt_column_missing"
+
+
+class MaxOutputTokensTooLarge(InvalidRun):
+    """max_output_tokens is above max_output_tokens_cap or the model's own limit."""
+
+    code = "max_output_tokens_too_large"
+
+
+class ModelUnavailable(InvalidRun):
+    """No such provider and model here (the fake model exists only in development)."""
+
+    code = "model_unavailable"
 
 
 class WeakPassword(DomainError):

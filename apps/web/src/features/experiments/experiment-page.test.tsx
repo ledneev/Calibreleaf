@@ -1,0 +1,313 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type {
+  ExperimentOut,
+  MyOrganization,
+  ResultOut,
+  ResultsPage,
+  Role,
+  SessionOut,
+} from "api-client";
+import { http, HttpResponse } from "msw/http";
+import { routes } from "@/router";
+import { MESSAGES } from "@/shared/api/errors";
+import { renderRoutes, sessionOf, settle, USER_A } from "@/test/harness";
+import { server } from "@/test/msw-server";
+import { EXPERIMENT_MESSAGES } from "./messages";
+import { CELL_ERROR, POLL_MS, RESULT_ERROR, UNKNOWN_ROW } from "./status";
+
+const ORG_ID = "0a000000-0000-4000-8000-00000000000a";
+const PROJECT_ID = "00000000-0000-4000-8000-0000000000b1";
+const DATASET_ID = "00000000-0000-4000-8000-0000000000d1";
+const EXPERIMENT_ID = "00000000-0000-4000-8000-0000000000e1";
+const OTHER_USER = "00000000-0000-4000-8000-0000000000c9";
+const PATH = `/orgs/${ORG_ID}/experiments/${EXPERIMENT_ID}`;
+
+const experiment = (overrides: Partial<ExperimentOut> = {}): ExperimentOut => ({
+  id: EXPERIMENT_ID,
+  project_id: PROJECT_ID,
+  dataset_id: DATASET_ID,
+  name: "Tickets run",
+  status: "queued",
+  created_by: USER_A.id,
+  created_at: "2026-11-25T00:00:00Z",
+  finished_at: null,
+  cell: {
+    id: "00000000-0000-4000-8000-0000000000c1",
+    prompt_version_id: "00000000-0000-4000-8000-0000000000f1",
+    provider: "fake",
+    model: "fake",
+    max_output_tokens: 256,
+    status: "queued",
+    error_code: null,
+    finished_at: null,
+  },
+  total: 3,
+  counts: {},
+  ...overrides,
+});
+
+const row = (overrides: Partial<ResultOut> & Pick<ResultOut, "item_idx">): ResultOut => ({
+  status: "pending",
+  attempts: 0,
+  output_text: null,
+  output_truncated: false,
+  finish_reason: null,
+  input_tokens: null,
+  output_tokens: null,
+  latency_ms: null,
+  error_code: null,
+  started_at: null,
+  finished_at: null,
+  ...overrides,
+});
+
+const page = (meta: ExperimentOut, items: ResultOut[] = []): ResultsPage => ({
+  experiment: meta,
+  offset: 0,
+  items,
+});
+
+function setup({
+  role = "member",
+  answers = [() => HttpResponse.json(page(experiment()))],
+  cancel = [() => HttpResponse.json(experiment({ status: "cancelled" }))],
+}: {
+  role?: Role;
+  answers?: (() => Response)[];
+  cancel?: (() => Response)[];
+} = {}) {
+  let polls = 0;
+  let cancels = 0;
+  let orgCalls = 0;
+  server.use(
+    http.get("/api/auth/session", () =>
+      HttpResponse.json<SessionOut>({
+        ...sessionOf(USER_A, "tok-a"),
+        organizations: [{ id: ORG_ID, name: "Acme", role }],
+      }),
+    ),
+    http.get(`/api/orgs/${ORG_ID}`, () => {
+      orgCalls += 1;
+      return HttpResponse.json<MyOrganization>({ id: ORG_ID, name: "Acme", role });
+    }),
+    http.get(`/api/orgs/${ORG_ID}/experiments/:id/results`, () => {
+      polls += 1;
+      return (answers[Math.min(polls - 1, answers.length - 1)] as () => Response)();
+    }),
+    http.post(`/api/orgs/${ORG_ID}/experiments/:id/cancel`, () => {
+      cancels += 1;
+      return (cancel[Math.min(cancels - 1, cancel.length - 1)] as () => Response)();
+    }),
+  );
+  return {
+    ...renderRoutes(PATH, routes),
+    polls: () => polls,
+    cancels: () => cancels,
+    orgCalls: () => orgCalls,
+  };
+}
+
+const heading = () => screen.findByRole("heading", { name: "Tickets run", level: 1 });
+
+describe("the run page", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("polls while the run can change: rows appear and fill, then polling stops", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const running = experiment({ status: "running", counts: { succeeded: 1, pending: 2 } });
+    const done = experiment({ status: "completed", counts: { succeeded: 3 } });
+    const answer = (index: number) =>
+      row({
+        item_idx: index,
+        status: "succeeded",
+        output_text: `echo: q${String(index)}`,
+        input_tokens: 4,
+        output_tokens: 2,
+        latency_ms: 512,
+      });
+    const { polls } = setup({
+      answers: [
+        () => HttpResponse.json(page(experiment())),
+        () =>
+          HttpResponse.json(page(running, [answer(0), row({ item_idx: 1 }), row({ item_idx: 2 })])),
+        () => HttpResponse.json(page(done, [answer(0), answer(1), answer(2)])),
+      ],
+    });
+
+    await heading();
+    expect(screen.getByText(EXPERIMENT_MESSAGES.waiting)).toBeVisible();
+    expect(screen.getByText("Queued")).toBeVisible();
+
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    const rows = await screen.findByRole("table", { name: "Rows" });
+    expect(within(rows).getByText("echo: q0")).toBeVisible();
+    expect(within(rows).getAllByText("Pending")).toHaveLength(2);
+    expect(screen.getByText("1 of 3 rows finished")).toBeVisible();
+
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await screen.findByText("Completed");
+    expect(within(rows).getAllByText("Succeeded")).toHaveLength(3);
+    expect(screen.getByText("3 of 3 rows finished")).toBeVisible();
+    const after = polls();
+
+    await vi.advanceTimersByTimeAsync(POLL_MS * 3);
+    expect(polls()).toBe(after);
+    // A finished run offers no stop.
+    expect(screen.queryByRole("button", { name: "Stop run…" })).toBeNull();
+  });
+
+  test("output is text, never markup; row and run problems are explained", async () => {
+    setup({
+      answers: [
+        () =>
+          HttpResponse.json(
+            page(
+              experiment({
+                status: "completed_with_errors",
+                counts: { succeeded: 1, failed: 1, unknown: 1 },
+                cell: {
+                  ...experiment().cell,
+                  status: "failed",
+                  error_code: "provider_limit_wait_too_long",
+                },
+              }),
+              [
+                row({ item_idx: 0, status: "succeeded", output_text: "<b>bold</b>" }),
+                row({ item_idx: 1, status: "failed", error_code: "request_refused_by_provider" }),
+                row({ item_idx: 2, status: "unknown" }),
+              ],
+            ),
+          ),
+      ],
+    });
+
+    await heading();
+    const rows = screen.getByRole("table", { name: "Rows" });
+    expect(within(rows).getByText("<b>bold</b>")).toBeVisible();
+    expect(rows.querySelector("b")).toBeNull();
+    expect(within(rows).getByText(RESULT_ERROR.request_refused_by_provider)).toBeVisible();
+    expect(within(rows).getByText(UNKNOWN_ROW)).toBeVisible();
+    expect(screen.getByText(CELL_ERROR.provider_limit_wait_too_long)).toBeVisible();
+    expect(screen.getByText("Completed with errors")).toBeVisible();
+  });
+
+  test("a run cancelled before it started says so, not 'waiting'", async () => {
+    setup({ answers: [() => HttpResponse.json(page(experiment({ status: "cancelled" })))] });
+
+    await heading();
+    expect(screen.getByText(EXPERIMENT_MESSAGES.cancelled_before_start)).toBeVisible();
+    expect(screen.queryByText(EXPERIMENT_MESSAGES.waiting)).toBeNull();
+  });
+
+  test("its author stops it through a confirmation; the page shows what the server says", async () => {
+    const { cancels } = setup({
+      answers: [
+        () => HttpResponse.json(page(experiment())),
+        () => HttpResponse.json(page(experiment({ status: "cancelled" }))),
+      ],
+    });
+
+    await heading();
+    await userEvent.click(screen.getByRole("button", { name: "Stop run…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(await screen.findByText("Cancelled")).toBeVisible();
+    expect(cancels()).toBe(1);
+  });
+
+  test.each([
+    ["member", OTHER_USER, false],
+    ["member", USER_A.id, true],
+    ["admin", OTHER_USER, true],
+    ["owner", OTHER_USER, true],
+  ] as const)("a %s, author %s: Stop offered %s", async (role, author, offered) => {
+    setup({
+      role,
+      answers: [() => HttpResponse.json(page(experiment({ created_by: author })))],
+    });
+
+    await heading();
+    expect(screen.queryByRole("button", { name: "Stop run…" }) !== null).toBe(offered);
+  });
+
+  test("refused (the role changed meanwhile): the text in the dialog, the organization asked again", async () => {
+    const { orgCalls } = setup({
+      cancel: [() => HttpResponse.json({ error: { code: "forbidden" } }, { status: 403 })],
+    });
+    await heading();
+    const before = orgCalls();
+
+    await userEvent.click(screen.getByRole("button", { name: "Stop run…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
+
+    expect(await within(dialog).findByText(EXPERIMENT_MESSAGES.forbidden)).toBeVisible();
+    await waitFor(() => {
+      expect(orgCalls()).toBeGreaterThan(before);
+    });
+  });
+
+  test("no answer to Stop: says it is unconfirmed and reads the run again; no second request", async () => {
+    const { cancels, polls } = setup({ cancel: [() => HttpResponse.error()] });
+    await heading();
+    const before = polls();
+
+    await userEvent.click(screen.getByRole("button", { name: "Stop run…" }));
+    await userEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Stop run" }),
+    );
+
+    expect(await screen.findByText(EXPERIMENT_MESSAGES.cancel_unconfirmed)).toBeVisible();
+    await waitFor(() => {
+      expect(polls()).toBeGreaterThan(before);
+    });
+    await settle();
+    expect(cancels()).toBe(1);
+  });
+
+  test("not found: another organization's run, a deleted one, or an id the API would not write", async () => {
+    setup({
+      answers: [() => HttpResponse.json({ error: { code: "not_found" } }, { status: 404 })],
+    });
+    expect(await screen.findByText(MESSAGES.experiment_not_found)).toBeVisible();
+  });
+
+  test("an error without data offers a retry", async () => {
+    const { polls } = setup({
+      answers: [
+        // Not retried by the query client (a 5xx would be, once): the error state shows.
+        () => HttpResponse.json({ error: { code: "forbidden" } }, { status: 403 }),
+        () => HttpResponse.json(page(experiment())),
+      ],
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+
+    await heading();
+    expect(polls()).toBe(2);
+  });
+});
+
+test("a non-canonical id is not found without a request", async () => {
+  server.use(
+    http.get("/api/auth/session", () =>
+      HttpResponse.json<SessionOut>({
+        ...sessionOf(USER_A, "tok-a"),
+        organizations: [{ id: ORG_ID, name: "Acme", role: "member" }],
+      }),
+    ),
+    http.get(`/api/orgs/${ORG_ID}`, () =>
+      HttpResponse.json<MyOrganization>({ id: ORG_ID, name: "Acme", role: "member" }),
+    ),
+  );
+  renderRoutes(`/orgs/${ORG_ID}/experiments/${EXPERIMENT_ID.toUpperCase()}`, routes);
+
+  expect(await screen.findByText(MESSAGES.experiment_not_found)).toBeVisible();
+});

@@ -15,9 +15,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.db import violated_constraint
-from benchpress_api.errors import Forbidden, InvalidDataset, NameTaken, NotFound
+from benchpress_api.errors import DatasetInUse, Forbidden, InvalidDataset, NameTaken, NotFound
 from benchpress_api.models import Dataset
 from benchpress_api.repositories import datasets
+from benchpress_api.repositories import experiments as experiments_repo
 from benchpress_api.services import projects
 from benchpress_api.settings import Settings
 from benchpress_api.tenancy import OrgContext
@@ -157,8 +158,17 @@ async def items_page(
 
 
 async def delete(db: AsyncSession, ctx: OrgContext, dataset_id: uuid.UUID) -> None:
-    """The author or an admin/owner (decision R13)."""
-    dataset = await get(db, ctx, dataset_id)
+    """The author or an admin/owner (decision R13), and only while no experiment uses it.
+
+    The only code path that deletes a dataset (a test keeps it so). The foreign keys from
+    experiments and results cascade, for the project delete; the protection of their
+    results is this check, made after the row lock so a launch cannot slip in between.
+    """
+    dataset = await datasets.get_for_update(db, ctx, dataset_id)
+    if dataset is None:
+        raise NotFound
     if not projects.can_modify(ctx, dataset.created_by):
         raise Forbidden
+    if await experiments_repo.dataset_has_experiments(db, ctx, dataset_id):
+        raise DatasetInUse
     await datasets.delete_one(db, ctx, dataset_id)

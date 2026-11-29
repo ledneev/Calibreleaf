@@ -167,6 +167,9 @@ NOT_SENSITIVE = {
     "delete_project": "ordinary work; typed confirmation in the UI (step e7)",
     "upload_dataset": "ordinary work inside the organization",
     "delete_dataset": "ordinary work; the author or an admin (R13)",
+    "create_prompt": "ordinary work inside the organization",
+    "create_experiment": "ordinary work inside the organization (no budget yet: PR-4)",
+    "cancel_experiment": "stops work: protective; the author or an admin",
 }
 
 

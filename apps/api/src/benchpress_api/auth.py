@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
 from benchpress_api.errors import CsrfInvalid, NotAuthenticated, ReauthenticationRequired
+from benchpress_api.run_settings import RunSettings
 from benchpress_api.security.csrf import issue_token, verify_token
 from benchpress_api.security.in_flight import InFlight
 from benchpress_api.security.passwords import PasswordHasher
@@ -21,6 +22,10 @@ from benchpress_api.tenancy import UserContext, enter_user_context
 
 def get_settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
+
+
+def get_run_settings(request: Request) -> RunSettings:
+    return cast(RunSettings, request.app.state.run_settings)
 
 
 def get_password_hasher(request: Request) -> PasswordHasher:
@@ -47,6 +52,7 @@ def client_ip(request: Request) -> str | None:
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+RunSettingsDep = Annotated[RunSettings, Depends(get_run_settings)]
 HasherDep = Annotated[PasswordHasher, Depends(get_password_hasher)]
 RateLimiterDep = Annotated[RateLimiter, Depends(get_rate_limiter)]
 InvitationHashingDep = Annotated[InFlight, Depends(get_invitation_hashing)]

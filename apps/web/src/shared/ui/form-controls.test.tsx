@@ -3,8 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { fireEvent } from "@testing-library/react";
 import { useState } from "react";
 import { Checkbox } from "./checkbox";
+import { Field } from "./field";
 import { SegmentedControl } from "./segmented-control";
 import { Slider } from "./slider";
+import { Textarea } from "./textarea";
 
 const PROMPTS = [
   { value: "all", label: "All" },
@@ -94,4 +96,20 @@ test("Checkbox toggles from its label", async () => {
   const box = screen.getByRole("checkbox", { name: "Hide below threshold" });
   await user.click(screen.getByText("Hide below threshold"));
   expect(box).toBeChecked();
+});
+
+test("Textarea is labelled by its Field, keeps typed lines and shows an error", async () => {
+  const newline = String.fromCharCode(10);
+  render(
+    <Field label="Prompt" error="Enter the prompt">
+      {(c) => <Textarea {...c} />}
+    </Field>,
+  );
+  const box = screen.getByRole("textbox", { name: "Prompt" });
+
+  await userEvent.type(box, "a{Enter}b");
+
+  expect(box).toHaveValue(`a${newline}b`);
+  expect(box).toHaveAttribute("aria-invalid", "true");
+  expect(box).toHaveAccessibleDescription("Enter the prompt");
 });

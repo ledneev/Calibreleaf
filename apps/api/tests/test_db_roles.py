@@ -2,6 +2,7 @@
 
 import pytest
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from benchpress_api.db import create_engine
@@ -13,21 +14,63 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.mark.usefixtures("migrated")
-async def test_app_role_is_subject_to_rls(app_engine: AsyncEngine) -> None:
+@pytest.mark.parametrize("role", ["benchpress_app", "benchpress_worker"])
+async def test_runtime_roles_are_subject_to_rls(app_engine: AsyncEngine, role: str) -> None:
     async with app_engine.connect() as conn:
         row = (
             await conn.execute(
                 text(
                     """
-                    select r.rolsuper, r.rolbypassrls,
-                           (select count(*) from pg_class c where c.relowner = r.oid) as owned
-                    from pg_roles r where r.rolname = 'benchpress_app'
+                    select r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb,
+                           (select count(*) from pg_class c where c.relowner = r.oid) as owned,
+                           (select count(*) from pg_auth_members m
+                             where m.member = r.oid) as member_of
+                    from pg_roles r where r.rolname = :role
                     """
-                )
+                ),
+                {"role": role},
             )
         ).one()
 
-    assert tuple(row) == (False, False, 0)
+    # No membership either: a granted role (say, the app's) would bring its rights along.
+    assert tuple(row) == (False, False, False, False, 0, 0)
+
+
+@pytest.mark.usefixtures("migrated")
+async def test_public_cannot_create_temporary_tables(app_engine: AsyncEngine) -> None:
+    """ADR-0003: REVOKE TEMP ... FROM PUBLIC. Checked through the privilege functions, not
+    the ACL: a NULL datacl means the defaults, which include TEMP for PUBLIC."""
+    async with app_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    """
+                    select r.name,
+                           has_database_privilege(r.name, current_database(), 'TEMP'),
+                           has_database_privilege(r.name, current_database(), 'CONNECT')
+                    from unnest(array['public', 'benchpress_app', 'benchpress_worker'])
+                         as r(name)
+                    order by r.name
+                    """
+                )
+            )
+        ).all()
+
+    assert [tuple(r) for r in rows] == [
+        ("benchpress_app", False, True),
+        ("benchpress_worker", False, True),
+        ("public", False, True),
+    ]
+
+
+@pytest.mark.usefixtures("migrated")
+async def test_runtime_roles_get_no_temporary_table(
+    app_engine: AsyncEngine, worker_engine: AsyncEngine
+) -> None:
+    for engine in (app_engine, worker_engine):
+        async with engine.connect() as conn:
+            with pytest.raises(ProgrammingError, match="permission denied"):
+                await conn.execute(text("create temporary table probe (id int)"))
 
 
 @pytest.mark.usefixtures("migrated")

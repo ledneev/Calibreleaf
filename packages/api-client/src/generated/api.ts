@@ -53,6 +53,37 @@ export interface AcceptedOrganization {
   role: Role;
 }
 
+export type CellOutStatus = (typeof CellOutStatus)[keyof typeof CellOutStatus];
+
+export const CellOutStatus = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  completed_with_errors: "completed_with_errors",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type CellOutErrorCode = (typeof CellOutErrorCode)[keyof typeof CellOutErrorCode] | null;
+
+export const CellOutErrorCode = {
+  job_attempts_exhausted: "job_attempts_exhausted",
+  model_unavailable: "model_unavailable",
+  provider_limit_wait_too_long: "provider_limit_wait_too_long",
+  request_refused_by_provider: "request_refused_by_provider",
+} as const;
+
+export interface CellOut {
+  id: string;
+  prompt_version_id: string;
+  provider: string;
+  model: string;
+  max_output_tokens: number;
+  status: CellOutStatus;
+  error_code: CellOutErrorCode;
+  finished_at: string | null;
+}
+
 export interface ChangePasswordRequest {
   /** @maxLength 512 */
   new_password: string;
@@ -101,6 +132,61 @@ export interface DatasetOut {
   columns: string[];
   created_by: string | null;
   created_at: string;
+}
+
+export interface ExperimentIn {
+  /** Chosen by the client (a random UUID), once per launch: sending the same launch again with it is safe and answers 200 with the experiment; a different launch with it is 409 conflict. */
+  id: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  dataset_id: string;
+  prompt_version_id: string;
+  /** @maxLength 100 */
+  provider: string;
+  /** @maxLength 200 */
+  model: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_output_tokens: number;
+}
+
+export type ExperimentOutStatus = (typeof ExperimentOutStatus)[keyof typeof ExperimentOutStatus];
+
+export const ExperimentOutStatus = {
+  draft: "draft",
+  queued: "queued",
+  running: "running",
+  cancelling: "cancelling",
+  cancelled: "cancelled",
+  completed: "completed",
+  completed_with_errors: "completed_with_errors",
+  failed: "failed",
+} as const;
+
+export interface ExperimentOut {
+  id: string;
+  project_id: string;
+  dataset_id: string;
+  name: string;
+  status: ExperimentOutStatus;
+  created_by: string | null;
+  created_at: string;
+  finished_at: string | null;
+  cell: CellOut;
+  /** Rows the run will have: the dataset's row count. */
+  total: number;
+  /** Rows by status; rows appear when a worker starts the run. */
+  counts: Partial<
+    Record<
+      "pending" | "running" | "succeeded" | "failed" | "unknown" | "cancelled" | "not_run",
+      number
+    >
+  >;
 }
 
 export type ValidationErrorCtx = { [key: string]: unknown };
@@ -177,11 +263,19 @@ export interface NameLimits {
   column_name: TextLimit;
 }
 
+export interface RunLimits {
+  /** Highest max_output_tokens of an experiment; a model's own limit (GET /api/models) can be lower. */
+  max_output_tokens_cap: number;
+  /** Maximum size of a prompt's system text and of its user template, each, in UTF-8 bytes as sent (not normalized, not trimmed). */
+  prompt_text_max_bytes: number;
+}
+
 export interface LimitsOut {
   dataset: DatasetLimits;
   names: NameLimits;
   /** Policy for a new password. */
   password: PasswordPolicy;
+  run: RunLimits;
 }
 
 export interface LoginRequest {
@@ -202,6 +296,13 @@ export interface MemberOut {
   email: string;
   role: Role;
   joined_at: string;
+}
+
+export interface ModelOut {
+  provider: string;
+  model: string;
+  /** The highest max_output_tokens allowed. */
+  max_output_tokens: number;
 }
 
 export interface MyOrganization {
@@ -245,6 +346,80 @@ export interface ProjectOut {
 export interface ProjectPatch {
   name?: string | null;
   description?: string | null;
+}
+
+export interface PromptIn {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /** The system message, not a template. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits). */
+  system?: string;
+  /** The user message. `{{column}}` (a name of letters, digits and _, at most 64, not starting with a digit, no spaces inside the braces) is replaced by the item's value of that column, once; everything else is text. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits). */
+  user_template: string;
+}
+
+export interface PromptVersionOut {
+  id: string;
+  version: number;
+  system: string;
+  user_template: string;
+  /** The template's columns, in first-seen order. */
+  variables: string[];
+  created_at: string;
+}
+
+export interface PromptOut {
+  id: string;
+  project_id: string;
+  name: string;
+  created_by: string | null;
+  created_at: string;
+  version: PromptVersionOut;
+}
+
+export type ResultOutStatus = (typeof ResultOutStatus)[keyof typeof ResultOutStatus];
+
+export const ResultOutStatus = {
+  pending: "pending",
+  running: "running",
+  succeeded: "succeeded",
+  failed: "failed",
+  unknown: "unknown",
+  cancelled: "cancelled",
+  not_run: "not_run",
+} as const;
+
+export type ResultOutErrorCode =
+  (typeof ResultOutErrorCode)[keyof typeof ResultOutErrorCode] | null;
+
+export const ResultOutErrorCode = {
+  provider_unavailable: "provider_unavailable",
+  rate_limited: "rate_limited",
+  request_refused_by_provider: "request_refused_by_provider",
+} as const;
+
+export interface ResultOut {
+  item_idx: number;
+  status: ResultOutStatus;
+  attempts: number;
+  /** Untrusted model output: show as text only. */
+  output_text: string | null;
+  output_truncated: boolean;
+  finish_reason: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  latency_ms: number | null;
+  error_code: ResultOutErrorCode;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ResultsPage {
+  experiment: ExperimentOut;
+  offset: number;
+  items: ResultOut[];
 }
 
 export interface RoleIn {
@@ -297,6 +472,19 @@ export type UploadDatasetBody = {
 };
 
 export type ListDatasetItemsParams = {
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type ListExperimentResultsParams = {
   /**
    * @minimum 0
    * @maximum 2147483647
@@ -3715,6 +3903,718 @@ export function useListDatasetItems<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
   const queryOptions = getListDatasetItemsQueryOptions(orgId, datasetId, params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getCreatePromptUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/prompts`;
+};
+
+/**
+ * A prompt with its first version. Members create.
+ * @summary Create Prompt
+ */
+export const createPrompt = async (
+  orgId: string,
+  projectId: string,
+  promptIn: PromptIn,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<PromptOut> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<PromptOut>(getCreatePromptUrl(orgId, projectId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(promptIn),
+  });
+};
+
+export const getCreatePromptMutationKey = () => ["createPrompt"] as const;
+
+export const getCreatePromptMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createPrompt>>,
+    TError,
+    CreatePromptMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createPrompt>>,
+  TError,
+  CreatePromptMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCreatePromptMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createPrompt>>,
+    CreatePromptMutationVariables
+  > = (props) => {
+    const { orgId, projectId, data } = props ?? {};
+
+    return createPrompt(orgId, projectId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreatePromptMutationResult = NonNullable<Awaited<ReturnType<typeof createPrompt>>>;
+export type CreatePromptMutationBody = PromptIn;
+export type CreatePromptMutationError = HTTPValidationError;
+export type CreatePromptMutationVariables = { orgId: string; projectId: string; data: PromptIn };
+
+/**
+ * @summary Create Prompt
+ */
+export const useCreatePrompt = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof createPrompt>>,
+      TError,
+      CreatePromptMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof createPrompt>>,
+  TError,
+  CreatePromptMutationVariables,
+  TContext
+> => {
+  return useMutation(getCreatePromptMutationOptions(options), queryClient);
+};
+
+export const getCreateExperimentUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/experiments`;
+};
+
+/**
+ * Create an experiment with one cell and queue it. Members launch.
+ * @summary Create Experiment
+ */
+export const createExperiment = async (
+  orgId: string,
+  projectId: string,
+  experimentIn: ExperimentIn,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ExperimentOut> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<ExperimentOut>(getCreateExperimentUrl(orgId, projectId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(experimentIn),
+  });
+};
+
+export const getCreateExperimentMutationKey = () => ["createExperiment"] as const;
+
+export const getCreateExperimentMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createExperiment>>,
+    TError,
+    CreateExperimentMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createExperiment>>,
+  TError,
+  CreateExperimentMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCreateExperimentMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createExperiment>>,
+    CreateExperimentMutationVariables
+  > = (props) => {
+    const { orgId, projectId, data } = props ?? {};
+
+    return createExperiment(orgId, projectId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateExperimentMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createExperiment>>
+>;
+export type CreateExperimentMutationBody = ExperimentIn;
+export type CreateExperimentMutationError = HTTPValidationError;
+export type CreateExperimentMutationVariables = {
+  orgId: string;
+  projectId: string;
+  data: ExperimentIn;
+};
+
+/**
+ * @summary Create Experiment
+ */
+export const useCreateExperiment = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof createExperiment>>,
+      TError,
+      CreateExperimentMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof createExperiment>>,
+  TError,
+  CreateExperimentMutationVariables,
+  TContext
+> => {
+  return useMutation(getCreateExperimentMutationOptions(options), queryClient);
+};
+
+export const getGetExperimentUrl = (orgId: string, experimentId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/experiments/${encodeURIComponent(String(experimentId))}`;
+};
+
+/**
+ * @summary Get Experiment
+ */
+export const getExperiment = async (
+  orgId: string,
+  experimentId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ExperimentOut> => {
+  return apiFetch<ExperimentOut>(getGetExperimentUrl(orgId, experimentId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetExperimentQueryKey = (orgId: string, experimentId: string) => {
+  return [`/api/orgs/${orgId}/experiments/${experimentId}`] as const;
+};
+
+export const getGetExperimentQueryOptions = <
+  TData = Awaited<ReturnType<typeof getExperiment>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  experimentId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getExperiment>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetExperimentQueryKey(orgId, experimentId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getExperiment>>> = ({ signal }) =>
+    getExperiment(orgId, experimentId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled:
+      orgId !== null && orgId !== undefined && experimentId !== null && experimentId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getExperiment>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetExperimentQueryResult = NonNullable<Awaited<ReturnType<typeof getExperiment>>>;
+export type GetExperimentQueryError = HTTPValidationError;
+
+export function useGetExperiment<
+  TData = Awaited<ReturnType<typeof getExperiment>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  experimentId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getExperiment>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getExperiment>>,
+          TError,
+          Awaited<ReturnType<typeof getExperiment>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetExperiment<
+  TData = Awaited<ReturnType<typeof getExperiment>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  experimentId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getExperiment>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getExperiment>>,
+          TError,
+          Awaited<ReturnType<typeof getExperiment>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetExperiment<
+  TData = Awaited<ReturnType<typeof getExperiment>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  experimentId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getExperiment>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary Get Experiment
+ */
+
+export function useGetExperiment<
+  TData = Awaited<ReturnType<typeof getExperiment>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  experimentId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getExperiment>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetExperimentQueryOptions(orgId, experimentId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getListExperimentResultsUrl = (
+  orgId: string,
+  experimentId: string,
+  params?: ListExperimentResultsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/orgs/${encodeURIComponent(String(orgId))}/experiments/${encodeURIComponent(String(experimentId))}/results?${stringifiedParams}`
+    : `/api/orgs/${encodeURIComponent(String(orgId))}/experiments/${encodeURIComponent(String(experimentId))}/results`;
+};
+
+/**
+ * Rows in dataset order. The experiment comes along, so one poll shows both.
+ * @summary List Experiment Results
+ */
+export const listExperimentResults = async (
+  orgId: string,
+  experimentId: string,
+  params?: ListExperimentResultsParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ResultsPage> => {
+  return apiFetch<ResultsPage>(getListExperimentResultsUrl(orgId, experimentId, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListExperimentResultsQueryKey = (
+  orgId: string,
+  experimentId: string,
+  params?: ListExperimentResultsParams,
+) => {
+  return [
+    `/api/orgs/${orgId}/experiments/${experimentId}/results`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getListExperimentResultsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listExperimentResults>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  experimentId: string,
+  params?: ListExperimentResultsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listExperimentResults>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListExperimentResultsQueryKey(orgId, experimentId, params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listExperimentResults>>> = ({ signal }) =>
+    listExperimentResults(orgId, experimentId, params, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled:
+      orgId !== null && orgId !== undefined && experimentId !== null && experimentId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listExperimentResults>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type ListExperimentResultsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listExperimentResults>>
+>;
+export type ListExperimentResultsQueryError = HTTPValidationError;
+
+export function useListExperimentResults<
+  TData = Awaited<ReturnType<typeof listExperimentResults>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  experimentId: string,
+  params: undefined | ListExperimentResultsParams,
+  options: {
+    query: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listExperimentResults>>, TError, TData>
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listExperimentResults>>,
+          TError,
+          Awaited<ReturnType<typeof listExperimentResults>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListExperimentResults<
+  TData = Awaited<ReturnType<typeof listExperimentResults>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  experimentId: string,
+  params?: ListExperimentResultsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listExperimentResults>>, TError, TData>
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listExperimentResults>>,
+          TError,
+          Awaited<ReturnType<typeof listExperimentResults>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListExperimentResults<
+  TData = Awaited<ReturnType<typeof listExperimentResults>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  experimentId: string,
+  params?: ListExperimentResultsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listExperimentResults>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Experiment Results
+ */
+
+export function useListExperimentResults<
+  TData = Awaited<ReturnType<typeof listExperimentResults>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  experimentId: string,
+  params?: ListExperimentResultsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listExperimentResults>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListExperimentResultsQueryOptions(orgId, experimentId, params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getCancelExperimentUrl = (orgId: string, experimentId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/experiments/${encodeURIComponent(String(experimentId))}/cancel`;
+};
+
+/**
+ * The author or an admin/owner. Safe to repeat: a finished experiment stays as it is.
+ * @summary Cancel Experiment
+ */
+export const cancelExperiment = async (
+  orgId: string,
+  experimentId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ExperimentOut> => {
+  return apiFetch<ExperimentOut>(getCancelExperimentUrl(orgId, experimentId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getCancelExperimentMutationKey = () => ["cancelExperiment"] as const;
+
+export const getCancelExperimentMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof cancelExperiment>>,
+    TError,
+    CancelExperimentMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof cancelExperiment>>,
+  TError,
+  CancelExperimentMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCancelExperimentMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof cancelExperiment>>,
+    CancelExperimentMutationVariables
+  > = (props) => {
+    const { orgId, experimentId } = props ?? {};
+
+    return cancelExperiment(orgId, experimentId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CancelExperimentMutationResult = NonNullable<
+  Awaited<ReturnType<typeof cancelExperiment>>
+>;
+
+export type CancelExperimentMutationError = HTTPValidationError;
+export type CancelExperimentMutationVariables = { orgId: string; experimentId: string };
+
+/**
+ * @summary Cancel Experiment
+ */
+export const useCancelExperiment = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof cancelExperiment>>,
+      TError,
+      CancelExperimentMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof cancelExperiment>>,
+  TError,
+  CancelExperimentMutationVariables,
+  TContext
+> => {
+  return useMutation(getCancelExperimentMutationOptions(options), queryClient);
+};
+
+export const getListModelsUrl = () => {
+  return `/api/models`;
+};
+
+/**
+ * Models an experiment may run. Empty in production until real providers exist.
+ * @summary List Models
+ */
+export const listModels = async (options?: Parameters<typeof apiFetch>[1]): Promise<ModelOut[]> => {
+  return apiFetch<ModelOut[]>(getListModelsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListModelsQueryKey = () => {
+  return [`/api/models`] as const;
+};
+
+export const getListModelsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listModels>>,
+  TError = unknown,
+>(options?: {
+  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>;
+  request?: SecondParameter<typeof apiFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListModelsQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listModels>>> = ({ signal }) =>
+    listModels({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listModels>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type ListModelsQueryResult = NonNullable<Awaited<ReturnType<typeof listModels>>>;
+export type ListModelsQueryError = unknown;
+
+export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = unknown>(
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listModels>>,
+          TError,
+          Awaited<ReturnType<typeof listModels>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listModels>>,
+          TError,
+          Awaited<ReturnType<typeof listModels>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Models
+ */
+
+export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = unknown>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListModelsQueryOptions(options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;

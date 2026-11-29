@@ -233,7 +233,8 @@ GET endpoints never change state; a test over the list of routes checks this.
   `kind` is `account` or `ip`. `key_hash` is an HMAC of the normalized e-mail or IP key, so the
   e-mails and IPs themselves are not stored. Each key gives at most one row per window. Rows
   older than the longest window (24 h) are deleted: in stage 1 in batches of 1000 rows while
-  handling a sign-in, from stage 2 by a periodic worker job. Garbage from non-existent e-mails
+  handling a sign-in, also from stage 2: the worker holds no right on any auth table
+  (ADR-0003, the human's decision of 2026-11-19). Garbage from non-existent e-mails
   is bounded by the IP limit. Every failure also increments the IP counter, and requests over
   the limit are cut off at step 3, before the write at step 5. So one IP creates no more
   `account` keys per window than its IP limit allows.
@@ -413,7 +414,9 @@ RLS in Postgres.
 **Row-Level Security from stage 1**
 - **Two database roles, no `BYPASSRLS` at all.** `benchpress_owner` owns the schema and runs
   the Alembic migrations. `benchpress_app` is the role the application runs as. It has no
-  `SUPERUSER` and no `BYPASSRLS`, it owns no tables, it has DML rights only. In addition,
+  `SUPERUSER` and no `BYPASSRLS`, it owns no tables, it has DML rights only. Since stage 2 a
+  third, `benchpress_worker` (ADR-0003), the same kind of role with no default privileges:
+  each migration grants it exactly what the background job needs. In addition,
   `ENABLE` and `FORCE ROW LEVEL SECURITY` are on for every tenant-scoped table [22]. No role in
   the schema needs `BYPASSRLS` (an early version of this ADR introduced such a role for
   invitations, see below). This is deliberate: on many managed Postgres services such a role
@@ -498,10 +501,11 @@ RLS in Postgres.
   - **the `create-owner` CLI**: generates the organization's UUID in code, sets `app.org_id`,
     then in one transaction inserts `organizations` (passes `WITH CHECK id = app.org_id`),
     `users` and a membership with the owner role;
-  - **workers (stage 2)**: the job payload contains `org_id` (and `user_id`, if the job runs on
-    behalf of a user). The worker sets the context at the start of each of the job's
-    transactions. A job that needs to walk all organizations cannot see their list by itself:
-    how to do it is a decision for the ADR on workers, not a default RLS bypass.
+  - **workers (stage 2)**: decided in ADR-0003. A job is a row of `job_queue` with its
+    `org_id` and no payload; the worker, as `benchpress_worker`, sees every organization's
+    jobs there (role-scoped policies on a table with no tenant data) and sets `app.org_id`
+    at the start of each of the job's transactions, where `job_queue.org_id` authorizes
+    nothing by itself. No RLS bypass.
 - **The RLS coverage test works from a list of exceptions, not from the `org_id` column.** The
   test goes over all tables of the `public` schema. Every table is either explicitly listed
   among the non-tenant tables (`users`, `sessions`, `login_attempts`, `alembic_version`) or
@@ -517,7 +521,8 @@ Open sign-up, e-mail verification and sending e-mails, password reset, OAuth sig
 - New dependencies: only `argon2-cffi`. The rest is the standard library (`secrets`,
   `hashlib`, `hmac`) and the stack already chosen.
 - Docker Compose and Testcontainers create the database roles `benchpress_owner` and
-  `benchpress_app`; there is no role with `BYPASSRLS`. **Tests must run as the
+  `benchpress_app` (and since stage 2 `benchpress_worker`, ADR-0003); there is no role with
+  `BYPASSRLS`. **Tests must run as the
   `benchpress_app` role**: a superuser bypasses RLS by default, and isolation tests would be
   green even with broken policies.
 - A separate connection string for migrations (owner) and for the application (app).

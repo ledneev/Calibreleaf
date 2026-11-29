@@ -1319,6 +1319,343 @@
           }
         }
       }
+    },
+    "/api/orgs/{org_id}/projects/{project_id}/prompts": {
+      "post": {
+        "tags": ["prompts"],
+        "summary": "Create Prompt",
+        "description": "A prompt with its first version. Members create.",
+        "operationId": "create_prompt",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orgs/{org_id}/projects/{project_id}/experiments": {
+      "post": {
+        "tags": ["experiments"],
+        "summary": "Create Experiment",
+        "description": "Create an experiment with one cell and queue it. Members launch.",
+        "operationId": "create_experiment",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExperimentIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentOut"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "A repeat of the same launch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orgs/{org_id}/experiments/{experiment_id}": {
+      "get": {
+        "tags": ["experiments"],
+        "summary": "Get Experiment",
+        "operationId": "get_experiment",
+        "parameters": [
+          {
+            "name": "experiment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Experiment Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orgs/{org_id}/experiments/{experiment_id}/results": {
+      "get": {
+        "tags": ["experiments"],
+        "summary": "List Experiment Results",
+        "description": "Rows in dataset order. The experiment comes along, so one poll shows both.",
+        "operationId": "list_experiment_results",
+        "parameters": [
+          {
+            "name": "experiment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Experiment Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultsPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orgs/{org_id}/experiments/{experiment_id}/cancel": {
+      "post": {
+        "tags": ["experiments"],
+        "summary": "Cancel Experiment",
+        "description": "The author or an admin/owner. Safe to repeat: a finished experiment stays as it is.",
+        "operationId": "cancel_experiment",
+        "parameters": [
+          {
+            "name": "experiment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Experiment Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/models": {
+      "get": {
+        "tags": ["experiments"],
+        "summary": "List Models",
+        "description": "Models an experiment may run. Empty in production until real providers exist.",
+        "operationId": "list_models",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ModelOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Models"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1366,6 +1703,85 @@
         "type": "object",
         "required": ["id", "name", "role"],
         "title": "AcceptedOrganization"
+      },
+      "CellOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "prompt_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Prompt Version Id"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "max_output_tokens": {
+            "type": "integer",
+            "title": "Max Output Tokens"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "completed_with_errors",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "job_attempts_exhausted",
+                  "model_unavailable",
+                  "provider_limit_wait_too_long",
+                  "request_refused_by_provider"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "prompt_version_id",
+          "provider",
+          "model",
+          "max_output_tokens",
+          "status",
+          "error_code",
+          "finished_at"
+        ],
+        "title": "CellOut"
       },
       "ChangePasswordRequest": {
         "properties": {
@@ -1476,6 +1892,167 @@
           "created_at"
         ],
         "title": "DatasetOut"
+      },
+      "ExperimentIn": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "Chosen by the client (a random UUID), once per launch: sending the same launch again with it is safe and answers 200 with the experiment; a different launch with it is 409 conflict."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "prompt_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Prompt Version Id"
+          },
+          "provider": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Provider"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Model"
+          },
+          "max_output_tokens": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Max Output Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "dataset_id",
+          "prompt_version_id",
+          "provider",
+          "model",
+          "max_output_tokens"
+        ],
+        "title": "ExperimentIn"
+      },
+      "ExperimentOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "queued",
+              "running",
+              "cancelling",
+              "cancelled",
+              "completed",
+              "completed_with_errors",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "cell": {
+            "$ref": "#/components/schemas/CellOut"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Rows the run will have: the dataset's row count."
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "pending",
+                "running",
+                "succeeded",
+                "failed",
+                "unknown",
+                "cancelled",
+                "not_run"
+              ]
+            },
+            "type": "object",
+            "title": "Counts",
+            "description": "Rows by status; rows appear when a worker starts the run."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "dataset_id",
+          "name",
+          "status",
+          "created_by",
+          "created_at",
+          "finished_at",
+          "cell",
+          "total",
+          "counts"
+        ],
+        "title": "ExperimentOut"
       },
       "HTTPValidationError": {
         "properties": {
@@ -1653,10 +2230,13 @@
           "password": {
             "$ref": "#/components/schemas/PasswordPolicy",
             "description": "Policy for a new password."
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunLimits"
           }
         },
         "type": "object",
-        "required": ["dataset", "names", "password"],
+        "required": ["dataset", "names", "password", "run"],
         "title": "LimitsOut"
       },
       "LoginRequest": {
@@ -1701,6 +2281,26 @@
         "type": "object",
         "required": ["user_id", "email", "role", "joined_at"],
         "title": "MemberOut"
+      },
+      "ModelOut": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "max_output_tokens": {
+            "type": "integer",
+            "title": "Max Output Tokens",
+            "description": "The highest max_output_tokens allowed."
+          }
+        },
+        "type": "object",
+        "required": ["provider", "model", "max_output_tokens"],
+        "title": "ModelOut"
       },
       "MyOrganization": {
         "properties": {
@@ -1877,6 +2477,266 @@
         "type": "object",
         "title": "ProjectPatch"
       },
+      "PromptIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "system": {
+            "type": "string",
+            "title": "System",
+            "description": "The system message, not a template. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits).",
+            "default": ""
+          },
+          "user_template": {
+            "type": "string",
+            "title": "User Template",
+            "description": "The user message. `{{column}}` (a name of letters, digits and _, at most 64, not starting with a digit, no spaces inside the braces) is replaced by the item's value of that column, once; everything else is text. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits)."
+          }
+        },
+        "type": "object",
+        "required": ["name", "user_template"],
+        "title": "PromptIn"
+      },
+      "PromptOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "version": {
+            "$ref": "#/components/schemas/PromptVersionOut"
+          }
+        },
+        "type": "object",
+        "required": ["id", "project_id", "name", "created_by", "created_at", "version"],
+        "title": "PromptOut"
+      },
+      "PromptVersionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "system": {
+            "type": "string",
+            "title": "System"
+          },
+          "user_template": {
+            "type": "string",
+            "title": "User Template"
+          },
+          "variables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Variables",
+            "description": "The template's columns, in first-seen order."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": ["id", "version", "system", "user_template", "variables", "created_at"],
+        "title": "PromptVersionOut"
+      },
+      "ResultOut": {
+        "properties": {
+          "item_idx": {
+            "type": "integer",
+            "title": "Item Idx"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "failed",
+              "unknown",
+              "cancelled",
+              "not_run"
+            ],
+            "title": "Status"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "output_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Text",
+            "description": "Untrusted model output: show as text only."
+          },
+          "output_truncated": {
+            "type": "boolean",
+            "title": "Output Truncated"
+          },
+          "finish_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Reason"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["provider_unavailable", "rate_limited", "request_refused_by_provider"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_idx",
+          "status",
+          "attempts",
+          "output_text",
+          "output_truncated",
+          "finish_reason",
+          "input_tokens",
+          "output_tokens",
+          "latency_ms",
+          "error_code",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "ResultOut"
+      },
+      "ResultsPage": {
+        "properties": {
+          "experiment": {
+            "$ref": "#/components/schemas/ExperimentOut"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResultOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": ["experiment", "offset", "items"],
+        "title": "ResultsPage"
+      },
       "Role": {
         "type": "string",
         "enum": ["owner", "admin", "member"],
@@ -1891,6 +2751,23 @@
         "type": "object",
         "required": ["role"],
         "title": "RoleIn"
+      },
+      "RunLimits": {
+        "properties": {
+          "max_output_tokens_cap": {
+            "type": "integer",
+            "title": "Max Output Tokens Cap",
+            "description": "Highest max_output_tokens of an experiment; a model's own limit (GET /api/models) can be lower."
+          },
+          "prompt_text_max_bytes": {
+            "type": "integer",
+            "title": "Prompt Text Max Bytes",
+            "description": "Maximum size of a prompt's system text and of its user template, each, in UTF-8 bytes as sent (not normalized, not trimmed)."
+          }
+        },
+        "type": "object",
+        "required": ["max_output_tokens_cap", "prompt_text_max_bytes"],
+        "title": "RunLimits"
       },
       "SessionInfo": {
         "properties": {

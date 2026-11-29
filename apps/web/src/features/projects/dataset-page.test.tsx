@@ -100,6 +100,8 @@ function setup({
     }),
     http.get(`/api/orgs/${ORG_ID}/members`, () => HttpResponse.json([])),
     http.get("/api/limits", () => HttpResponse.json({ dataset: {}, names: {} })),
+    // The run form the router puts on this page (features/experiments); no models here.
+    http.get("/api/models", () => HttpResponse.json([])),
   );
   const rendered = renderRoutes(PATH, routes);
   return {
