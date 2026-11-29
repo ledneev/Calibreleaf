@@ -1,7 +1,12 @@
 default_permissions = "benchpress-dev"
 approval_policy = "never"
+web_search = "disabled"
+
+[windows]
+sandbox = "mxc"
 
 [features]
+hooks = true
 apps = false
 plugins = false
 browser_use = false
@@ -60,3 +65,21 @@ enabled = false
 enabled = false
 command = "npx"
 args = ["-y", "@playwright/mcp@0.0.85", "--isolated", "--headless", "--allowed-origins=http://localhost:5173", "--viewport-size=1280x720", "--output-dir=.playwright-mcp"]
+
+[[hooks.PreToolUse]]
+matcher = '^(Bash|apply_patch)$'
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = '''uv run --no-project python "$(git rev-parse --show-toplevel)/.codex/hooks/guard.py" pre'''
+command_windows = "uv run --no-project python (Join-Path (git rev-parse --show-toplevel) '.codex/hooks/guard.py') pre"
+timeout = 15
+
+[[hooks.PostToolUse]]
+matcher = '^(Bash|apply_patch)$'
+
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = '''uv run --no-project python "$(git rev-parse --show-toplevel)/.codex/hooks/guard.py" post'''
+command_windows = "uv run --no-project python (Join-Path (git rev-parse --show-toplevel) '.codex/hooks/guard.py') post"
+timeout = 15
