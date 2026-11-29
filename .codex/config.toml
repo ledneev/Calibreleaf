@@ -1,0 +1,62 @@
+default_permissions = "benchpress-dev"
+approval_policy = "never"
+
+[features]
+apps = false
+plugins = false
+browser_use = false
+browser_use_external = false
+in_app_browser = false
+request_permissions_tool = false
+
+[shell_environment_policy]
+ignore_default_excludes = false
+exclude = ["BENCHPRESS_*", "POSTGRES_*", "DATABASE_URL", "PGPASSWORD", "OPENAI_API_KEY", "GITHUB_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY"]
+
+[permissions.benchpress-dev]
+extends = ":workspace"
+description = "Development in the active BenchPress checkout. Protected paths and Git metadata are read-only."
+
+[permissions.benchpress-dev.filesystem]
+glob_scan_max_depth = 6
+
+[permissions.benchpress-dev.filesystem.":workspace_roots"]
+".claude" = "read"
+".mcp.json" = "read"
+"AGENTS.md" = "read"
+"CLAUDE.md" = "read"
+"pnpm-lock.yaml" = "read"
+"uv.lock" = "read"
+"apps/api/migrations/versions" = "read"
+"packages/api-client/openapi.json" = "read"
+"packages/api-client/src/generated" = "read"
+"**/.env" = "deny"
+"**/.env.*.local" = "deny"
+"**/.env.local" = "deny"
+"**/.env.production*" = "deny"
+
+[permissions.benchpress-dev.network]
+enabled = false
+
+[permissions.benchpress-review]
+extends = ":read-only"
+description = "Read-only review of a fixed BenchPress revision, without shell network access."
+
+[permissions.benchpress-review.filesystem]
+glob_scan_max_depth = 6
+
+[permissions.benchpress-review.filesystem.":workspace_roots"]
+"**/.env" = "deny"
+"**/.env.*.local" = "deny"
+"**/.env.local" = "deny"
+"**/.env.production*" = "deny"
+
+[permissions.benchpress-review.network]
+enabled = false
+
+# The scope of this server depends on tool arguments and browser navigation.
+# Manual UI review and the existing Playwright suite are the acceptance path.
+[mcp_servers.playwright]
+enabled = false
+command = "npx"
+args = ["-y", "@playwright/mcp@0.0.85", "--isolated", "--headless", "--allowed-origins=http://localhost:5173", "--viewport-size=1280x720", "--output-dir=.playwright-mcp"]
