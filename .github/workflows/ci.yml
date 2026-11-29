@@ -44,6 +44,9 @@ jobs:
       - name: Pytest (Claude Code hooks)
         run: uv run pytest .claude/hooks
 
+      - name: Pytest (Codex hooks)
+        run: uv run pytest .codex/hooks
+
   web:
     name: Web (lint, types, tests)
     runs-on: ubuntu-latest

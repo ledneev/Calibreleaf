@@ -1,0 +1,122 @@
+default_permissions = "benchpress-dev"
+approval_policy = "never"
+web_search = "disabled"
+
+[windows]
+sandbox = "mxc"
+
+[features]
+hooks = true
+apps = false
+plugins = false
+browser_use = false
+browser_use_external = false
+in_app_browser = false
+request_permissions_tool = false
+
+[shell_environment_policy]
+ignore_default_excludes = false
+exclude = ["BENCHPRESS_*", "POSTGRES_*", "DATABASE_URL", "PGPASSWORD", "OPENAI_API_KEY", "GITHUB_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY"]
+
+[shell_environment_policy.set]
+# The sandbox does not grant access to the personal Git config.
+GIT_CONFIG_GLOBAL = "/dev/null"
+
+[permissions.benchpress-dev]
+description = "Development in the active BenchPress checkout. Protected paths and Git metadata are read-only."
+
+[permissions.benchpress-dev.filesystem]
+glob_scan_max_depth = 6
+":minimal" = "read"
+":tmpdir" = "write"
+"~/AppData/Local/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe" = "read"
+"~/AppData/Roaming/uv/python" = "read"
+"~/.codex" = "deny"
+"~/.claude" = "deny"
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.azure" = "deny"
+"~/.config/gh" = "deny"
+"~/.git-credentials" = "deny"
+"~/.netrc" = "deny"
+"~/.docker/config.json" = "deny"
+
+[permissions.benchpress-dev.filesystem.":workspace_roots"]
+"." = "write"
+".agents" = "read"
+".claude" = "read"
+".codex" = "read"
+".git" = "read"
+".mcp.json" = "read"
+"AGENTS.md" = "read"
+"CLAUDE.md" = "read"
+"pnpm-lock.yaml" = "read"
+"uv.lock" = "read"
+"apps/api/migrations/versions" = "read"
+"packages/api-client/openapi.json" = "read"
+"packages/api-client/src/generated" = "read"
+"**/.env" = "deny"
+# Preserve checked-in placeholders and keep real secrets outside the workspace.
+"**/.env.[!es]*" = "deny"
+"**/.env.*.local" = "deny"
+"**/.env.edge*" = "deny"
+"**/.env.sandbox*" = "deny"
+"**/.env.staging*" = "deny"
+"**/.env.secret*" = "deny"
+
+[permissions.benchpress-dev.network]
+enabled = false
+
+[permissions.benchpress-review]
+description = "Read-only review of a fixed BenchPress revision, without shell network access."
+
+[permissions.benchpress-review.filesystem]
+glob_scan_max_depth = 6
+":minimal" = "read"
+"~/.codex" = "deny"
+"~/.claude" = "deny"
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.azure" = "deny"
+"~/.config/gh" = "deny"
+"~/.git-credentials" = "deny"
+"~/.netrc" = "deny"
+"~/.docker/config.json" = "deny"
+
+[permissions.benchpress-review.filesystem.":workspace_roots"]
+"." = "read"
+"**/.env" = "deny"
+"**/.env.[!es]*" = "deny"
+"**/.env.*.local" = "deny"
+"**/.env.edge*" = "deny"
+"**/.env.sandbox*" = "deny"
+"**/.env.staging*" = "deny"
+"**/.env.secret*" = "deny"
+
+[permissions.benchpress-review.network]
+enabled = false
+
+# The scope of this server depends on tool arguments and browser navigation.
+# Manual UI review and the existing Playwright suite are the acceptance path.
+[mcp_servers.playwright]
+enabled = false
+command = "npx"
+args = ["-y", "@playwright/mcp@0.0.85", "--isolated", "--headless", "--allowed-origins=http://localhost:5173", "--viewport-size=1280x720", "--output-dir=.playwright-mcp"]
+
+[[hooks.PreToolUse]]
+matcher = '^(Bash|apply_patch)$'
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = '''uv run --no-project python "$(git rev-parse --show-toplevel)/.codex/hooks/guard.py" pre'''
+command_windows = "uv run --no-project python (Join-Path (git rev-parse --show-toplevel) '.codex/hooks/guard.py') pre"
+timeout = 15
+
+[[hooks.PostToolUse]]
+matcher = '^(Bash|apply_patch)$'
+
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = '''uv run --no-project python "$(git rev-parse --show-toplevel)/.codex/hooks/guard.py" post'''
+command_windows = "uv run --no-project python (Join-Path (git rev-parse --show-toplevel) '.codex/hooks/guard.py') post"
+timeout = 15
