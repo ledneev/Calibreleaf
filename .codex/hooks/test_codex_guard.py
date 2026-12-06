@@ -31,9 +31,7 @@ def declined(result: dict[str, object]) -> None:
 
 @pytest.mark.parametrize("heading", ["Add File", "Update File", "Delete File", "Move to"])
 def test_every_patch_header_is_checked(heading: str) -> None:
-    declined(
-        call(f"*** Begin Patch\n*** Update File: README.md\n*** {heading}: .codex/config.toml")
-    )
+    declined(call(f"*** Begin Patch\n*** Update File: README.md\n*** {heading}: .env"))
 
 
 @pytest.mark.parametrize(
@@ -55,6 +53,30 @@ def test_safe_patches_from_root_and_subdirectory() -> None:
     assert call("*** Add File: example.txt\n+*** Update File: .env") == {}
     assert call("*** Add File: example.txt", cwd=ROOT / "apps" / "web") == {}
     declined(call("*** Add File: ../../.env", cwd=ROOT / "apps" / "web"))
+
+
+@pytest.mark.parametrize(
+    "path", ["AGENTS.md", ".codex/config.toml", ".agents/skills/ship-gate/SKILL.md"]
+)
+def test_workflow_configuration_and_instructions_can_be_edited(path: str) -> None:
+    assert call(f"*** Update File: {path}") == {}
+
+
+def test_new_migration_can_be_added() -> None:
+    assert call("*** Add File: apps/api/migrations/versions/zz_workflow_probe.py") == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "uv lock",
+        "corepack pnpm install --lockfile-only",
+        "corepack pnpm --filter api-client generate",
+        'uv run alembic -c apps/api/alembic.ini revision -m "new migration"',
+    ],
+)
+def test_engineering_commands_are_allowed(command: str) -> None:
+    assert call(command, tool="Bash") == {}
 
 
 def test_malformed_patch_returns_an_explicit_denial() -> None:

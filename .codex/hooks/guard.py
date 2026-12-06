@@ -57,32 +57,25 @@ def run(mode: str, event: dict[str, Any]) -> str:
             # Classify the Git operation regardless of a quoted target directory.
             elif checks.classify_git(GIT_WITH_DIRECTORY.sub("git -C .", command)):
                 print(
-                    "Destructive Git requires the owner's approval and operator terminal.",
+                    "Destructive Git requires the owner's approval.",
                     file=sys.stderr,
                 )
         elif tool == "apply_patch":
-            handler = checks.pre_edit if mode == "pre" else checks.post_edit
             for path in patch_paths(command, cwd):
                 relative = checks.relative_path(root, str(path))
-                protected = (
-                    relative is None
-                    or relative.casefold()
-                    in {
-                        "agents.md",
-                        "claude.md",
-                        ".mcp.json",
-                    }
-                    or relative.casefold().startswith((".codex/", ".agents/", ".claude/"))
-                )
-                if protected:
+                if relative is None:
                     if mode == "pre":
-                        print(
-                            "Patch touches a protected path or leaves this worktree.",
-                            file=sys.stderr,
-                        )
+                        print("Patch leaves this worktree.", file=sys.stderr)
                         break
                     continue
-                if handler({"tool_input": {"file_path": str(path)}}, root) and mode == "pre":
+                if mode == "post":
+                    checks.post_edit({"tool_input": {"file_path": str(path)}}, root)
+                    continue
+                in_main = relative.startswith(checks.MIGRATIONS_DIR) and checks.exists_on_main(
+                    root, relative
+                )
+                if reason := checks.protected_reason(relative, in_main):
+                    print(f"BLOCKED: {relative}: {reason}.", file=sys.stderr)
                     break
         else:
             raise ValueError("Unsupported Codex tool name")
