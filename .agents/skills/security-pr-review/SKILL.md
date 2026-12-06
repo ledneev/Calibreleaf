@@ -19,7 +19,7 @@ context, then verification by you; the human still reviews and merges.
   `uv sync` there), not by switching branches under it.
 
 ## 2. Independent review
-- Run `security-reviewer` in a fresh read-only review session per `docs/codex-workflow.md`. Pass the exact diff, relevant ADR sections, and focus areas.
+- Run `security-reviewer` as an independent subagent with a fresh context and read-only instructions per `docs/codex-workflow.md`. Pass the exact diff, relevant ADR sections, and focus areas.
 - Required report format: severity, file:line, what is wrong, how to exploit it,
   suggested fix, and what could not be verified.
 
