@@ -25,5 +25,6 @@ export const EXPERIMENT_MESSAGES = {
   forbidden: "Only the run's author or an admin of the organization can stop it.",
   not_found: "This run no longer exists.",
   cancel_unconfirmed:
-    "We could not confirm that the run was stopped. The status shown is the latest; stop it again if it is still running.",
+    "We could not confirm that the run was stopped. Check the status before trying again.",
+  status_stale: "Could not refresh the run. The displayed status may be out of date.",
 } as const;
