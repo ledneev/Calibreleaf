@@ -53,10 +53,13 @@ async def enqueue(db: AsyncSession, ctx: OrgContext, cell_id: uuid.UUID) -> None
     await db.execute(insert(Job).values(id=uuid.uuid4(), org_id=ctx.org_id, cell_id=cell_id))
 
 
-async def get(db: AsyncSession, ctx: OrgContext, experiment_id: uuid.UUID) -> Experiment | None:
-    return await db.scalar(
-        select(Experiment).where(Experiment.org_id == ctx.org_id, Experiment.id == experiment_id)
-    )
+async def get(
+    db: AsyncSession, ctx: OrgContext, experiment_id: uuid.UUID, *, lock: bool = False
+) -> Experiment | None:
+    stmt = select(Experiment).where(Experiment.org_id == ctx.org_id, Experiment.id == experiment_id)
+    if lock:
+        stmt = stmt.with_for_update(key_share=True).execution_options(populate_existing=True)
+    return await db.scalar(stmt)
 
 
 async def cells(

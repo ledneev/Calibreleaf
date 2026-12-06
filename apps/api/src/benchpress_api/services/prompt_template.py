@@ -8,7 +8,7 @@ plain text. Rendering is one pass over the template: a value that itself contain
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 from benchpress_api.services.datasets import Scalar
 
@@ -32,3 +32,14 @@ def value_text(value: Scalar | None) -> str:
 
 def render(template: str, item: Mapping[str, Scalar]) -> str:
     return VARIABLE.sub(lambda m: value_text(item.get(m[1])), template)
+
+
+def render_parts(template: str, item: Mapping[str, Scalar]) -> Iterator[str]:
+    """Render without allocating the concatenation of repeated large values."""
+    values = {name: value_text(item.get(name)) for name in variables(template)}
+    end = 0
+    for match in VARIABLE.finditer(template):
+        yield template[end : match.start()]
+        yield values[match[1]]
+        end = match.end()
+    yield template[end:]

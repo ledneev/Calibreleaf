@@ -1,0 +1,65 @@
+import asyncio
+from collections.abc import Mapping
+from dataclasses import dataclass
+from itertools import chain
+from typing import Literal
+
+from benchpress_api.run_settings import RunSettings
+from benchpress_api.services import models_catalog, prompt_template
+from benchpress_api.services.datasets import Scalar
+
+
+@dataclass(frozen=True, slots=True)
+class Call:
+    system: str
+    template: str
+    item: Mapping[str, Scalar]
+    max_output_tokens: int
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    text: str
+    truncated: bool
+    input_tokens: int
+    output_tokens: int
+    finish_reason: Literal["stop", "length"]
+
+
+class Fake:
+    def __init__(self, environment: Literal["dev", "prod"], settings: RunSettings) -> None:
+        self.environment: Literal["dev", "prod"] = environment
+        self.settings = settings
+
+    def supports(self, provider: str, model: str, max_output_tokens: int) -> bool:
+        spec = models_catalog.find(self.environment, provider, model)
+        if spec is None or spec != models_catalog.FAKE:
+            return False
+        return 0 < max_output_tokens <= models_catalog.output_limit(spec, self.settings)
+
+    async def __call__(self, call: Call) -> Answer:
+        if not self.supports("fake", "fake", call.max_output_tokens):
+            raise ValueError("Fake model is unavailable for this call")
+        await asyncio.sleep(self.settings.fake_delay_seconds)
+
+        # Fake tokens are Unicode code points. Count them even past the output limit,
+        # but allocate only the prefix that can be returned.
+        prefix = "echo: "
+        answer_tokens = 0
+        remaining = call.max_output_tokens
+        parts: list[str] = []
+        for part in chain((prefix,), prompt_template.render_parts(call.template, call.item)):
+            answer_tokens += len(part)
+            if remaining and part:
+                kept = part[:remaining]
+                parts.append(kept)
+                remaining -= len(kept)
+        output = "".join(parts).encode("utf-8")
+        cap = self.settings.stored_output_max_bytes
+        return Answer(
+            text=output[:cap].decode("utf-8", errors="ignore"),
+            truncated=len(output) > cap,
+            input_tokens=len(call.system) + answer_tokens - len(prefix),
+            output_tokens=call.max_output_tokens - remaining,
+            finish_reason="length" if answer_tokens > call.max_output_tokens else "stop",
+        )

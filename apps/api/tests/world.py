@@ -189,7 +189,13 @@ async def seed_run(
     async with sessions() as s, s.begin():
         await s.execute(SET_ORG, {"v": str(org_id)})
         s.add(
-            Project(id=run.project, org_id=org_id, name="P", created_by=created_by, created_at=now)
+            Project(
+                id=run.project,
+                org_id=org_id,
+                name=f"P {run.project}",
+                created_by=created_by,
+                created_at=now,
+            )
         )
         await s.flush()
         s.add(
