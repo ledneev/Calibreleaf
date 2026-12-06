@@ -272,6 +272,41 @@ describe("the run page", () => {
     expect(cancels()).toBe(1);
   });
 
+  test.each(["cancelling", "cancelled"] as const)(
+    "a poll confirms %s after the Stop response is lost and a poll fails",
+    async (status) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      let recovered = false;
+      const { cancels } = setup({
+        answers: [
+          () => HttpResponse.json(page(experiment({ status: "running" }))),
+          () =>
+            recovered
+              ? HttpResponse.json(page(experiment({ status })))
+              : HttpResponse.json({ error: { code: "forbidden" } }, { status: 403 }),
+        ],
+        cancel: [() => HttpResponse.error()],
+      });
+      await heading();
+      await user.click(screen.getByRole("button", { name: "Stop run…" }));
+      await user.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Stop run" }),
+      );
+
+      expect(await screen.findByText(EXPERIMENT_MESSAGES.status_stale)).toBeVisible();
+      expect(screen.getByText(EXPERIMENT_MESSAGES.cancel_unconfirmed)).toBeVisible();
+      recovered = true;
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+      expect(
+        await screen.findByText(status === "cancelling" ? "Stopping" : "Cancelled"),
+      ).toHaveAttribute("role", "status");
+      expect(screen.queryByText(EXPERIMENT_MESSAGES.status_stale)).toBeNull();
+      expect(screen.queryByText(EXPERIMENT_MESSAGES.cancel_unconfirmed)).toBeNull();
+      expect(cancels()).toBe(1);
+    },
+  );
+
   test("not found: another organization's run, a deleted one, or an id the API would not write", async () => {
     setup({
       answers: [() => HttpResponse.json({ error: { code: "not_found" } }, { status: 404 })],

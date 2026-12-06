@@ -140,7 +140,8 @@ Variant 5 in detail:
   (`queued`, `running`, `done`, `failed`),
   `run_after`, `lease_until`, `attempts` (claims that took over an expired lease, the poison
   count), `claim_token` (bigint, incremented by every claim, the ownership fence of ADR-0008
-  section 5), `created_at`. A second job kind, if ever needed, is
+  section 5), `created_at`, `error_code` (nullable, `target_missing` on failed jobs only).
+  A second job kind, if ever needed, is
   a new decision. No payload, no prompts, no dataset values, no keys:
   tenant data stays in tenant tables under their policies.
 - Policies: `job_queue_enqueue` `FOR INSERT TO benchpress_app WITH CHECK (org_id =
@@ -179,7 +180,7 @@ Variant 5 in detail:
 
     | Table (ADR-0007/0008) | Worker rights |
     |---|---|
-    | `job_queue` | `SELECT`, `DELETE`; `UPDATE (state, run_after, lease_until, attempts, claim_token)` (claim, lease, re-queue on shutdown, cleanup; the key columns stay fixed) |
+    | `job_queue` | `SELECT`, `DELETE`; `UPDATE (state, run_after, lease_until, attempts, claim_token, error_code)` (claim, lease, re-queue on shutdown, cleanup; the key columns stay fixed) |
     | `experiments` | `SELECT`; `UPDATE (status, finished_at)` |
     | `experiment_cells` | `SELECT`; `UPDATE (status, finished_at, error_code)` |
     | `results` | `SELECT`, `INSERT`; `UPDATE` of every column except `id`, `org_id`, `cell_id`, `dataset_id`, `item_idx` (rows are created per item by the worker) |
@@ -195,14 +196,14 @@ Variant 5 in detail:
     worker to hold `SELECT` on `org_id` is settled by the grants test (it is in the list
     anyway). A table added later gets the worker's rights only by a line in this table and
     its migration.
-- The worker claims in a short transaction **without** `app.org_id` (`UPDATE job_queue SET
-  state = 'running', claim_token = claim_token + 1, attempts = attempts + (state =
-  'running')::int, lease_until = now() + <job_lease_seconds> WHERE id = (SELECT id ... WHERE
-  state = 'queued' OR (state = 'running' AND lease_until < now()) ... FOR UPDATE SKIP LOCKED
-  LIMIT 1) RETURNING id, org_id, cell_id, claim_token, attempts`; on the right-hand side of
-  `SET` the columns are the old row's, so only a takeover of an expired lease counts),
-  commits, then works in its own transactions under `set_config('app.org_id', org_id, true)`,
-  exactly like a request. **Which counter, and why this one** (the simpler of the two
+- The worker claims in a short transaction **without** `app.org_id` (revision 2026-12-06,
+  PR-2b). Claim and heartbeat acquire the organization advisory lock before the queue row.
+  Claim picks the oldest due row in that organization with `FOR UPDATE SKIP LOCKED`, then
+  reads `clock_timestamp()` in a separate statement. That time is used for the live-job
+  count, the final due check, and the new lease. Heartbeat reads its clock after both locks
+  and only extends a live lease. Claim increments `claim_token` every time and `attempts`
+  on takeover of an expired lease. After committing, the worker uses a transaction-local
+  `app.org_id` in each tenant transaction. **Which counter, and why this one** (the simpler of the two
   options): a graceful re-queue does not touch `attempts`, because the claim already knows
   whether it takes over an expired lease; the other option, decrementing `attempts` on
   re-queue, puts correctness into the shutdown path that may never run and makes the same
@@ -228,8 +229,8 @@ Variant 5 in detail:
   `lease_until > now()` (an expired lease
   must not block the organization). `SKIP LOCKED` alone does not make the count exact; the
   check is serialized per organization with
-  `pg_advisory_xact_lock(hashtextextended(org_id::text, 0))` in the claim transaction, or with
-  a per-organization counter row (an experiment in the implementation PR decides).
+  `pg_advisory_xact_lock(hashtextextended(org_id::text, 0))` in the claim and heartbeat
+  transactions (revision 2026-12-06, PR-2b).
 - `REVOKE TEMP ON DATABASE ... FROM PUBLIC` (none of our roles needs temp tables; it closes the
   temp-table shadowing seen in the experiment for queries that do not pin `search_path`). The
   docs show it as an ordinary hardening step [19]; that asyncpg and Alembic do not need temp

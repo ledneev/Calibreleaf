@@ -44,7 +44,7 @@ WORKER_TABLE_GRANTS = {
 WORKER_COLUMN_GRANTS = {
     *(
         ("job_queue", column, "UPDATE")
-        for column in ("attempts", "claim_token", "lease_until", "run_after", "state")
+        for column in ("attempts", "claim_token", "error_code", "lease_until", "run_after", "state")
     ),
     *(("experiments", column, "UPDATE") for column in ("finished_at", "status")),
     *(("experiment_cells", column, "UPDATE") for column in ("error_code", "finished_at", "status")),
@@ -288,6 +288,7 @@ async def test_the_app_enqueues_only_for_its_own_organization(
         ("lease_until", "now()"),
         ("attempts", "2"),
         ("run_after", "now() + interval '1 day'"),
+        ("error_code", "'target_missing'"),
     ],
 )
 async def test_the_app_enqueues_only_the_key_columns(
@@ -334,6 +335,43 @@ async def test_a_cell_has_at_most_one_active_job(
     async with worker_engine.connect() as conn:
         states = sorted((await conn.scalars(select(Job.state))).all())
     assert states == ["done", "queued"]
+
+
+@pytest.mark.parametrize("state", ["queued", "running", "done"])
+async def test_job_failure_reason_requires_failed_state(
+    run_a: Run, worker_engine: AsyncEngine, state: str
+) -> None:
+    with pytest.raises(IntegrityError, match="ck_job_queue_error_code"):
+        async with worker_engine.begin() as conn:
+            await conn.execute(
+                update(Job)
+                .where(Job.id == run_a.job)
+                .values(state=state, error_code="target_missing")
+            )
+
+
+async def test_worker_stores_only_target_missing_as_job_failure_reason(
+    run_a: Run, worker_engine: AsyncEngine
+) -> None:
+    async with worker_engine.begin() as conn:
+        assert await conn.scalar(select(Job.error_code).where(Job.id == run_a.job)) is None
+        await conn.execute(
+            update(Job)
+            .where(Job.id == run_a.job)
+            .values(state="failed", error_code="target_missing")
+        )
+
+    with pytest.raises(IntegrityError, match="ck_job_queue_error_code"):
+        async with worker_engine.begin() as conn:
+            await conn.execute(
+                update(Job).where(Job.id == run_a.job).values(error_code="job_attempts_exhausted")
+            )
+
+    async with worker_engine.connect() as conn:
+        row = (
+            await conn.execute(select(Job.state, Job.error_code).where(Job.id == run_a.job))
+        ).one()
+    assert tuple(row) == ("failed", "target_missing")
 
 
 async def test_on_conflict_do_nothing_works_for_the_app_without_select(

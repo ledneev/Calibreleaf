@@ -6,7 +6,9 @@ is not a setting yet. Per-model values (prices, limits of a model) live in the p
 table, not here.
 """
 
-from pydantic import Field
+from typing import Self
+
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +21,24 @@ class RunSettings(BaseSettings):
     # [chosen] Size of a prompt's system text and of its user template, each, in UTF-8
     # bytes as sent (not normalized, not trimmed: whitespace in a prompt is content).
     prompt_text_max_bytes: int = Field(default=65_536, ge=1)
+    stored_output_max_bytes: int = Field(default=16_384, ge=1)
+
+    worker_concurrency: int = Field(default=4, ge=1)
+    max_running_per_org: int = Field(default=2, ge=1)
+    job_lease_seconds: float = Field(default=90, gt=0, allow_inf_nan=False)
+    job_heartbeat_seconds: float = Field(default=30, gt=0, allow_inf_nan=False)
+    job_poison_after_lease_expiries: int = Field(default=2, ge=1)
+    job_cleanup_batch_size: int = Field(default=1000, ge=1)
+    job_poll_seconds: float = Field(default=0.25, gt=0, allow_inf_nan=False)
+    worker_shutdown_grace_seconds: float = Field(default=30, gt=0, allow_inf_nan=False)
+    fake_delay_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    fake_call_timeout_seconds: float = Field(default=80, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def check_lease(self) -> Self:
+        if self.job_lease_seconds < 3 * self.job_heartbeat_seconds:
+            raise ValueError("job_lease_seconds must cover at least three heartbeats")
+        return self
 
 
 def load_run_settings() -> RunSettings:

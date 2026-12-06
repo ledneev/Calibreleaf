@@ -1,3 +1,6 @@
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 
 /**
@@ -14,6 +17,7 @@ function env(name: string): string {
 
 const PHONE = { width: 375, height: 740 };
 const DESKTOP = { width: 1280, height: 800 };
+const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const ROWS = [
   { question: "How do I reset my password?", answer: "Use the link on the sign-in page." },
   { question: "Can I export my data?", answer: "Yes, from the account page." },
@@ -25,6 +29,56 @@ async function signIn(page: Page, email: string, password: string) {
   await page.getByLabel("E-mail").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+async function startWorker(delay: number) {
+  const child = spawn(
+    "uv",
+    ["run", "--locked", "--package", "benchpress-worker", "benchpress-worker"],
+    {
+      cwd: REPO_ROOT,
+      detached: process.platform !== "win32",
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        BENCHPRESS_ENVIRONMENT: "dev",
+        BENCHPRESS_RUN_FAKE_DELAY_SECONDS: String(delay),
+        BENCHPRESS_RUN_JOB_LEASE_SECONDS: "6",
+        BENCHPRESS_RUN_JOB_HEARTBEAT_SECONDS: "2",
+      },
+    },
+  );
+  await once(child, "spawn");
+  const exited = once(child, "exit");
+  const pid = child.pid;
+  if (pid === undefined) throw new Error("Worker did not start");
+  return async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      if (process.platform === "win32") {
+        const result = spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+          stdio: "ignore",
+        });
+        if (result.status !== 0) throw new Error("Could not stop the worker process tree");
+      } else {
+        process.kill(-pid, "SIGKILL");
+      }
+    }
+    await exited;
+  };
+}
+
+async function launchRun(page: Page, datasetUrl: string, name: string) {
+  await page.goto(datasetUrl);
+  const form = page.getByRole("form", { name: "Run a prompt" });
+  await form.getByLabel("Name").fill(name);
+  await form.getByLabel("Prompt", { exact: true }).fill("{{question}}");
+  await form.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+}
+
+async function stopRun(page: Page) {
+  await page.getByRole("button", { name: "Stop run…" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Stop run" }).click();
 }
 
 /** The page's own width fits the screen: `clientWidth` leaves out a vertical scrollbar. */
@@ -41,6 +95,7 @@ async function expectNoSidewaysScroll(page: Page, what: string) {
 test("stage 1: invitation, project and dataset; nothing scrolls sideways on a phone", async ({
   browser,
 }) => {
+  test.setTimeout(120_000);
   const run = env("E2E_RUN");
   const ownerEmail = env("E2E_OWNER_EMAIL");
   const ownerPassword = env("E2E_OWNER_PASSWORD");
@@ -122,8 +177,9 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
     }
   });
 
+  const datasetUrl = owner.url();
+
   await test.step("on a 375 px phone no screen scrolls sideways", async () => {
-    const datasetUrl = owner.url();
     const projectUrl = datasetUrl.replace(/\/datasets\/[^/]+$/, "");
     const orgUrl = projectUrl.replace(/\/projects\/[^/]+$/, "");
     await owner.setViewportSize(PHONE);
@@ -179,6 +235,58 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
     await expect(visitor.getByRole("button", { name: "Sign in" })).toBeVisible();
     await expectNoSidewaysScroll(visitor, "Sign in");
     await visitor.context().close();
+  });
+
+  await test.step("stop a queued run before any worker starts", async () => {
+    await launchRun(owner, datasetUrl, "Stop while queued");
+    await expect(owner.getByText("Queued", { exact: true })).toBeVisible();
+    await stopRun(owner);
+    await expect(owner.getByText("Cancelled before it started: no row was run.")).toBeVisible();
+  });
+
+  await test.step("the worker completes a run and the result survives a reload", async () => {
+    const kill = await startWorker(0);
+    try {
+      await launchRun(owner, datasetUrl, "Completed run");
+      await expect(owner.getByText("Completed", { exact: true })).toBeVisible({ timeout: 20_000 });
+      const answer = owner.getByText(`echo: ${ROWS[0]?.question ?? ""}`, { exact: true });
+      await expect(answer).toBeVisible();
+      await owner.reload();
+      await expect(owner.getByText("Completed", { exact: true })).toBeVisible();
+      await expect(answer).toBeVisible();
+    } finally {
+      await kill();
+    }
+  });
+
+  await test.step("stop an in-flight run and recover a different run after a worker is killed", async () => {
+    const rows = owner.getByRole("table", { name: "Rows" });
+    const kill = await startWorker(10);
+    try {
+      await launchRun(owner, datasetUrl, "Stop while running");
+      await expect(rows.getByText("Running", { exact: true })).toBeVisible({ timeout: 20_000 });
+      await stopRun(owner);
+      await expect(rows.getByText("Succeeded", { exact: true })).toHaveCount(1, {
+        timeout: 15_000,
+      });
+      await expect(rows.getByText("Cancelled", { exact: true })).toHaveCount(2);
+      await expect(owner.getByRole("status").filter({ hasText: /^Cancelled$/ })).toBeVisible();
+
+      await launchRun(owner, datasetUrl, "Recover after crash");
+      await expect(rows.getByText("Running", { exact: true })).toBeVisible();
+    } finally {
+      await kill();
+    }
+    const killReplacement = await startWorker(0);
+    try {
+      await expect(owner.getByText("Completed with errors", { exact: true })).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(rows.getByText("Unknown", { exact: true })).toHaveCount(1);
+      await expect(rows.getByText("Succeeded", { exact: true })).toHaveCount(2);
+    } finally {
+      await killReplacement();
+    }
   });
 
   await owner.context().close();

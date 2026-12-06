@@ -306,30 +306,30 @@ outweighs this.
   brings `attempts` to `job_poison_after_lease_expiries` ends the job as `failed` with
   `job_attempts_exhausted` instead of running it; its cell is `failed`; leftover `running`
   rows become `unknown`, its remaining `pending` rows `not_run`.
-- **Ownership fence (two workers on one job)**: every claim also increments
+- **Ownership fence (two workers on one job, revision 2026-12-06)**: every claim increments
   `job_queue.claim_token` (monotonic, never decremented) and returns it. A worker that was
   paused longer than the lease (a stopped VM, a debugger, a blocked event loop) may wake up
-  after another worker claimed its job; it must not write. So **every worker transaction that
-  writes results, check results, ledger entries or cell and experiment status starts with**
-  `SELECT 1 FROM job_queue WHERE id = :job_id AND claim_token = :my_token AND state =
-  'running' FOR SHARE`; zero rows means the worker no longer owns the job: it rolls back,
-  abandons the cell and writes nothing. The heartbeat's `UPDATE ... SET lease_until = ...`
-  carries the same condition, and zero rows updated also abandons the cell. Why a locked
-  check per transaction and not `WHERE EXISTS` on each statement: under READ COMMITTED a
-  claim could commit between the stale worker's `EXISTS` and its commit, and the stale write
-  would land; the `FOR SHARE` lock makes the claim's `FOR UPDATE SKIP LOCKED` skip the row
-  until the transaction ends, so a write either happens while the worker owns the job or not
-  at all. Provider calls run outside these transactions (no transaction is held during a call),
-  so the lock is held for milliseconds. Grants: `FOR SHARE` needs `UPDATE` privilege on the
+  after another worker claimed its job. Every worker write to tenant data holds the queue row
+  `FOR UPDATE` and requires its `running` state, current token and live lease. The worker takes
+  the experiment and cell locks before the queue lock. Stop locks the experiment before
+  checking the author and changes the cells only after the experiment. Claim and heartbeat
+  lock the queue without acquiring tenant row locks. The queue lock holds ownership stable
+  until the transaction ends. The commit of `pending → running` under these locks authorizes
+  one call. A call may start after a Stop response if the process paused after authorization.
+  The worker saves that call's outcome as long as it still owns the job. A `cancelling`
+  experiment grants no further authorizations. Finalization checks the experiment under the
+  same lock. Provider calls run outside these transactions. Grants: `FOR UPDATE` needs `UPDATE` privilege on the
   table [39] and the row must pass the worker's `SELECT` and `UPDATE` policies on `job_queue`
   (ADR-0003), which it already has. Why `claim_token` and not `attempts` as the token:
   `attempts` no longer changes on every claim, so after a graceful re-queue two successive
   owners would hold the same value.
 - **Shutdown (an optimization, not needed for correctness)**: on a stop signal the worker stops
   claiming, lets calls in flight finish within their deadline, writes their outcomes, sets its
-  jobs back to `queued` (`lease_until = now()`, under the ownership fence below; `attempts`
+  jobs back to `queued` (clear `lease_until` under the ownership fence, leaving `attempts`
   untouched) and exits, so the next worker does not wait for
-  the lease to expire. `SIGTERM` / `SIGINT` on Linux; on Windows (development only)
+  the lease to expire. If the shutdown deadline expires with a call in flight, the worker
+  marks its row `unknown` and re-queues the job in the same transaction (revision 2026-12-06).
+  `SIGTERM` / `SIGINT` on Linux; on Windows (development only)
   `CTRL_C_EVENT` handling is **unverified** and not relied on: without it, a stopped dev worker
   is recovered by the lease like a crashed one.
 - **A hung provider call**: the read timeout is per chunk, so each call also runs under an
@@ -629,6 +629,10 @@ reasoned, not yet confirmed where it matters.
 | `job_poison_after_lease_expiries` | 2 | [chosen] | counts only claims of an expired lease; 2 equals the earlier "third claim fails" | 0003, 0008 s.5 |
 | `provider_refusal_stop_after` | 3 consecutive `413` rows | [chosen] | | 0008 s.6 |
 | `job_cleanup_batch_size` | 1000 rows | [chosen] | | 0003 |
+| `job_poll_seconds` | 0.25 s | [chosen] | Idle queue poll interval | PR-2b |
+| `worker_shutdown_grace_seconds` | 30 s | [chosen] | Grace period for an authorized call during shutdown | PR-2b |
+| `fake_delay_seconds` | 0 s | [chosen] | Configurable dev delay for Stop and recovery | PR-2b |
+| `fake_call_timeout_seconds` | 80 s | [chosen] | Overall deadline of a fake call | PR-2b |
 | `rate_limit_max_consecutive` | 5 | [chosen] | | 0008 s.6 |
 | `rate_limit_max_total_wait_s` | 600 per row | [chosen] | | 0008 s.6 |
 | `rate_limit_max_single_wait_s` | 60 | [chosen] | a per-minute limit resets within a minute; Groq sent `retry-after: 2` [measured] | 0008 s.6 |

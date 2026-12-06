@@ -196,7 +196,7 @@ async def cancel(
     it starts from, experiment before cells, so a worker that claims the job or finishes
     the cell at the same moment wins or loses cleanly.
     """
-    experiment = await repo.get(db, ctx, experiment_id)
+    experiment = await repo.get(db, ctx, experiment_id, lock=True)
     if experiment is None:
         raise NotFound
     if not projects.can_modify(ctx, experiment.created_by):

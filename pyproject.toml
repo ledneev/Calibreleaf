@@ -2,7 +2,7 @@
 name = "benchpress"
 version = "0.0.0"
 requires-python = ">=3.13"
-dependencies = ["benchpress-api"]
+dependencies = ["benchpress-api", "benchpress-worker"]
 
 [dependency-groups]
 dev = [
@@ -18,9 +18,10 @@ package = false
 
 [tool.uv.sources]
 benchpress-api = { workspace = true }
+benchpress-worker = { workspace = true }
 
 [tool.uv.workspace]
-members = ["apps/api"]
+members = ["apps/api", "apps/worker"]
 
 [tool.ruff]
 line-length = 100
@@ -30,10 +31,10 @@ target-version = "py313"
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["benchpress_api"]
+known-first-party = ["benchpress_api", "benchpress_worker"]
 # Test helper modules imported from apps/api/tests (pytest puts that dir on sys.path),
 # and the hook module imported by its tests in .claude/hooks.
-known-local-folder = ["world", "guard"]
+known-local-folder = ["world", "worker_support", "guard"]
 
 [tool.ruff.lint.per-file-ignores]
 # The guard detects mojibake: its patterns and tests contain Cyrillic look-alikes on purpose.
@@ -42,6 +43,7 @@ known-local-folder = ["world", "guard"]
 [tool.pyright]
 include = ["apps"]
 exclude = ["**/node_modules", "**/.venv", "**/__pycache__"]
+extraPaths = ["apps/api/tests", "apps/worker/src"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
 venvPath = "."

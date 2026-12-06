@@ -114,6 +114,7 @@ function Experiment({ experimentId }: { experimentId: string }) {
       className={cn("flex min-w-0 flex-col gap-4", PAGE_PADDING)}
     >
       <Header experiment={experiment} onStopped={() => void page.refetch()} />
+      {page.isRefetchError && <Alert role="status">{EXPERIMENT_MESSAGES.status_stale}</Alert>}
       <Rows
         experiment={experiment}
         items={items}
@@ -201,7 +202,9 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
             {experiment.name}
           </h1>
           <div className="flex flex-wrap items-center gap-2 text-label text-muted-foreground">
-            <Badge variant={status.variant}>{status.label}</Badge>
+            <Badge role="status" variant={status.variant}>
+              {status.label}
+            </Badge>
             <span className="font-data">
               {experiment.cell.provider} / {experiment.cell.model}
             </span>
@@ -237,7 +240,9 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
           {CELL_ERROR[experiment.cell.error_code]}
         </Alert>
       )}
-      {unconfirmed && <Alert role="status">{EXPERIMENT_MESSAGES.cancel_unconfirmed}</Alert>}
+      {unconfirmed && isStoppable(experiment.status) && (
+        <Alert role="status">{EXPERIMENT_MESSAGES.cancel_unconfirmed}</Alert>
+      )}
 
       <AlertDialog
         open={stopping}

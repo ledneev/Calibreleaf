@@ -22,6 +22,21 @@ uv run benchpress serve --reload    # http://localhost:8000/health
 pnpm --filter web dev               # http://localhost:5173
 ```
 
+Run the dev worker in a separate terminal after applying migrations:
+
+```sh
+export BENCHPRESS_ENVIRONMENT=dev
+uv run --locked --package benchpress-worker benchpress-worker
+```
+
+Open a dataset, enter a prompt such as `{{question}}` for a column named `question`,
+and select **Run**. The `fake` model echoes the rendered prompt and saves each result.
+Set `BENCHPRESS_RUN_FAKE_DELAY_SECONDS` before starting the worker to try Stop during
+a call. The worker uses `BENCHPRESS_WORKER_DATABASE_URL` and the `benchpress_worker`
+database role. The default local password and the fake model are restricted to development.
+Playwright starts its own workers for the smoke test. Use a disposable database without
+other workers consuming its queue.
+
 `BENCHPRESS_ENVIRONMENT=prod` additionally requires `BENCHPRESS_CSRF_SECRET`,
 `BENCHPRESS_RATE_LIMIT_KEY_SECRET` (random, 32+ chars) and an `https://`
 `BENCHPRESS_ALLOWED_ORIGIN`; the app refuses to start otherwise. Run the API with
@@ -53,7 +68,8 @@ pnpm --filter api-client generate && git status --porcelain -- packages/api-clie
 ## Layout
 - `apps/web` — React + Vite + TypeScript
 - `apps/api` — FastAPI, SQLAlchemy (async), Alembic migrations in `apps/api/migrations`
+- `apps/worker` — PostgreSQL queue worker and dev-only fake model
 - `packages/api-client` — TS client generated from the OpenAPI schema (never edit by hand)
-- `docker/postgres/init` — database roles (owner for migrations, app for runtime)
+- `docker/postgres/init` — owner, app and worker database roles
 - `docs/adr` — architecture decision records
 - `docs/journal.md` — AI-assisted development log
