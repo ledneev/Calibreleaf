@@ -324,7 +324,7 @@ async def test_mismatched_target_fails_without_reading_or_writing_other_tenant_d
         failure = (
             await conn.execute(select(Job.state, Job.error_code).where(Job.id == run_a.job))
         ).one()
-        assert failure.tuple() == ("failed", "target_missing")
+        assert failure == ("failed", "target_missing")
         await conn.execute(SET_ORG, {"v": str(run_a.org_id)})
         assert (
             await conn.scalar(

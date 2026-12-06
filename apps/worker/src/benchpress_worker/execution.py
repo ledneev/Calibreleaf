@@ -109,7 +109,7 @@ class Execution:
                 .with_for_update(of=ExperimentCell, key_share=True)
             )
         ).one_or_none()
-        return None if cell is None else Target(*experiment.tuple(), *cell.tuple())
+        return None if cell is None else Target(*experiment, *cell)
 
     def _results(self, target: Target):
         return (

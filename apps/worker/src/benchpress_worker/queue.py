@@ -91,7 +91,7 @@ async def _claim_for_org(
     live = await conn.scalar(select(func.count()).where(Job.org_id == org_id, _live(now)))
     if live is not None and live >= settings.max_running_per_org:
         return None
-    job_id, cell_id, state, token, attempts = row.tuple()
+    job_id, cell_id, state, token, attempts = row
     takeover = state == "running"
     result = await conn.execute(
         update(Job)

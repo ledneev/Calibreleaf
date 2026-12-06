@@ -79,27 +79,22 @@ async def result_rows(engine: AsyncEngine, run: Run) -> list[tuple[int, str, int
             .where(Result.org_id == run.org_id, Result.cell_id == run.cell)
             .order_by(Result.item_idx, Result.dataset_id)
         )
-        return [row.tuple() for row in rows]
+        return list(rows)
 
 
 async def states(engine: AsyncEngine, run: Run) -> tuple[str, str, str, str | None]:
     async with engine.begin() as conn:
         await conn.execute(SET_ORG, {"v": str(run.org_id)})
-        return (
-            (
-                await conn.execute(
-                    select(
-                        Experiment.status,
-                        ExperimentCell.status,
-                        Job.state,
-                        ExperimentCell.error_code,
-                    )
-                    .select_from(Experiment)
-                    .join(ExperimentCell)
-                    .join(Job)
-                    .where(Experiment.org_id == run.org_id, Job.id == run.job)
-                )
+        rows = await conn.execute(
+            select(
+                Experiment.status,
+                ExperimentCell.status,
+                Job.state,
+                ExperimentCell.error_code,
             )
-            .one()
-            .tuple()
+            .select_from(Experiment)
+            .join(ExperimentCell)
+            .join(Job)
+            .where(Experiment.org_id == run.org_id, Job.id == run.job)
         )
+        return rows.one()

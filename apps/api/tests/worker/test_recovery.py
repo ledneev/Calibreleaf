@@ -21,15 +21,10 @@ pytestmark = pytest.mark.anyio
 
 async def counters(engine: AsyncEngine, run: Run) -> tuple[str, int, int]:
     async with engine.connect() as conn:
-        return (
-            (
-                await conn.execute(
-                    select(Job.state, Job.claim_token, Job.attempts).where(Job.id == run.job)
-                )
-            )
-            .one()
-            .tuple()
+        rows = await conn.execute(
+            select(Job.state, Job.claim_token, Job.attempts).where(Job.id == run.job)
         )
+        return rows.one()
 
 
 @pytest.mark.parametrize("rollback", [False, True])
