@@ -7,6 +7,7 @@ from typing import cast
 
 from sqlalchemy import func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from benchpress_api.db import SET_LOCAL
@@ -156,6 +157,17 @@ class Execution:
         await self._set_job(conn, "done", lease_until=None)
 
     async def initialize(self) -> bool:
+        try:
+            return await self._initialize()
+        except DBAPIError as error:
+            if getattr(error.orig, "sqlstate", None) != "40P01":
+                raise
+            # A cascading delete can hold the dataset while initialization holds
+            # the experiment and inserts result rows with foreign keys to the dataset.
+            # Retry from a fresh transaction after PostgreSQL rolls back the deadlock victim.
+            return await self._initialize()
+
+    async def _initialize(self) -> bool:
         async with self._transaction() as (conn, target, now):
             if target is None:
                 return False

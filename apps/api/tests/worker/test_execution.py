@@ -6,6 +6,7 @@ from datetime import datetime
 
 import pytest
 from sqlalchemy import delete, insert, select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
 from benchpress_api.clock import utc_now
@@ -322,3 +323,34 @@ async def test_cascade_removes_a_claimed_job(
         await execution.initialize()
     async with worker_engine.connect() as conn:
         assert await conn.scalar(select(Job.id).where(Job.id == run_a.job)) is None
+
+
+async def test_initialization_retries_a_rolled_back_deadlock(
+    worker_engine: AsyncEngine,
+    run_settings: RunSettings,
+    run_a: Run,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Deadlock(Exception):
+        sqlstate = "40P01"
+
+    execution = await take(worker_engine, run_settings)
+    original = execution._transaction  # pyright: ignore[reportPrivateUsage]
+    attempts = 0
+
+    @asynccontextmanager
+    async def deadlock_once() -> AsyncGenerator[tuple[AsyncConnection, Target | None, datetime]]:
+        nonlocal attempts
+        async with original() as state:
+            attempts += 1
+            yield state
+            if attempts == 1:
+                raise DBAPIError(None, None, Deadlock())
+
+    monkeypatch.setattr(execution, "_transaction", deadlock_once)
+    assert await execution.initialize()
+    assert attempts == 2
+    assert await states(worker_engine, run_a) == ("running", "running", "running", None)
+    assert await result_rows(worker_engine, run_a) == [
+        (index, "pending", 0, None) for index in range(run_a.items)
+    ]
