@@ -28,4 +28,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("REVOKE UPDATE (error_code) ON job_queue FROM benchpress_worker")
     op.drop_constraint(op.f("ck_job_queue_error_code"), "job_queue", type_="check")
+    # Downgrade preserves existing jobs and removes their recorded failure reasons.
     op.drop_column("job_queue", "error_code")
