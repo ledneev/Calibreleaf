@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from benchpress_api import cli
 from benchpress_api.models import ProviderKey, ProviderKeyEvent
-from benchpress_api.repositories.provider_keys import envelope
+from benchpress_api.repositories.provider_keys import envelope, read_snapshot
 from benchpress_api.security.key_cipher import LocalKeyCipher, Sealed
 from benchpress_api.services.key_rotation import rewrap_keys
 from benchpress_api.settings import Settings
@@ -166,6 +166,15 @@ async def test_provider_keys_and_audit_follow_tenant_context_and_appending_grant
         await conn.execute(SET_ORG, {"v": str(world.org_b)})
         assert list(await conn.scalars(select(ProviderKeyEvent.key_id))) == []
         assert list(await conn.scalars(select(ProviderKey.id))) == [key_b]
+    async with AsyncSession(worker_engine) as worker, worker.begin():
+        assert await read_snapshot(worker, world.org_b, "groq") is None
+        await worker.execute(SET_ORG, {"v": str(world.org_b)})
+        snapshot = await read_snapshot(worker, world.org_b, "groq")
+        assert snapshot is not None
+        assert (snapshot.id, snapshot.revision, snapshot.status) == (key_b, 1, "valid")
+        assert (
+            OLD.open(world.org_b, snapshot.id, "groq", snapshot.sealed) == CANARY.get_secret_value()
+        )
     async with worker_engine.begin() as conn:
         await conn.execute(SET_ORG, {"v": str(world.org_b)})
         with pytest.raises(ProgrammingError, match="permission denied"):

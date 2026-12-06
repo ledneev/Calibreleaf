@@ -19,6 +19,7 @@ export const MESSAGES = {
   invalid_credentials: "The e-mail or password is incorrect.",
   invalid_dataset: "The dataset could not be read. Check the file format and try again.",
   invalid_prompt: "The prompt could not be saved. Check its text and try again.",
+  invalid_provider_key: "Enter a valid Groq API key and try again.",
   invitation_email_mismatch: "This invitation was sent to a different e-mail address.",
   last_owner: "The organization needs at least one owner. Make someone else an owner first.",
   max_output_tokens_too_large: "The output limit is too high for this model. Choose a lower one.",
@@ -33,8 +34,17 @@ export const MESSAGES = {
     "This project holds runs or prompts of other members, so you cannot delete it. Ask an admin.",
   prompt_column_missing:
     "The prompt uses a column the dataset does not have. Check the names between the braces.",
+  provider_key_authorization_changed:
+    "Your access changed before the key could be saved. Reload the page and start again.",
+  provider_key_check_failed: "Groq returned an unexpected response. Try again later.",
+  provider_key_conflict:
+    "The provider key changed. Review the current key before trying again.",
+  provider_key_reauth_expired:
+    "The password confirmation expired before the key could be saved. Start again.",
+  provider_key_rejected: "Groq rejected this API key. Check it and try again.",
   rate_limited: "Too many attempts.",
   reauthentication_required: "Confirm your password to continue.",
+  unexpected_redirect: "Groq redirected the key check. Try again later.",
   uploads_busy: "The server is busy with other uploads.",
   weak_password: "Choose a stronger password.",
   // Client-side codes: a pydantic 422, an unparsable error, no response at all.

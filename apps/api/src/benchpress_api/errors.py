@@ -34,6 +34,34 @@ class InvitationEmailMismatch(Conflict):
     code = "invitation_email_mismatch"
 
 
+class InvalidProviderKey(DomainError):
+    code = "invalid_provider_key"
+
+
+class ProviderKeyRejected(DomainError):
+    code = "provider_key_rejected"
+
+
+class ProviderKeyCheckFailed(DomainError):
+    code = "provider_key_check_failed"
+
+
+class UnexpectedProviderRedirect(ProviderKeyCheckFailed):
+    code = "unexpected_redirect"
+
+
+class ProviderKeyConflict(Conflict):
+    code = "provider_key_conflict"
+
+
+class ProviderKeyAuthorizationChanged(Conflict):
+    code = "provider_key_authorization_changed"
+
+
+class ProviderKeyReauthExpired(Conflict):
+    code = "provider_key_reauth_expired"
+
+
 class NameTaken(Conflict):
     """Another item with this name (ignoring case) exists where names must be unique."""
 

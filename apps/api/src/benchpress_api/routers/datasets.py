@@ -16,9 +16,10 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from benchpress_api.auth import CsrfProtectedSession, SettingsDep
 from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
-from benchpress_api.errors import BodyTimeout, InvalidDataset, PayloadTooLarge
+from benchpress_api.errors import BodyTimeout, InvalidDataset
 from benchpress_api.models import Dataset
 from benchpress_api.org_access import MemberContext, MemberPrecheck, enter_checked
+from benchpress_api.request_body import read_body as read_body
 from benchpress_api.security.in_flight import InFlight, KeyedSlots, Slots
 from benchpress_api.services import datasets
 from benchpress_api.services.datasets import Scalar
@@ -68,23 +69,6 @@ def _out(dataset: Dataset) -> DatasetOut:
 def _no_constants(name: str) -> NoReturn:
     # json.loads accepts NaN and Infinity by default; JSON does not, nor does jsonb.
     raise InvalidDataset("non_finite_number")
-
-
-async def read_body(request: Request, limit: int) -> bytes:
-    """The raw body, with its size checked before it is parsed (decision R10).
-
-    Content-Length is checked first, then the bytes actually read, so a missing or false
-    header does not get around the limit.
-    """
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > limit:
-        raise PayloadTooLarge
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > limit:
-            raise PayloadTooLarge
-    return bytes(body)
 
 
 @dataclass(frozen=True, slots=True)

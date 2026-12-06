@@ -33,6 +33,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from benchpress_api.clock import utc_now
+from benchpress_api.errors import NotAuthenticated
 from benchpress_api.models import UserSession
 from benchpress_api.settings import Settings
 
@@ -50,15 +52,19 @@ STAMP_FUTURE_TOLERANCE = timedelta(seconds=10)
 
 
 def reauthentication_remaining(
-    reauthenticated_at: SQLColumnExpression[datetime], window: timedelta
+    reauthenticated_at: SQLColumnExpression[datetime],
+    window: timedelta,
+    *,
+    checked_at: datetime | None = None,
 ) -> ColumnElement[int]:
     """Whole seconds left in the re-authentication window by database time: between 0
     and the window; 0 means a password entry is needed now, also for a NULL stamp and
     for a stamp more than STAMP_FUTURE_TOLERANCE in the future."""
-    left = func.extract("epoch", reauthenticated_at + literal(window) - func.now())
+    reference = func.now() if checked_at is None else literal(checked_at)
+    left = func.extract("epoch", reauthenticated_at + literal(window) - reference)
     # Postgres GREATEST and LEAST ignore NULL arguments, so a NULL stamp gives 0 (tested).
     shown = func.least(int(window.total_seconds()), func.greatest(0, func.floor(left)))
-    untrusted = reauthenticated_at > func.now() + literal(STAMP_FUTURE_TOLERANCE)
+    untrusted = reauthenticated_at > reference + literal(STAMP_FUTURE_TOLERANCE)
     return case((untrusted, 0), else_=shown).cast(Integer)
 
 
@@ -139,6 +145,56 @@ async def resolve(
         row.last_seen_at = now
         await db.flush()
     return ResolvedSession(session=row, reauthentication_remaining_seconds=seconds)
+
+
+async def lock_authenticated_session(
+    db: AsyncSession, session_id: uuid.UUID, user_id: uuid.UUID, token: str
+) -> None:
+    """Serialize a sensitive write with revocation or logout for this exact session."""
+    found = await db.scalar(
+        select(UserSession.id)
+        .where(
+            UserSession.id == session_id,
+            UserSession.user_id == user_id,
+            UserSession.token_hash == hash_token(token),
+            UserSession.revoked_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if found is None:
+        raise NotAuthenticated
+
+
+async def recheck_authentication(
+    db: AsyncSession,
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+    token: str,
+    settings: Settings,
+    *,
+    checked_at: datetime | None = None,
+) -> int:
+    """Recheck the original live session without touching its idle timestamp."""
+    now = utc_now()
+    remaining = await db.scalar(
+        select(
+            reauthentication_remaining(
+                UserSession.reauthenticated_at,
+                settings.reauthentication_window,
+                checked_at=checked_at,
+            )
+        ).where(
+            UserSession.id == session_id,
+            UserSession.user_id == user_id,
+            UserSession.token_hash == hash_token(token),
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+            UserSession.last_seen_at > now - settings.session_idle_timeout,
+        )
+    )
+    if remaining is None:
+        raise NotAuthenticated
+    return remaining
 
 
 async def list_live(

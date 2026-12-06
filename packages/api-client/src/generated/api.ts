@@ -379,6 +379,40 @@ export interface PromptOut {
   version: PromptVersionOut;
 }
 
+export type ProviderKeyManagerViewStatus =
+  (typeof ProviderKeyManagerViewStatus)[keyof typeof ProviderKeyManagerViewStatus];
+
+export const ProviderKeyManagerViewStatus = {
+  valid: "valid",
+  unverified: "unverified",
+  invalid: "invalid",
+} as const;
+
+export interface ProviderKeyManagerView {
+  provider: "groq";
+  status: ProviderKeyManagerViewStatus;
+  last_used_at: string | null;
+  id: string;
+  revision: number;
+  label: string;
+  last4: string;
+}
+
+export type ProviderKeyMemberViewStatus =
+  (typeof ProviderKeyMemberViewStatus)[keyof typeof ProviderKeyMemberViewStatus];
+
+export const ProviderKeyMemberViewStatus = {
+  valid: "valid",
+  unverified: "unverified",
+  invalid: "invalid",
+} as const;
+
+export interface ProviderKeyMemberView {
+  provider: "groq";
+  status: ProviderKeyMemberViewStatus;
+  last_used_at: string | null;
+}
+
 export type ResultOutStatus = (typeof ResultOutStatus)[keyof typeof ResultOutStatus];
 
 export const ResultOutStatus = {
@@ -459,6 +493,14 @@ export interface TokenIn {
   token: string;
 }
 
+export interface _ErrorCode {
+  code: string;
+}
+
+export interface _KeyError {
+  error: _ErrorCode;
+}
+
 export type UploadDatasetBodyItemsItem = { [key: string]: string | number | boolean | null };
 
 export type UploadDatasetBody = {
@@ -482,6 +524,39 @@ export type ListDatasetItemsParams = {
    * @maximum 100
    */
   limit?: number;
+};
+
+export type CreateProviderKeyBody = {
+  /**
+   * @minLength 5
+   * @maxLength 512
+   */
+  api_key: string;
+  provider: "groq";
+};
+
+export type ReplaceProviderKeyParams = {
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  expected_revision: number;
+};
+
+export type ReplaceProviderKeyBody = {
+  /**
+   * @minLength 5
+   * @maxLength 512
+   */
+  api_key: string;
+};
+
+export type DeleteProviderKeyParams = {
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  expected_revision: number;
 };
 
 export type ListExperimentResultsParams = {
@@ -4016,6 +4091,486 @@ export const useCreatePrompt = <TError = HTTPValidationError, TContext = unknown
   TContext
 > => {
   return useMutation(getCreatePromptMutationOptions(options), queryClient);
+};
+
+export const getListProviderKeysUrl = (orgId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/provider-keys`;
+};
+
+/**
+ * @summary List Provider Keys
+ */
+export const listProviderKeys = async (
+  orgId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ProviderKeyManagerView[] | ProviderKeyMemberView[]> => {
+  return apiFetch<ProviderKeyManagerView[] | ProviderKeyMemberView[]>(
+    getListProviderKeysUrl(orgId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getListProviderKeysQueryKey = (orgId: string) => {
+  return [`/api/orgs/${orgId}/provider-keys`] as const;
+};
+
+export const getListProviderKeysQueryOptions = <
+  TData = Awaited<ReturnType<typeof listProviderKeys>>,
+  TError = _KeyError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviderKeys>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListProviderKeysQueryKey(orgId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listProviderKeys>>> = ({ signal }) =>
+    listProviderKeys(orgId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listProviderKeys>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type ListProviderKeysQueryResult = NonNullable<Awaited<ReturnType<typeof listProviderKeys>>>;
+export type ListProviderKeysQueryError = _KeyError;
+
+export function useListProviderKeys<
+  TData = Awaited<ReturnType<typeof listProviderKeys>>,
+  TError = _KeyError,
+>(
+  orgId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviderKeys>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProviderKeys>>,
+          TError,
+          Awaited<ReturnType<typeof listProviderKeys>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListProviderKeys<
+  TData = Awaited<ReturnType<typeof listProviderKeys>>,
+  TError = _KeyError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviderKeys>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProviderKeys>>,
+          TError,
+          Awaited<ReturnType<typeof listProviderKeys>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListProviderKeys<
+  TData = Awaited<ReturnType<typeof listProviderKeys>>,
+  TError = _KeyError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviderKeys>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Provider Keys
+ */
+
+export function useListProviderKeys<
+  TData = Awaited<ReturnType<typeof listProviderKeys>>,
+  TError = _KeyError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviderKeys>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListProviderKeysQueryOptions(orgId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getCreateProviderKeyUrl = (orgId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/provider-keys`;
+};
+
+/**
+ * @summary Create Provider Key
+ */
+export const createProviderKey = async (
+  orgId: string,
+  createProviderKeyBody: CreateProviderKeyBody,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ProviderKeyManagerView> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<ProviderKeyManagerView>(getCreateProviderKeyUrl(orgId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(createProviderKeyBody),
+  });
+};
+
+export const getCreateProviderKeyMutationKey = () => ["createProviderKey"] as const;
+
+export const getCreateProviderKeyMutationOptions = <
+  TError = _KeyError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createProviderKey>>,
+    TError,
+    CreateProviderKeyMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createProviderKey>>,
+  TError,
+  CreateProviderKeyMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCreateProviderKeyMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createProviderKey>>,
+    CreateProviderKeyMutationVariables
+  > = (props) => {
+    const { orgId, data } = props ?? {};
+
+    return createProviderKey(orgId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateProviderKeyMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createProviderKey>>
+>;
+export type CreateProviderKeyMutationBody = CreateProviderKeyBody;
+export type CreateProviderKeyMutationError = _KeyError;
+export type CreateProviderKeyMutationVariables = { orgId: string; data: CreateProviderKeyBody };
+
+/**
+ * @summary Create Provider Key
+ */
+export const useCreateProviderKey = <TError = _KeyError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof createProviderKey>>,
+      TError,
+      CreateProviderKeyMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof createProviderKey>>,
+  TError,
+  CreateProviderKeyMutationVariables,
+  TContext
+> => {
+  return useMutation(getCreateProviderKeyMutationOptions(options), queryClient);
+};
+
+export const getReplaceProviderKeyUrl = (
+  orgId: string,
+  provider: "groq",
+  keyId: string,
+  params: ReplaceProviderKeyParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/orgs/${encodeURIComponent(String(orgId))}/provider-keys/${encodeURIComponent(String(provider))}/${encodeURIComponent(String(keyId))}?${stringifiedParams}`
+    : `/api/orgs/${encodeURIComponent(String(orgId))}/provider-keys/${encodeURIComponent(String(provider))}/${encodeURIComponent(String(keyId))}`;
+};
+
+/**
+ * @summary Replace Provider Key
+ */
+export const replaceProviderKey = async (
+  orgId: string,
+  provider: "groq",
+  keyId: string,
+  replaceProviderKeyBody: ReplaceProviderKeyBody,
+  params: ReplaceProviderKeyParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ProviderKeyManagerView> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<ProviderKeyManagerView>(
+    getReplaceProviderKeyUrl(orgId, provider, keyId, params),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+      body: JSON.stringify(replaceProviderKeyBody),
+    },
+  );
+};
+
+export const getReplaceProviderKeyMutationKey = () => ["replaceProviderKey"] as const;
+
+export const getReplaceProviderKeyMutationOptions = <
+  TError = _KeyError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof replaceProviderKey>>,
+    TError,
+    ReplaceProviderKeyMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof replaceProviderKey>>,
+  TError,
+  ReplaceProviderKeyMutationVariables,
+  TContext
+> => {
+  const mutationKey = getReplaceProviderKeyMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof replaceProviderKey>>,
+    ReplaceProviderKeyMutationVariables
+  > = (props) => {
+    const { orgId, provider, keyId, data, params } = props ?? {};
+
+    return replaceProviderKey(orgId, provider, keyId, data, params, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ReplaceProviderKeyMutationResult = NonNullable<
+  Awaited<ReturnType<typeof replaceProviderKey>>
+>;
+export type ReplaceProviderKeyMutationBody = ReplaceProviderKeyBody;
+export type ReplaceProviderKeyMutationError = _KeyError;
+export type ReplaceProviderKeyMutationVariables = {
+  orgId: string;
+  provider: "groq";
+  keyId: string;
+  data: ReplaceProviderKeyBody;
+  params: ReplaceProviderKeyParams;
+};
+
+/**
+ * @summary Replace Provider Key
+ */
+export const useReplaceProviderKey = <TError = _KeyError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof replaceProviderKey>>,
+      TError,
+      ReplaceProviderKeyMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof replaceProviderKey>>,
+  TError,
+  ReplaceProviderKeyMutationVariables,
+  TContext
+> => {
+  return useMutation(getReplaceProviderKeyMutationOptions(options), queryClient);
+};
+
+export const getDeleteProviderKeyUrl = (
+  orgId: string,
+  provider: "groq",
+  keyId: string,
+  params: DeleteProviderKeyParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/orgs/${encodeURIComponent(String(orgId))}/provider-keys/${encodeURIComponent(String(provider))}/${encodeURIComponent(String(keyId))}?${stringifiedParams}`
+    : `/api/orgs/${encodeURIComponent(String(orgId))}/provider-keys/${encodeURIComponent(String(provider))}/${encodeURIComponent(String(keyId))}`;
+};
+
+/**
+ * @summary Delete Provider Key
+ */
+export const deleteProviderKey = async (
+  orgId: string,
+  provider: "groq",
+  keyId: string,
+  params: DeleteProviderKeyParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getDeleteProviderKeyUrl(orgId, provider, keyId, params), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteProviderKeyMutationKey = () => ["deleteProviderKey"] as const;
+
+export const getDeleteProviderKeyMutationOptions = <
+  TError = _KeyError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteProviderKey>>,
+    TError,
+    DeleteProviderKeyMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteProviderKey>>,
+  TError,
+  DeleteProviderKeyMutationVariables,
+  TContext
+> => {
+  const mutationKey = getDeleteProviderKeyMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteProviderKey>>,
+    DeleteProviderKeyMutationVariables
+  > = (props) => {
+    const { orgId, provider, keyId, params } = props ?? {};
+
+    return deleteProviderKey(orgId, provider, keyId, params, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteProviderKeyMutationResult = NonNullable<
+  Awaited<ReturnType<typeof deleteProviderKey>>
+>;
+
+export type DeleteProviderKeyMutationError = _KeyError;
+export type DeleteProviderKeyMutationVariables = {
+  orgId: string;
+  provider: "groq";
+  keyId: string;
+  params: DeleteProviderKeyParams;
+};
+
+/**
+ * @summary Delete Provider Key
+ */
+export const useDeleteProviderKey = <TError = _KeyError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof deleteProviderKey>>,
+      TError,
+      DeleteProviderKeyMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof deleteProviderKey>>,
+  TError,
+  DeleteProviderKeyMutationVariables,
+  TContext
+> => {
+  return useMutation(getDeleteProviderKeyMutationOptions(options), queryClient);
 };
 
 export const getCreateExperimentUrl = (orgId: string, projectId: string) => {

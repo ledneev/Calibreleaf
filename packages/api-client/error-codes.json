@@ -13,6 +13,7 @@
     "invalid_credentials",
     "invalid_dataset",
     "invalid_prompt",
+    "invalid_provider_key",
     "invitation_email_mismatch",
     "last_owner",
     "max_output_tokens_too_large",
@@ -24,8 +25,14 @@
     "project_has_foreign_datasets",
     "project_has_foreign_runs",
     "prompt_column_missing",
+    "provider_key_authorization_changed",
+    "provider_key_check_failed",
+    "provider_key_conflict",
+    "provider_key_reauth_expired",
+    "provider_key_rejected",
     "rate_limited",
     "reauthentication_required",
+    "unexpected_redirect",
     "uploads_busy",
     "weak_password"
   ]

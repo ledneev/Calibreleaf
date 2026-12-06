@@ -97,11 +97,16 @@ CurrentSessionDep = Annotated[CurrentSession, Depends(current_session)]
 CSRF_HEADER = "X-CSRF-Token"
 
 
+def has_valid_csrf(request: Request, session_id: uuid.UUID) -> bool:
+    token = request.headers.get(CSRF_HEADER)
+    return bool(
+        token and verify_token(token, session_id, get_settings(request).csrf_accepted_secrets)
+    )
+
+
 async def require_csrf_token(request: Request, current: CurrentSessionDep) -> CurrentSession:
     """The current session, after checking the session-bound CSRF token header."""
-    settings = get_settings(request)
-    token = request.headers.get(CSRF_HEADER)
-    if not token or not verify_token(token, current.id, settings.csrf_accepted_secrets):
+    if not has_valid_csrf(request, current.id):
         raise CsrfInvalid
     return current
 

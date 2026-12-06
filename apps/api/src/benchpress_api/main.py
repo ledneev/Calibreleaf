@@ -1,6 +1,7 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+import httpx2
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
@@ -13,6 +14,7 @@ from benchpress_api.db import (
     create_session_factory,
 )
 from benchpress_api.errors import UploadsBusy
+from benchpress_api.providers.groq import GroqKeyChecker, provider_client
 from benchpress_api.routers import auth as auth_router
 from benchpress_api.routers import datasets as datasets_router
 from benchpress_api.routers import experiments as experiments_router
@@ -22,9 +24,11 @@ from benchpress_api.routers import members as members_router
 from benchpress_api.routers import orgs as orgs_router
 from benchpress_api.routers import projects as projects_router
 from benchpress_api.routers import prompts as prompts_router
+from benchpress_api.routers import provider_keys as provider_keys_router
 from benchpress_api.run_settings import RunSettings, load_run_settings
 from benchpress_api.security.csrf import FetchMetadataMiddleware
 from benchpress_api.security.in_flight import InFlight, KeyedSlots, Slots
+from benchpress_api.security.key_cipher import load_key_cipher
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.security.rate_limit import RateLimiter
 from benchpress_api.settings import Settings, load_settings
@@ -40,7 +44,10 @@ class HealthResponse(BaseModel):
 
 
 def create_app(
-    settings: Settings | None = None, run_settings: RunSettings | None = None
+    settings: Settings | None = None,
+    run_settings: RunSettings | None = None,
+    *,
+    provider_transport: httpx2.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     """Application factory; run it with `benchpress serve` (cli.py), not plain uvicorn.
 
@@ -49,6 +56,7 @@ def create_app(
     """
     app_settings = settings or load_settings()
     app_run_settings = run_settings or load_run_settings()
+    key_cipher = load_key_cipher(app_settings.environment)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -66,7 +74,9 @@ def create_app(
             app.state.session_factory = session_factory
             app.state.password_hasher = hasher
             app.state.rate_limiter = RateLimiter(app_settings, session_factory)
-            yield
+            async with provider_client(provider_transport) as transport_client:
+                app.state.provider_key_checker = GroqKeyChecker(transport_client)
+                yield
         finally:
             await engine.dispose()
 
@@ -74,6 +84,7 @@ def create_app(
         title="BenchPress API", lifespan=lifespan, generate_unique_id_function=operation_id
     )
 
+    app.state.key_cipher = key_cipher
     app.state.settings = app_settings
     app.state.run_settings = app_run_settings
     # One password hash per invitation token at a time (accept-new).
@@ -102,6 +113,7 @@ def create_app(
     app.include_router(projects_router.router)
     app.include_router(datasets_router.router)
     app.include_router(prompts_router.router)
+    app.include_router(provider_keys_router.router)
     app.include_router(experiments_router.router)
     app.include_router(experiments_router.models_router)
 

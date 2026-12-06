@@ -60,8 +60,15 @@ def _calls(dependant: Dependant) -> Iterator[Callable[..., object]]:
         yield from _calls(sub)
 
 
-def _enter_checked_roles(endpoint: Callable[..., object]) -> list[str]:
-    """The role names passed to enter_checked(...) calls in the endpoint's code (AST)."""
+def _enter_checked_roles(
+    endpoint: Callable[..., object], seen: set[Callable[..., object]] | None = None
+) -> list[str]:
+    """Collect role checks in the endpoint and its local authorization helpers."""
+    if seen is None:
+        seen = set()
+    if endpoint in seen:
+        return []
+    seen.add(endpoint)
     tree = ast.parse(textwrap.dedent(inspect.getsource(endpoint)))
     roles: list[str] = []
     for node in ast.walk(tree):
@@ -70,6 +77,10 @@ def _enter_checked_roles(endpoint: Callable[..., object]) -> list[str]:
         func = node.func
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
         if name != "enter_checked":
+            module = inspect.getmodule(endpoint)
+            called: object = getattr(module, func.id, None) if isinstance(func, ast.Name) else None
+            if inspect.isfunction(called) and inspect.getmodule(called) is module:
+                roles.extend(_enter_checked_roles(called, seen))
             continue
         role = node.args[3] if len(node.args) > 3 else None
         for keyword in node.keywords:
@@ -88,18 +99,23 @@ def test_every_route_with_a_precheck_calls_enter_checked_with_its_role() -> None
         for ctx in iter_route_contexts(create_app(Settings(environment="dev")).routes)
         if isinstance(ctx.original_route, APIRoute)
     ]
-    checked = 0
+    checked: set[str] = set()
     for route in routes:
         prechecks = cast(dict[Callable[..., object], Role], PRECHECKS)
         precheck_roles = {prechecks[c] for c in _calls(route.dependant) if c in prechecks}
         if not precheck_roles:
             continue
-        checked += 1
+        checked.add(route.name)
         called = _enter_checked_roles(route.endpoint)
         assert called, f"{route.name} pre-checks membership but never calls enter_checked"
         for role in precheck_roles:
             assert role.name in called, f"{route.name}: enter_checked must re-check {role}"
-    assert checked == 1  # guard: upload_dataset; the test must not pass vacuously
+    assert checked == {
+        "upload_dataset",
+        "create_provider_key",
+        "replace_provider_key",
+        "delete_provider_key",
+    }
 
 
 @pytest.mark.anyio
