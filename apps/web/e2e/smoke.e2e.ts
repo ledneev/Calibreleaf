@@ -270,6 +270,7 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
         timeout: 15_000,
       });
       await expect(rows.getByText("Cancelled", { exact: true })).toHaveCount(2);
+      await expect(owner.getByRole("status").filter({ hasText: /^Cancelled$/ })).toBeVisible();
 
       await launchRun(owner, datasetUrl, "Recover after crash");
       await expect(rows.getByText("Running", { exact: true })).toBeVisible();

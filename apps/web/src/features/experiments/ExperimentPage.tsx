@@ -202,7 +202,9 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
             {experiment.name}
           </h1>
           <div className="flex flex-wrap items-center gap-2 text-label text-muted-foreground">
-            <Badge variant={status.variant}>{status.label}</Badge>
+            <Badge role="status" variant={status.variant}>
+              {status.label}
+            </Badge>
             <span className="font-data">
               {experiment.cell.provider} / {experiment.cell.model}
             </span>

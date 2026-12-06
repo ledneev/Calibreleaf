@@ -300,7 +300,7 @@ describe("the run page", () => {
       await vi.advanceTimersByTimeAsync(POLL_MS);
       expect(
         await screen.findByText(status === "cancelling" ? "Stopping" : "Cancelled"),
-      ).toBeVisible();
+      ).toHaveAttribute("role", "status");
       expect(screen.queryByText(EXPERIMENT_MESSAGES.status_stale)).toBeNull();
       expect(screen.queryByText(EXPERIMENT_MESSAGES.cancel_unconfirmed)).toBeNull();
       expect(cancels()).toBe(1);
