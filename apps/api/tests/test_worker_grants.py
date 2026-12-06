@@ -26,6 +26,8 @@ NEW_TABLES = (
     "job_queue",
     "prompt_versions",
     "prompts",
+    "provider_key_events",
+    "provider_keys",
     "results",
 )
 
@@ -37,6 +39,8 @@ WORKER_TABLE_GRANTS = {
     ("job_queue", "DELETE"),
     ("job_queue", "SELECT"),
     ("prompt_versions", "SELECT"),
+    ("provider_key_events", "SELECT"),
+    ("provider_key_events", "INSERT"),
     ("results", "INSERT"),
     ("results", "SELECT"),
 }
@@ -45,6 +49,25 @@ WORKER_COLUMN_GRANTS = {
     *(
         ("job_queue", column, "UPDATE")
         for column in ("attempts", "claim_token", "error_code", "lease_until", "run_after", "state")
+    ),
+    *(
+        ("provider_keys", column, "SELECT")
+        for column in (
+            "id",
+            "org_id",
+            "provider",
+            "revision",
+            "status",
+            "ciphertext",
+            "nonce",
+            "wrapped_dek",
+            "dek_nonce",
+            "kek_version",
+        )
+    ),
+    *(
+        ("provider_keys", column, "UPDATE")
+        for column in ("status", "last_used_at", "last_error_code")
     ),
     *(("experiments", column, "UPDATE") for column in ("finished_at", "status")),
     *(("experiment_cells", column, "UPDATE") for column in ("error_code", "finished_at", "status")),
@@ -76,6 +99,8 @@ APP_TABLE_GRANTS_ON_NEW_TABLES = {
     ("prompt_versions", "SELECT"),
     ("prompts", "INSERT"),
     ("prompts", "SELECT"),
+    ("provider_key_events", "INSERT"),
+    *(("provider_keys", privilege) for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")),
     ("results", "SELECT"),
 }
 APP_COLUMN_GRANTS = {

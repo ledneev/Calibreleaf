@@ -12,6 +12,7 @@ off uvicorn's own proxy-header handling (ADR-0004, "IP клиента за rever
 import argparse
 import getpass
 import sys
+import uuid
 import warnings
 from collections.abc import Sequence
 from typing import Any, NoReturn, TextIO
@@ -19,11 +20,14 @@ from typing import Any, NoReturn, TextIO
 import anyio
 import uvicorn
 from pydantic import BaseModel, ValidationError
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from benchpress_api.db import assert_role_subject_to_rls, create_engine, create_session_factory
-from benchpress_api.errors import EmailTaken, WeakPassword
+from benchpress_api.errors import EmailTaken, NotFound, WeakPassword
+from benchpress_api.security.key_cipher import KeyConfigurationError, load_key_cipher
 from benchpress_api.security.passwords import PasswordHasher
+from benchpress_api.services.key_rotation import rewrap_keys
 from benchpress_api.services.owners import create_owner
 from benchpress_api.settings import Settings, load_settings
 from benchpress_api.validation import DisplayName, Email
@@ -62,6 +66,10 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="read the password from the first line of stdin instead of prompting",
     )
+    rotation = commands.add_parser(
+        "rewrap-keys", help="rewrap provider key DEKs for one organization", allow_abbrev=False
+    )
+    rotation.add_argument("--org-id", required=True, type=uuid.UUID)
     server = commands.add_parser("serve", help="run the API server", allow_abbrev=False)
     server.add_argument("--host", default="127.0.0.1")
     server.add_argument("--port", type=int, default=8000)
@@ -123,8 +131,10 @@ async def run(
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
-    """`create-owner` from inside a running event loop. Returns the exit code."""
+    """Run an administrative command inside a running event loop."""
     args = _parser().parse_args(argv)
+    if args.command == "rewrap-keys":
+        return await _rewrap_keys(args, settings=settings, stdout=stdout, stderr=stderr)
     if args.command != "create-owner":
         raise ValueError(f"{args.command} cannot run inside an event loop; use main()")
     return await _create_owner(args, settings=settings, stdin=stdin, stdout=stdout, stderr=stderr)
@@ -181,11 +191,60 @@ async def _create_owner(
     return EXIT_OK
 
 
+async def _rewrap_keys(
+    args: argparse.Namespace,
+    *,
+    settings: Settings | None = None,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
+    out, err = stdout or sys.stdout, stderr or sys.stderr
+    try:
+        app_settings = settings or load_settings()
+        cipher = load_key_cipher(app_settings.environment)
+    except (ValidationError, KeyConfigurationError):
+        print("error: invalid configuration for rewrap-keys", file=err)
+        return EXIT_ERROR
+    engine = create_engine(app_settings.database_url.get_secret_value(), pool_size=1)
+    try:
+        await assert_role_subject_to_rls(engine)
+        async with engine.connect() as conn:
+            if await conn.scalar(text("select current_user")) != "benchpress_app":
+                raise RuntimeError("Unexpected database role")
+        result = await rewrap_keys(create_session_factory(engine), args.org_id, cipher)
+    except NotFound:
+        print("error: organization not found", file=err)
+        return EXIT_ERROR
+    except (SQLAlchemyError, RuntimeError):
+        print("error: rotation stopped, run again after resolving the database error", file=err)
+        return EXIT_ERROR
+    finally:
+        await engine.dispose()
+
+    print(
+        f"org_id={args.org_id} target_version={cipher.current_version} scanned={result.scanned} "
+        f"rewrapped={result.rewrapped} already_current={result.already_current} "
+        f"remaining_non_current={result.remaining_non_current} unreadable={result.unreadable} "
+        f"failed={result.failed}",
+        file=out,
+    )
+    return (
+        EXIT_ERROR
+        if result.remaining_non_current or result.unreadable or result.failed
+        else EXIT_OK
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "serve":
         # uvicorn starts its own event loop.
         return serve(args)
+    if args.command == "rewrap-keys":
+        try:
+            return anyio.run(lambda: _rewrap_keys(args))
+        except KeyboardInterrupt:
+            return 130
     return anyio.run(lambda: _create_owner(args))
 
 
