@@ -258,10 +258,18 @@ class Execution:
             )
             if authorized.rowcount != 1:
                 raise LeaseLost
-            return AuthorizedCall(
+            call = AuthorizedCall(
                 cast(uuid.UUID, row.id),
                 Call(target.system, target.template, row.data, target.max_output_tokens),
             )
+        # A delayed commit can outlast the lease after the UPDATE authorized the row.
+        async with self.engine.connect() as conn:
+            live = await conn.scalar(
+                select(Job.id).where(owned(self.job), Job.lease_until > func.clock_timestamp())
+            )
+        if live is None:
+            raise LeaseLost
+        return call
 
     async def record(self, call: AuthorizedCall, answer: Answer | None, latency_ms: int) -> None:
         async with self._transaction() as (conn, target, now):

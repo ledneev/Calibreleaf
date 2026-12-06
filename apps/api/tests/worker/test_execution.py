@@ -21,7 +21,7 @@ from benchpress_worker.fake import Answer, Call
 from benchpress_worker.queue import claim
 from benchpress_worker.runner import execute
 
-from worker_support import result_rows, states, take, wait_for_blocker
+from worker_support import result_rows, set_lease, states, take, wait_for_blocker, wait_until
 from world import SET_ORG, Run, World, seed_run
 
 pytestmark = pytest.mark.anyio
@@ -153,6 +153,34 @@ async def test_stop_at_the_call_authorization_boundary(
         (1, "cancelled", 0, None),
         (2, "cancelled", 0, None),
     ]
+
+
+async def test_commit_after_lease_expiry_does_not_dispatch(
+    worker_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    run_settings: RunSettings,
+    run_a: Run,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    execution = await take(worker_engine, run_settings)
+    assert await execution.initialize()
+    async with worker_engine.begin() as conn:
+        until = await set_lease(conn, run_a, 3)
+    original = execution._transaction  # pyright: ignore[reportPrivateUsage]
+
+    @asynccontextmanager
+    async def hold_commit() -> AsyncGenerator[tuple[AsyncConnection, Target | None, datetime]]:
+        async with original() as state:
+            yield state
+            async with app_engine.connect() as observer, asyncio.timeout(5):
+                await wait_until(observer, until)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(execution, "_transaction", hold_commit)
+        with pytest.raises(LeaseLost):
+            await execution.next_call()
+
+    assert (await result_rows(worker_engine, run_a))[0] == (0, "running", 1, None)
 
 
 @pytest.mark.parametrize("stop_first", [False, True])
