@@ -39,7 +39,8 @@ other workers consuming its queue.
 
 `BENCHPRESS_ENVIRONMENT=prod` additionally requires `BENCHPRESS_CSRF_SECRET`,
 `BENCHPRESS_RATE_LIMIT_KEY_SECRET` (random, 32+ chars) and an `https://`
-`BENCHPRESS_ALLOWED_ORIGIN`; the app refuses to start otherwise. Run the API with
+`BENCHPRESS_ALLOWED_ORIGIN`, and the KEK settings described below. The app refuses to start
+if required settings are missing. Run the API with
 `benchpress serve` in every environment, never plain `uvicorn`: it turns off uvicorn's own
 proxy-header handling, and the app applies `X-Forwarded-For` itself from
 `BENCHPRESS_FORWARDED_ALLOW_IPS` (ADR-0004).
@@ -57,6 +58,42 @@ uploads plus password hashing; measured in ADR-0005).
 There is no sign-up: the first account is created on the server with `create-owner`
 (the password is never accepted in argv; `--password-stdin` reads it from stdin for
 scripts). An e-mail that already has an account is an error and nothing is changed.
+
+## Groq keys and KEK rotation
+
+In the organization navigation, open **Provider keys**. Owners and admins can add,
+replace, and remove the organization's Groq key after confirming their password when
+required. Members can see its status and when it was last used. A save checks Groq's
+models endpoint. A temporary provider failure stores the key as **Unverified**. A refusal
+leaves any existing key in place. The dev-only fake model works independently of these keys.
+
+In production, set `BENCHPRESS_KEK_CURRENT_VERSION` to a positive integer and provide
+`BENCHPRESS_KEK_<version>` for that version. Each KEK is an independent 32-byte random
+value in standard base64. Inject KEKs through the operating environment's secret mechanism.
+Development uses a local-only fallback when no KEK settings are supplied. Keep KEK values
+out of shell history, logs, source control, and CI artifacts.
+
+To rotate a KEK:
+
+1. Generate a new value with a new, higher version. Load both versions into all readers
+   before making the new version current. Drain writers and CLI processes still using a
+   previous current version. Keep old database restores offline while validating rotation.
+2. On the target database, obtain the full inventory of organization IDs with
+   `SELECT id FROM organizations ORDER BY id` in a read-only session under an existing
+   authorized DBA role with full visibility. Use the same database for the CLI. The CLI
+   connects as `benchpress_app` and acts in one named tenant at a time.
+3. For each organization run `uv run benchpress rewrap-keys --org-id <uuid>` with the
+   new version current and the historical versions still loaded. Re-running after interruption
+   skips rows already at the target. Require the expected target, exit zero, and zero
+   `remaining_non_current`, `unreadable`, and `failed` for every organization.
+4. Re-read the organization inventory. Process new IDs and confirm that disappearing IDs
+   were deleted with their keys. Verify backup restore with the corresponding KEKs.
+   Removing a historical KEK from active processes is a separate operator decision
+   after the complete reconciliation. Retain the versions needed by backups.
+
+A binary rollback can keep migration `0011` in place. Downgrading it deletes provider keys
+and their audit history. Use the owner's authorization and a verified recovery path before
+a downgrade with BYOK data.
 
 ## Checks
 ```sh

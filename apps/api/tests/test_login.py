@@ -1,3 +1,4 @@
+import base64
 from typing import cast
 
 import pytest
@@ -152,8 +153,10 @@ async def test_logout_needs_csrf_and_deletes_the_session_on_the_server(
 
 
 async def test_prod_cookie_uses_the_host_prefix_and_secure(
-    alice: World, settings: Settings
+    alice: World, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("BENCHPRESS_KEK_CURRENT_VERSION", "1")
+    monkeypatch.setenv("BENCHPRESS_KEK_1", base64.b64encode(b"p" * 32).decode())
     prod = settings.model_copy(update={"environment": "prod", "csrf_secret": SecretStr("p" * 32)})
     app = create_app(prod)
     async with app.router.lifespan_context(app):
