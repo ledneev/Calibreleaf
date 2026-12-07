@@ -181,6 +181,7 @@ function OrgNavigation() {
     <nav aria-label="Main" className="flex flex-col gap-0.5">
       <ShellLink to={`/orgs/${orgId}/projects`}>Projects</ShellLink>
       <ShellLink to={`/orgs/${orgId}/members`}>Members</ShellLink>
+      <ShellLink to={`/orgs/${orgId}/provider-keys`}>Provider keys</ShellLink>
     </nav>
   );
 }
