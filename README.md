@@ -105,7 +105,8 @@ With an approved provider session and a snapshot listing the models to compare, 
 `uv run benchpress prices check groq --snapshot <path>` to compare token rates. The command
 exits with status 1 when a selected model is missing or its price differs.
 `uv run benchpress prices pull groq --snapshot <path>` prints a candidate JSON snapshot to
-stdout. Review the rates, source and verification date before committing the candidate
+stdout. Updated rates include the models endpoint and the UTC date they were fetched.
+Verify them against the provider's model documentation before committing the candidate
 as a new snapshot. Model metadata and activation are maintained separately from this
 comparison. These are manual commands that use the models endpoint. Supply a key via
 `GROQ_API_KEY` in a temporary process environment or enter it at the no-echo prompt.

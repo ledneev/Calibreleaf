@@ -5,13 +5,14 @@ import getpass
 import os
 import sys
 import warnings
+from datetime import UTC, datetime
 from typing import TextIO
 
 import anyio
 from pydantic import SecretStr, ValidationError
 
 from benchpress_api.providers.base import ProviderFailure
-from benchpress_api.providers.groq import open_groq
+from benchpress_api.providers.groq import MODELS_URL, open_groq
 from benchpress_api.run_settings import load_run_settings
 from benchpress_api.services.pricing import PriceSnapshot, groq_prices, load_price_snapshot
 
@@ -69,17 +70,26 @@ async def prices_command(
         print(f"price snapshot version {reviewed.version} matches Groq", file=out)
         return 0
     if changed:
+        observed_at = datetime.now(UTC).date()
         try:
             reviewed = PriceSnapshot(
                 version=reviewed.version + 1,
                 models=tuple(
-                    entry.model_copy(update={"prices": values[entry.model]})
+                    entry.model_copy(
+                        update={
+                            "prices": values[entry.model],
+                            "verified_at": observed_at,
+                            "source_url": MODELS_URL,
+                        }
+                    )
+                    if values[entry.model] != entry.prices
+                    else entry
                     for entry in reviewed.models
                 ),
             )
         except ValidationError:
             print("error: price snapshot version exceeds the allowed range", file=err)
             return 1
-        print("candidate only: review the prices, source and verification date", file=err)
+        print("candidate only: review the observed rates against the model documentation", file=err)
     print(reviewed.model_dump_json(indent=2), file=out)
     return 0

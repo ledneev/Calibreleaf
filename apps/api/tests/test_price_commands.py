@@ -6,7 +6,7 @@ import pytest
 
 from benchpress_api.cli import run
 from benchpress_api.providers import price_commands
-from benchpress_api.providers.groq import GROQ, open_groq
+from benchpress_api.providers.groq import GROQ, MODELS_URL, open_groq
 from benchpress_api.run_settings import RunSettings
 from benchpress_api.services.pricing import PriceSnapshot
 
@@ -70,6 +70,11 @@ async def test_manual_prices_cli_with_mock_transport(
         assert candidate.version == 2
         assert candidate.models[0].prices.input_usd_per_token is not None
         assert str(candidate.models[0].prices.input_usd_per_token) == "8E-8"
+        assert candidate.models[0].source_url == MODELS_URL
+        assert (
+            candidate.models[0].verified_at
+            > PriceSnapshot.model_validate_json(initial).models[0].verified_at
+        )
         assert "candidate only" in err.getvalue()
     if action == "check" and exit_code == 0:
         assert "version 1 matches" in out.getvalue()

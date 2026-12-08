@@ -39,6 +39,7 @@ class ProviderSpec:
 GROQ = ProviderSpec("groq", "https://api.groq.com/openai/v1/")
 CONNECT_TIMEOUT = 3.0
 CHECK_DEADLINE = 5.0
+MODELS_URL = f"{GROQ.base_url}models"
 RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 RATE_NUMBER = re.compile(r"[0-9]{1,9}")
