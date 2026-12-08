@@ -55,17 +55,20 @@ class Slots:
 class KeyedSlots:
     """At most `limit` holders per key at once in this process; the rest are refused."""
 
-    def __init__(self, limit: int, retry_after: int = 5) -> None:
+    def __init__(
+        self, limit: int, retry_after: int = 5, busy: type[RetryLater] = UploadsBusy
+    ) -> None:
         self._limit = limit
         self._held: dict[bytes, int] = {}
         self._retry_after = retry_after
+        self._busy = busy
 
     @contextmanager
     def hold(self, key: bytes) -> Generator[None]:
-        """Raises `UploadsBusy` (503 + Retry-After) when the key already has `limit`."""
+        """Raises the configured busy error when the key already has `limit`."""
         count = self._held.get(key, 0)
         if count >= self._limit:
-            raise UploadsBusy(self._retry_after)
+            raise self._busy(self._retry_after)
         self._held[key] = count + 1
         try:
             yield

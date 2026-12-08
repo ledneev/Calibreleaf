@@ -7,6 +7,7 @@ export {
   UnsafeRequestUrl,
 } from "./errors";
 export {
+  getSessionGeneration,
   onUnauthenticated,
   setReauthenticationHandler,
   type UnauthenticatedReason,

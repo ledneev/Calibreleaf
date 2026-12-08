@@ -8,6 +8,7 @@ import { AccountMenu } from "@/features/auth/AccountMenu";
 import { OrgIndex } from "@/features/orgs/OrgIndex";
 import { OrgSwitcher } from "@/features/orgs/OrgSwitcher";
 import { MembersPage } from "@/features/members/MembersPage";
+import { ProviderKeysPage } from "@/features/provider-keys/ProviderKeysPage";
 import { DatasetPage } from "@/features/projects/DatasetPage";
 import { ExperimentPage } from "@/features/experiments/ExperimentPage";
 import { RunForm } from "@/features/experiments/RunForm";
@@ -118,6 +119,11 @@ const signedInPages: RouteObject[] = [
             handle: { title: "Run" },
           },
           { path: "members", Component: MembersPage, handle: { title: "Members" } },
+          {
+            path: "provider-keys",
+            Component: ProviderKeysPage,
+            handle: { title: "Provider keys" },
+          },
         ],
       },
     ],

@@ -15,6 +15,7 @@ from benchpress_api.models.login_attempt import LoginAttempt
 from benchpress_api.models.membership import Membership
 from benchpress_api.models.organization import Organization
 from benchpress_api.models.project import Project
+from benchpress_api.models.provider_key import ProviderKey, ProviderKeyEvent
 from benchpress_api.models.user import User
 from benchpress_api.models.user_session import UserSession
 
@@ -35,6 +36,8 @@ __all__ = [
     "Project",
     "Prompt",
     "PromptVersion",
+    "ProviderKey",
+    "ProviderKeyEvent",
     "Result",
     "User",
     "UserSession",

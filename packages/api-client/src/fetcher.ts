@@ -54,6 +54,10 @@ function eraseToken(): void {
   generation += 1;
 }
 
+export function getSessionGeneration(): number {
+  return generation;
+}
+
 // --- Events -----------------------------------------------------------------------------------
 
 /**
@@ -329,9 +333,14 @@ function after401(error: ApiError, sentGeneration: number): void {
 
 // --- The wrapper ------------------------------------------------------------------------------
 
-export async function apiFetch<T>(url: string, options: RequestInit): Promise<T> {
-  const method = (options.method ?? "GET").toUpperCase();
-  const { body } = options;
+type ApiRequestInit = RequestInit & {
+  /** Secret-bearing writes can decline a CSRF replay after a session refresh. */
+  retryCsrf?: false;
+};
+
+export async function apiFetch<T>(url: string, options: ApiRequestInit): Promise<T> {
+  const { body, retryCsrf, ...requestOptions } = options;
+  const method = (requestOptions.method ?? "GET").toUpperCase();
   if (body !== undefined && body !== null && typeof body !== "string") {
     // A repeated request sends the same body again; only a string can be sent twice.
     throw new TypeError("apiFetch sends string bodies only");
@@ -353,7 +362,7 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
     const sentGeneration = generation;
     const sentUserId = currentUserId;
     const response = await fetch(url, {
-      ...options,
+      ...requestOptions,
       method,
       headers,
       body,
@@ -375,7 +384,12 @@ export async function apiFetch<T>(url: string, options: RequestInit): Promise<T>
       after401(error, sentGeneration);
       throw error;
     }
-    if (response.status === 403 && error.code === "csrf_invalid" && !csrfRefreshed) {
+    if (
+      response.status === 403 &&
+      error.code === "csrf_invalid" &&
+      !csrfRefreshed &&
+      retryCsrf !== false
+    ) {
       csrfRefreshed = true;
       // Through the wrapper: a 401 here is the expired-session case and is handled as such.
       try {

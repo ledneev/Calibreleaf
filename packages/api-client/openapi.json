@@ -1382,6 +1382,502 @@
         }
       }
     },
+    "/api/orgs/{org_id}/provider-keys": {
+      "get": {
+        "summary": "List Provider Keys",
+        "operationId": "list_provider_keys",
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProviderKeyManagerView"
+                      }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProviderKeyMemberView"
+                      }
+                    }
+                  ],
+                  "title": "Response List Provider Keys"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "not_authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_provider_key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Provider Key",
+        "operationId": "create_provider_key",
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyManagerView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "not_authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_provider_key or provider_key_rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "csrf_invalid, forbidden, or reauthentication_required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "provider_key_conflict, provider_key_authorization_changed, or provider_key_reauth_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "body_timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "provider_key_check_failed or unexpected_redirect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "provider_key_checks_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "api_key": {
+                    "format": "password",
+                    "maxLength": 512,
+                    "minLength": 5,
+                    "title": "Api Key",
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "provider": {
+                    "const": "groq",
+                    "title": "Provider",
+                    "type": "string"
+                  }
+                },
+                "required": ["api_key", "provider"],
+                "title": "CreateProviderKeyInput",
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orgs/{org_id}/provider-keys/{provider}/{key_id}": {
+      "put": {
+        "summary": "Replace Provider Key",
+        "operationId": "replace_provider_key",
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "const": "groq",
+              "type": "string",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key Id"
+            }
+          },
+          {
+            "name": "expected_revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Expected Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyManagerView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "not_authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_provider_key or provider_key_rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "csrf_invalid, forbidden, or reauthentication_required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "provider_key_conflict, provider_key_authorization_changed, or provider_key_reauth_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "body_timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "provider_key_check_failed or unexpected_redirect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "provider_key_checks_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "api_key": {
+                    "format": "password",
+                    "maxLength": 512,
+                    "minLength": 5,
+                    "title": "Api Key",
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": ["api_key"],
+                "title": "ProviderKeyInput",
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Provider Key",
+        "operationId": "delete_provider_key",
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "const": "groq",
+              "type": "string",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key Id"
+            }
+          },
+          {
+            "name": "expected_revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Expected Revision"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "not_authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_provider_key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "csrf_invalid, forbidden, or reauthentication_required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "provider_key_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/orgs/{org_id}/projects/{project_id}/experiments": {
       "post": {
         "tags": ["experiments"],
@@ -2579,6 +3075,83 @@
         "required": ["id", "version", "system", "user_template", "variables", "created_at"],
         "title": "PromptVersionOut"
       },
+      "ProviderKeyManagerView": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "groq",
+            "title": "Provider"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["valid", "unverified", "invalid"],
+            "title": "Status"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "last4": {
+            "type": "string",
+            "title": "Last4"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["provider", "status", "last_used_at", "id", "revision", "label", "last4"],
+        "title": "ProviderKeyManagerView"
+      },
+      "ProviderKeyMemberView": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "groq",
+            "title": "Provider"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["valid", "unverified", "invalid"],
+            "title": "Status"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["provider", "status", "last_used_at"],
+        "title": "ProviderKeyMemberView"
+      },
       "ResultOut": {
         "properties": {
           "item_idx": {
@@ -2925,6 +3498,27 @@
         "type": "object",
         "required": ["loc", "msg", "type"],
         "title": "ValidationError"
+      },
+      "_ErrorCode": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": ["code"],
+        "title": "_ErrorCode"
+      },
+      "_KeyError": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/_ErrorCode"
+          }
+        },
+        "type": "object",
+        "required": ["error"],
+        "title": "_KeyError"
       }
     }
   }
