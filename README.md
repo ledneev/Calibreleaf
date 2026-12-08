@@ -95,6 +95,21 @@ A binary rollback can keep migration `0011` in place. Downgrading it deletes pro
 and their audit history. Use the owner's authorization and a verified recovery path before
 a downgrade with BYOK data.
 
+### Price snapshots
+
+The Groq adapter and pricing tools are available for offline verification. Groq remains
+unavailable in the run catalog. The packaged snapshot has no live price entries. The
+test fixture in `apps/api/tests/fixtures/prices-synthetic.json` contains synthetic prices.
+
+With an approved provider session and a snapshot listing the models to compare, run
+`uv run benchpress prices check groq --snapshot <path>` to compare token rates. The command
+exits with status 1 when a selected model is missing or its price differs.
+`uv run benchpress prices pull groq --snapshot <path>` prints a candidate JSON snapshot to
+stdout. Review the rates, source and verification date before committing the candidate
+as a new snapshot. Model metadata and activation are maintained separately from this
+comparison. These are manual commands that use the models endpoint. Supply a key via
+`GROQ_API_KEY` in a temporary process environment or enter it at the no-echo prompt.
+
 ## Checks
 ```sh
 uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest

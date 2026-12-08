@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "provider": "groq",
+      "model": "synthetic-model",
+      "prices": {
+        "input_usd_per_token": "0.000000075",
+        "output_usd_per_token": "0.0000003",
+        "cached_input_usd_per_token": "0.0000000375"
+      },
+      "verified_at": "2000-01-01",
+      "source_url": "https://example.invalid/synthetic-prices",
+      "active": true,
+      "context_window": 4096,
+      "max_completion_tokens": 128,
+      "output_modalities": ["text"],
+      "reasoning": true
+    }
+  ]
+}
