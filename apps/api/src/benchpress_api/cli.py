@@ -25,6 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from benchpress_api.db import assert_role_subject_to_rls, create_engine, create_session_factory
 from benchpress_api.errors import EmailTaken, NotFound, WeakPassword
+from benchpress_api.providers.price_commands import prices_command
 from benchpress_api.security.key_cipher import KeyConfigurationError, load_key_cipher
 from benchpress_api.security.passwords import PasswordHasher
 from benchpress_api.services.key_rotation import rewrap_keys
@@ -74,6 +75,12 @@ def _parser() -> argparse.ArgumentParser:
     server.add_argument("--host", default="127.0.0.1")
     server.add_argument("--port", type=int, default=8000)
     server.add_argument("--reload", action="store_true", help="restart on code changes (dev)")
+    prices = commands.add_parser("prices", help="inspect provider prices", allow_abbrev=False)
+    actions = prices.add_subparsers(dest="prices_action", required=True)
+    for action in ("pull", "check"):
+        pricing = actions.add_parser(action, allow_abbrev=False)
+        pricing.add_argument("provider", choices=["groq"])
+        pricing.add_argument("--snapshot", help="path to a reviewed price snapshot")
     return parser
 
 
@@ -135,6 +142,8 @@ async def run(
     args = _parser().parse_args(argv)
     if args.command == "rewrap-keys":
         return await _rewrap_keys(args, settings=settings, stdout=stdout, stderr=stderr)
+    if args.command == "prices":
+        return await prices_command(args, stdout=stdout, stderr=stderr)
     if args.command != "create-owner":
         raise ValueError(f"{args.command} cannot run inside an event loop; use main()")
     return await _create_owner(args, settings=settings, stdin=stdin, stdout=stdout, stderr=stderr)
@@ -240,8 +249,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "serve":
         # uvicorn starts its own event loop.
         return serve(args)
-    if args.command == "rewrap-keys":
+    if args.command in ("rewrap-keys", "prices"):
         try:
+            if args.command == "prices":
+                return anyio.run(lambda: prices_command(args))
             return anyio.run(lambda: _rewrap_keys(args))
         except KeyboardInterrupt:
             return 130
