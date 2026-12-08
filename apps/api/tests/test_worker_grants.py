@@ -100,10 +100,26 @@ APP_TABLE_GRANTS_ON_NEW_TABLES = {
     ("prompts", "INSERT"),
     ("prompts", "SELECT"),
     ("provider_key_events", "INSERT"),
-    *(("provider_keys", privilege) for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")),
+    *(("provider_keys", privilege) for privilege in ("SELECT", "INSERT", "DELETE")),
     ("results", "SELECT"),
 }
 APP_COLUMN_GRANTS = {
+    *(
+        ("provider_keys", column, "UPDATE")
+        for column in (
+            "last4",
+            "revision",
+            "status",
+            "ciphertext",
+            "nonce",
+            "wrapped_dek",
+            "dek_nonce",
+            "kek_version",
+            "updated_at",
+            "last_used_at",
+            "last_error_code",
+        )
+    ),
     # Enqueue writes only the keys; state, lease and counters keep their defaults.
     ("job_queue", "cell_id", "INSERT"),
     ("job_queue", "id", "INSERT"),

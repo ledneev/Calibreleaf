@@ -61,9 +61,8 @@ class ProviderKey(Base):
     wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
     dek_nonce: Mapped[bytes] = mapped_column(LargeBinary)
     kek_version: Mapped[int]
-    created_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL")
-    )
+    # Historical UUID, without a cascading link to global account data.
+    created_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -91,9 +90,7 @@ class ProviderKeyEvent(Base):
     # History must survive key deletion, and rejected creates have no active key.
     key_id: Mapped[uuid.UUID]
     provider: Mapped[Provider] = mapped_column(Text)
-    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL")
-    )
+    actor_user_id: Mapped[uuid.UUID | None]
     event: Mapped[KeyEvent] = mapped_column(Text)
     kek_version: Mapped[int | None]
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -42,7 +42,7 @@ def upgrade() -> None:
         sa.Column("last_used_at", sa.DateTime(timezone=True)),
         sa.Column("last_error_code", sa.Text()),
         sa.ForeignKeyConstraint(["org_id"], ["organizations.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["created_by"], ["users.id"], ondelete="SET NULL"),
+        # Historical actor IDs must survive deletion from the global users table.
         sa.UniqueConstraint("org_id", "provider", name="uq_provider_keys_org_id_provider"),
         sa.CheckConstraint("provider = 'groq' AND label = 'Groq'", name="provider_label"),
         sa.CheckConstraint("length(last4) = 4", name="last4"),
@@ -71,7 +71,7 @@ def upgrade() -> None:
         sa.Column("kek_version", sa.Integer()),
         sa.Column("at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.ForeignKeyConstraint(["org_id"], ["organizations.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["actor_user_id"], ["users.id"], ondelete="SET NULL"),
+        # No user FK: global account deletion must not rewrite tenant audit history.
         sa.CheckConstraint("provider = 'groq'", name="provider"),
         sa.CheckConstraint(
             "event IN ('created', 'replaced', 'deleted', 'verified', 'rejected', 'marked_invalid')",
@@ -95,10 +95,28 @@ def upgrade() -> None:
     op.execute("ALTER TABLE provider_key_events ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE provider_key_events FORCE ROW LEVEL SECURITY")
     op.execute(
-        "CREATE POLICY provider_key_events_tenant ON provider_key_events"
-        f" TO benchpress_app, benchpress_worker USING ({TENANT}) WITH CHECK ({TENANT})"
+        "CREATE POLICY provider_key_events_app_insert ON provider_key_events"
+        f" FOR INSERT TO benchpress_app WITH CHECK ({TENANT}"
+        " AND actor_user_id = nullif(current_setting('app.user_id', true), '')::uuid"
+        " AND EXISTS (SELECT 1 FROM memberships"
+        " WHERE memberships.org_id = provider_key_events.org_id"
+        " AND memberships.user_id = provider_key_events.actor_user_id))"
+    )
+    op.execute(
+        "CREATE POLICY provider_key_events_worker_select ON provider_key_events"
+        f" FOR SELECT TO benchpress_worker USING ({TENANT})"
+    )
+    op.execute(
+        "CREATE POLICY provider_key_events_worker_insert ON provider_key_events"
+        f" FOR INSERT TO benchpress_worker WITH CHECK ({TENANT} AND actor_user_id IS NULL)"
     )
     op.execute("REVOKE SELECT, UPDATE, DELETE ON provider_key_events FROM benchpress_app")
+    op.execute("REVOKE UPDATE ON provider_keys FROM benchpress_app")
+    op.execute(
+        "GRANT UPDATE (last4, revision, status, ciphertext, nonce, wrapped_dek, dek_nonce,"
+        " kek_version, updated_at, last_used_at, last_error_code)"
+        " ON provider_keys TO benchpress_app"
+    )
     op.execute(
         "GRANT SELECT (id, org_id, provider, revision, status, ciphertext, nonce,"
         " wrapped_dek, dek_nonce, kek_version), UPDATE (status, last_used_at, last_error_code)"
@@ -109,7 +127,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Live envelopes and audit history are lost. Preserve them on a binary rollback.
-    op.execute("DROP POLICY provider_key_events_tenant ON provider_key_events")
+    op.execute("DROP POLICY provider_key_events_worker_insert ON provider_key_events")
+    op.execute("DROP POLICY provider_key_events_worker_select ON provider_key_events")
+    op.execute("DROP POLICY provider_key_events_app_insert ON provider_key_events")
     op.execute("DROP POLICY provider_keys_tenant ON provider_keys")
     op.drop_table("provider_key_events")
     op.drop_table("provider_keys")

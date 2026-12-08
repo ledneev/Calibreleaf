@@ -3,12 +3,12 @@
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.db import SET_LOCAL
 from benchpress_api.errors import NotFound
-from benchpress_api.models import Organization
+from benchpress_api.models import Organization, ProviderKey
 from benchpress_api.repositories import provider_keys
 from benchpress_api.security.key_cipher import LocalKeyCipher, ProviderKeyUnreadable
 
@@ -54,9 +54,15 @@ async def rewrap_keys(
             except ProviderKeyUnreadable:
                 result.unreadable += 1
                 continue
-            row.wrapped_dek = sealed.wrapped_dek
-            row.dek_nonce = sealed.dek_nonce
-            row.kek_version = sealed.kek_version
+            await db.execute(
+                update(ProviderKey)
+                .where(ProviderKey.org_id == org_id, ProviderKey.id == key_id)
+                .values(
+                    wrapped_dek=sealed.wrapped_dek,
+                    dek_nonce=sealed.dek_nonce,
+                    kek_version=sealed.kek_version,
+                )
+            )
         result.rewrapped += 1
     async with sessions() as db, db.begin():
         await _enter_org(db, org_id)
