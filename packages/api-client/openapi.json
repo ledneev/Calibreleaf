@@ -1560,6 +1560,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "provider_key_checks_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -1722,6 +1732,16 @@
           },
           "502": {
             "description": "provider_key_check_failed or unexpected_redirect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/_KeyError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "provider_key_checks_busy",
             "content": {
               "application/json": {
                 "schema": {

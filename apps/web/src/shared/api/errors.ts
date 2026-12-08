@@ -37,6 +37,7 @@ export const MESSAGES = {
   provider_key_authorization_changed:
     "Your access changed before the key could be saved. Reload the page and start again.",
   provider_key_check_failed: "Groq returned an unexpected response. Try again later.",
+  provider_key_checks_busy: "Too many Groq key checks are in progress. Try again later.",
   provider_key_conflict: "The provider key changed. Review the current key before trying again.",
   provider_key_reauth_expired:
     "The password confirmation expired before the key could be saved. Start again.",

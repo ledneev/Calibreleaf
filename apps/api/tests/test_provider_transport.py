@@ -42,7 +42,7 @@ async def test_key_check_uses_fixed_url_and_never_retries(status: int, expected:
     assert request.method == "GET"
     assert str(request.url) == f"{GROQ.base_url}models"
     assert request.headers["Authorization"] == f"Bearer {CANARY}"
-    assert request.extensions["timeout"] == {"connect": 3.0, "read": 5.0, "write": 5.0, "pool": 5.0}
+    assert request.extensions["timeout"] == {"connect": 3.0, "read": 5.0, "write": 5.0, "pool": 0.1}
 
 
 async def test_no_cookie_or_upstream_diagnostics_carry_between_checks(
@@ -77,6 +77,14 @@ async def test_no_cookie_or_upstream_diagnostics_carry_between_checks(
     ]
     assert CANARY not in caplog.text
     assert all(CANARY not in repr(r.__dict__) for r in caplog.records)
+
+
+async def test_a_local_pool_timeout_is_distinct_from_a_network_timeout() -> None:
+    def unavailable(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.PoolTimeout("local saturation", request=request)
+
+    async with provider_client(httpx2.MockTransport(unavailable)) as client:
+        assert await GroqKeyChecker(client).check_key(SecretStr(CANARY)) == KeyCheck("busy")
 
 
 async def test_total_deadline_cancels_a_stalled_transport() -> None:

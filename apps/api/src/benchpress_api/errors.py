@@ -207,6 +207,10 @@ class RateLimited(RetryLater):
     code = "rate_limited"
 
 
+class ProviderKeyChecksBusy(RetryLater):
+    code = "provider_key_checks_busy"
+
+
 class UploadsBusy(RetryLater):
     """All dataset upload slots of this process are in use."""
 

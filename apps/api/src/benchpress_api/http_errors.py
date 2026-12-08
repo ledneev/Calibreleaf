@@ -23,6 +23,7 @@ from benchpress_api.errors import (
     NotFound,
     PayloadTooLarge,
     ProviderKeyCheckFailed,
+    ProviderKeyChecksBusy,
     ProviderKeyRejected,
     RateLimited,
     ReauthenticationRequired,
@@ -52,6 +53,7 @@ STATUS_BY_ERROR: tuple[tuple[type[DomainError], int], ...] = (
     (RateLimited, 429),
     (HashingBusy, 503),
     (UploadsBusy, 503),
+    (ProviderKeyChecksBusy, 503),
 )
 
 

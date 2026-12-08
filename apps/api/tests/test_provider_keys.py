@@ -44,11 +44,14 @@ MANAGER_FIELDS = MEMBER_FIELDS | {"id", "revision", "label", "last4"}
 class FakeProvider:
     arrived: anyio.Event = field(default_factory=anyio.Event)
     release: anyio.Event = field(default_factory=anyio.Event)
+    second_arrived: anyio.Event = field(default_factory=anyio.Event)
     status: int = 200
     calls: int = 0
 
     async def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.calls += 1
+        if self.calls == 2:
+            self.second_arrived.set()
         assert request.url == "https://api.groq.com/openai/v1/models"
         secret = request.headers["Authorization"].removeprefix("Bearer ")
         if secret == SLOW:
@@ -335,6 +338,67 @@ async def test_provider_check_releases_pool_and_rechecks_authorization(
     async with worker_engine.begin() as conn:
         await conn.execute(SET_ORG, {"v": str(world.org_a)})
         assert list(await conn.scalars(select(ProviderKeyEvent.id))) == []
+
+
+@pytest.mark.anyio
+async def test_key_mutations_require_recent_authentication(
+    byok: tuple[FastAPI, FakeProvider, World], app_sessions: Sessions, worker_engine: AsyncEngine
+) -> None:
+    app, provider, world = byok
+    async with browser(app) as owner:
+        headers = await sign_in(owner, "alice@example.com")
+        original = await save(owner, world.org_a, headers)
+        assert original.status_code == 201
+        row = original.json()
+        async with app_sessions() as session, session.begin():
+            await session.execute(
+                update(UserSession)
+                .where(UserSession.user_id == world.alice)
+                .values(reauthenticated_at=func.clock_timestamp() - timedelta(days=1))
+            )
+        path = key_url(world.org_a, row)
+        for response in (
+            await save(owner, world.org_a, headers, REPLACEMENT),
+            await owner.put(path, json={"api_key": REPLACEMENT}, headers=headers),
+            await owner.delete(path, headers=headers),
+        ):
+            assert_error(response, 403, "reauthentication_required")
+        assert provider.calls == 1
+        assert (await owner.get(keys(world.org_a))).json() == [row]
+    async with worker_engine.begin() as conn:
+        await conn.execute(SET_ORG, {"v": str(world.org_a)})
+        events = await conn.scalars(select(ProviderKeyEvent.event).order_by(ProviderKeyEvent.event))
+        assert list(events) == ["created", "verified"]
+
+
+@pytest.mark.anyio
+async def test_one_org_cannot_use_all_provider_slots(
+    byok: tuple[FastAPI, FakeProvider, World],
+) -> None:
+    app, provider, world = byok
+    results: list[int] = []
+    async with browser(app) as owner, browser(app) as other_owner:
+        headers = await sign_in(owner, "alice@example.com")
+        other_headers = await sign_in(other_owner, "bob@example.com")
+
+        async def hold_slot() -> None:
+            results.append((await save(owner, world.org_a, headers, SLOW)).status_code)
+
+        with anyio.fail_after(4):
+            async with anyio.create_task_group() as group:
+                group.start_soon(hold_slot)
+                group.start_soon(hold_slot)
+                await provider.second_arrived.wait()
+                excess = await save(owner, world.org_a, headers)
+                assert_error(excess, 503, "provider_key_checks_busy")
+                assert excess.headers["Retry-After"] == "1"
+                assert provider.calls == 2
+                assert (await owner.get(keys(world.org_a))).json() == []
+                unrelated = await save(other_owner, world.org_b, other_headers)
+                assert unrelated.status_code == 201 and unrelated.json()["status"] == "valid"
+                provider.release.set()
+        assert sorted(results) == [201, 409]
+        assert provider.calls == 3
 
 
 @pytest.mark.anyio

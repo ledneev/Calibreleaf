@@ -13,7 +13,7 @@ from benchpress_api.db import (
     create_engine,
     create_session_factory,
 )
-from benchpress_api.errors import UploadsBusy
+from benchpress_api.errors import ProviderKeyChecksBusy, UploadsBusy
 from benchpress_api.providers.groq import GroqKeyChecker, provider_client
 from benchpress_api.routers import auth as auth_router
 from benchpress_api.routers import datasets as datasets_router
@@ -84,6 +84,8 @@ def create_app(
         title="BenchPress API", lifespan=lifespan, generate_unique_id_function=operation_id
     )
 
+    # One organization cannot occupy the shared Groq pool on its own.
+    app.state.provider_key_slots = KeyedSlots(2, retry_after=1, busy=ProviderKeyChecksBusy)
     app.state.key_cipher = key_cipher
     app.state.settings = app_settings
     app.state.run_settings = app_run_settings

@@ -25,7 +25,7 @@ CHECK_DEADLINE = 5.0
 
 @dataclass(frozen=True, slots=True)
 class KeyCheck:
-    outcome: Literal["valid", "unverified", "rejected", "unexpected_redirect", "failed"]
+    outcome: Literal["valid", "unverified", "rejected", "unexpected_redirect", "failed", "busy"]
     error: KeyErrorCode | None = None
 
 
@@ -83,7 +83,7 @@ def provider_client(transport: httpx2.AsyncBaseTransport | None = None) -> httpx
         follow_redirects=False,
         http1=True,
         http2=False,
-        timeout=httpx2.Timeout(CHECK_DEADLINE, connect=CONNECT_TIMEOUT),
+        timeout=httpx2.Timeout(CHECK_DEADLINE, connect=CONNECT_TIMEOUT, pool=0.1),
         limits=httpx2.Limits(max_connections=10, max_keepalive_connections=5),
         transport=transport,
     )
@@ -104,6 +104,8 @@ class GroqKeyChecker:
                     "GET", "models", headers={"Authorization": f"Bearer {key.get_secret_value()}"}
                 ) as response:
                     status = response.status_code
+        except httpx2.PoolTimeout:
+            return KeyCheck("busy")
         except (TimeoutError, httpx2.TimeoutException):
             return KeyCheck("unverified", "provider_timeout")
         except httpx2.RequestError:

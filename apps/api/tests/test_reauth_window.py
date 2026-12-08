@@ -143,6 +143,11 @@ SENSITIVE = {
 }
 
 
+# The provider-key suite checks the same window with its own PostgreSQL fixtures and
+# mock transport. Keep these routes in the deny-by-default classification as well.
+BYOK_SENSITIVE = {"create_provider_key", "replace_provider_key", "delete_provider_key"}
+
+
 def _calls(dependant: Dependant) -> Iterator[Callable[..., Any]]:
     for sub in dependant.dependencies:
         if sub.call is not None:
@@ -185,13 +190,15 @@ def _routes() -> list[Any]:
 
 def test_every_unsafe_route_is_classified() -> None:
     unsafe = {cast(str, c.name) for c in _routes() if set(c.methods or ()) - SAFE_METHODS}
-    assert not set(SENSITIVE) & set(NOT_SENSITIVE)
+    assert not set(SENSITIVE) & BYOK_SENSITIVE
+    sensitive = set(SENSITIVE) | BYOK_SENSITIVE
+    assert not sensitive & set(NOT_SENSITIVE)
     assert all(reason.strip() for reason in NOT_SENSITIVE.values())
-    unclassified = unsafe - set(SENSITIVE) - set(NOT_SENSITIVE)
+    unclassified = unsafe - sensitive - set(NOT_SENSITIVE)
     assert not unclassified, (
         f"Add to SENSITIVE (and the dependency) or NOT_SENSITIVE: {unclassified}"
     )
-    assert set(SENSITIVE) | set(NOT_SENSITIVE) <= unsafe  # no stale names
+    assert sensitive | set(NOT_SENSITIVE) <= unsafe  # no stale names
 
 
 def test_every_sensitive_route_has_the_dependency() -> None:
@@ -200,7 +207,7 @@ def test_every_sensitive_route_has_the_dependency() -> None:
         for ctx in _routes()
         if require_recent_authentication in set(_calls(cast(Dependant, ctx.dependant)))
     }
-    assert sensitive == set(SENSITIVE)
+    assert sensitive == set(SENSITIVE) | BYOK_SENSITIVE
 
 
 async def _snapshot(db: Sessions, world: World) -> tuple[object, ...]:

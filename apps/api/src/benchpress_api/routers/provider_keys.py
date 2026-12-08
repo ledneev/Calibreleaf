@@ -7,7 +7,7 @@ from collections.abc import Callable, Coroutine
 from typing import Annotated, Any, cast
 
 import anyio
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from benchpress_api.auth import (
     CsrfProtectedSession,
     CurrentSession,
+    RecentlyAuthenticatedSession,
     SessionFactoryDep,
     get_settings,
     has_valid_csrf,
@@ -31,6 +32,7 @@ from benchpress_api.errors import (
     NotAuthenticated,
     ProviderKeyAuthorizationChanged,
     ProviderKeyCheckFailed,
+    ProviderKeyChecksBusy,
     ProviderKeyConflict,
     ProviderKeyReauthExpired,
     ProviderKeyRejected,
@@ -43,6 +45,7 @@ from benchpress_api.org_access import AdminPrecheck, MemberContext, enter_checke
 from benchpress_api.providers.groq import ProviderKeyChecker
 from benchpress_api.repositories import organizations
 from benchpress_api.request_body import read_body
+from benchpress_api.security.in_flight import KeyedSlots
 from benchpress_api.security.key_cipher import KeyCipher
 from benchpress_api.services import provider_keys, sessions
 from benchpress_api.services.provider_keys import (
@@ -128,6 +131,7 @@ _SAVE_ERRORS = _errors(
         413: "payload_too_large",
         422: "invalid_provider_key or provider_key_rejected",
         502: "provider_key_check_failed or unexpected_redirect",
+        503: "provider_key_checks_busy",
     }
 )
 
@@ -242,7 +246,11 @@ async def _save(
         # A slow body can outlive the session or a manager's role.
         await _authorize(db, request, current, org_id, target)
     checker = cast(ProviderKeyChecker, request.app.state.provider_key_checker)
-    check = await checker.check_key(key)
+    slots = cast(KeyedSlots, request.app.state.provider_key_slots)
+    with slots.hold(org_id.bytes):
+        check = await checker.check_key(key)
+    if check.outcome == "busy":
+        raise ProviderKeyChecksBusy(1)
     cipher = cast(KeyCipher, request.app.state.key_cipher)
     try:
         async with factory() as db, db.begin():
@@ -267,6 +275,16 @@ async def _save(
     raise ProviderKeyConflict
 
 
+async def _recent_manager(
+    _csrf: CsrfProtectedSession, _admin: AdminPrecheck, current: RecentlyAuthenticatedSession
+) -> CurrentSession:
+    """Check CSRF and membership before asking a manager to confirm their password."""
+    return current
+
+
+RecentManager = Annotated[CurrentSession, Depends(_recent_manager)]
+
+
 @router.get("", responses=_errors(_READ_ERRORS))
 async def list_provider_keys(
     ctx: MemberContext, db: DbSession
@@ -280,8 +298,7 @@ async def list_provider_keys(
 async def create_provider_key(
     org_id: uuid.UUID,
     request: Request,
-    current: CsrfProtectedSession,
-    _admin: AdminPrecheck,
+    current: RecentManager,
     factory: SessionFactoryDep,
 ) -> ProviderKeyManagerView:
     return await _save(
@@ -301,8 +318,7 @@ async def replace_provider_key(
     key_id: uuid.UUID,
     expected_revision: ExpectedRevision,
     request: Request,
-    current: CsrfProtectedSession,
-    _admin: AdminPrecheck,
+    current: RecentManager,
     factory: SessionFactoryDep,
 ) -> ProviderKeyManagerView:
     return await _save(
@@ -322,8 +338,7 @@ async def delete_provider_key(
     key_id: uuid.UUID,
     expected_revision: ExpectedRevision,
     request: Request,
-    current: CsrfProtectedSession,
-    _admin: AdminPrecheck,
+    current: RecentManager,
     factory: SessionFactoryDep,
 ) -> None:
     target = KeyTarget(provider, key_id, expected_revision)
