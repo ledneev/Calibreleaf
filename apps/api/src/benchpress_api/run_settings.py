@@ -33,6 +33,11 @@ class RunSettings(BaseSettings):
     worker_shutdown_grace_seconds: float = Field(default=30, gt=0, allow_inf_nan=False)
     fake_delay_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
     fake_call_timeout_seconds: float = Field(default=80, gt=0, allow_inf_nan=False)
+    http_connect_timeout_s: float = Field(default=5, gt=0, allow_inf_nan=False)
+    http_read_timeout_s: float = Field(default=60, gt=0, allow_inf_nan=False)
+    http_write_timeout_s: float = Field(default=10, gt=0, allow_inf_nan=False)
+    http_pool_timeout_s: float = Field(default=5, gt=0, allow_inf_nan=False)
+    call_deadline_margin_s: float = Field(default=5, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def check_lease(self) -> Self:

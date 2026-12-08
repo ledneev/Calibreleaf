@@ -1,6 +1,12 @@
 import pytest
 from pydantic import SecretStr, ValidationError
 
+from benchpress_api.providers.base import (
+    CompletionAdapter,
+    CompletionRequest,
+    CompletionResult,
+    Usage,
+)
 from benchpress_api.run_settings import RunSettings
 from benchpress_worker.fake import Answer, Call, Fake
 from benchpress_worker.settings import WorkerSettings
@@ -13,6 +19,18 @@ async def test_fake_renders_once_and_counts_tokens() -> None:
         Call("s", "{{q}}/{{value}}", {"q": "{{value}}", "value": False}, 64)
     )
     assert answer == Answer("echo: {{value}}/false", False, 16, 21, "stop")
+
+
+async def test_fake_completion_interface_matches_existing_token_and_byte_limits() -> None:
+    fake = Fake("dev", RunSettings(stored_output_max_bytes=8, max_output_tokens_cap=8))
+    adapter: CompletionAdapter = fake
+    original = await fake(Call("s", "{{q}}", {"q": "🎉éx"}, 8))
+    result = await adapter.complete(CompletionRequest("fake", "s", "🎉éx", 8), SecretStr(""))
+    assert isinstance(result, CompletionResult)
+    assert result.text == original.text
+    assert result.usage == Usage(original.input_tokens, original.output_tokens)
+    assert result.finish_reason == original.finish_reason
+    assert result.output_truncated == original.truncated
 
 
 async def test_fake_applies_token_and_storage_limits() -> None:
