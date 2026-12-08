@@ -44,6 +44,9 @@ test("Groq keys through the real API and PostgreSQL", async ({ browser }, testIn
     await expect(owner.getByText("No provider keys have been added.")).toBeVisible();
     await enterKey(owner, "Add Groq key", TEST_KEY);
     await expect(owner.getByText("Groq API key saved.")).toBeVisible();
+    const heading = owner.getByRole("heading", { name: "Provider keys", level: 1 });
+    await expect(heading).toBeFocused();
+    await expect(heading).toHaveCSS("outline-style", "solid");
     await expect(owner.getByText("Valid", { exact: true }).filter({ visible: true })).toBeVisible();
     await expect(owner.getByText(TEST_KEY, { exact: false })).toHaveCount(0);
     await owner.screenshot({ path: testInfo.outputPath("provider-keys-light-desktop.png") });
@@ -123,6 +126,9 @@ test("Groq keys through the real API and PostgreSQL", async ({ browser }, testIn
     await dialog.getByRole("button", { name: "Remove key" }).click();
     await expect(owner.getByText("No provider keys have been added.")).toBeVisible();
     await expect(owner.getByText("Groq API key removed.")).toBeVisible();
+    const heading = owner.getByRole("heading", { name: "Provider keys", level: 1 });
+    await expect(heading).toBeFocused();
+    await expect(heading).toHaveCSS("outline-style", "solid");
   });
   expect(pageErrors).toEqual([]);
   await owner.context().close();

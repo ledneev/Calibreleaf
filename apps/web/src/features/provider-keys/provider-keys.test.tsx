@@ -195,6 +195,38 @@ it.each([
   expect(calls).toBe(1);
 });
 
+it("closes a stale replacement and lets the manager use the refreshed revision", async () => {
+  setup("owner", [KEY]);
+  const user = userEvent.setup();
+  await screen.findByText(/••••nary/);
+  const revisions: string[] = [];
+  const refreshed = { ...KEY, revision: 2, last4: "pair" };
+  server.use(
+    http.put(KEY_URL + "/groq/:id", ({ request }) => {
+      const expected = new URL(request.url).searchParams.get("expected_revision") ?? "";
+      revisions.push(expected);
+      if (expected !== "2") {
+        server.use(http.get(KEY_URL, () => HttpResponse.json([refreshed])));
+        return HttpResponse.json({ error: { code: "provider_key_conflict" } }, { status: 409 });
+      }
+      return HttpResponse.json({ ...refreshed, revision: 3 });
+    }),
+  );
+  for (const value of ["stale-replacement", "fresh-replacement"]) {
+    await user.click(screen.getByRole("button", { name: "Replace" }));
+    expect(screen.getByLabelText("Groq API key")).toHaveValue("");
+    await user.type(screen.getByLabelText("Groq API key"), value);
+    await user.click(screen.getByRole("button", { name: "Save key" }));
+    if (value === "stale-replacement") {
+      await screen.findByText(MESSAGES.provider_key_conflict);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.getByText(/••••pair/)).toBeInTheDocument();
+    }
+  }
+  await screen.findByText("Groq API key saved.");
+  expect(revisions).toEqual(["1", "2"]);
+});
+
 it("drops the submitted key if password confirmation is cancelled", async () => {
   const { queryClient } = setup("owner");
   let calls = 0;

@@ -37,6 +37,7 @@ import { Input } from "@/shared/ui/input";
 import { Spinner } from "@/shared/ui/spinner";
 import {
   FROM_MD,
+  HEADER_FROM_MD,
   Table,
   TableBody,
   TableCell,
@@ -193,7 +194,11 @@ function ProviderKeys({
         if (code === "not_found") {
           void cache.invalidateQueries({ queryKey: getGetSessionQueryKey() });
         }
-      } else if (failure instanceof TypeError || code === "provider_key_conflict") {
+      } else if (code === "provider_key_conflict") {
+        await list.refetch();
+        if (!isCurrent()) return;
+        setAction(null);
+      } else if (failure instanceof TypeError) {
         void list.refetch();
       } else if (
         code === "provider_key_authorization_changed" ||
@@ -265,7 +270,7 @@ function ProviderKeys({
           id="provider-keys-heading"
           ref={heading}
           tabIndex={-1}
-          className="font-heading text-headline outline-none"
+          className="font-heading text-headline focus:outline-2 focus:outline-offset-2 focus:outline-ring"
         >
           Provider keys
         </h1>
@@ -302,7 +307,7 @@ function ProviderKeys({
         ) : (
           <div className="overflow-hidden rounded-md border border-border">
             <Table aria-label="Provider keys">
-              <TableHeader className="hidden md:table-header-group">
+              <TableHeader className={HEADER_FROM_MD}>
                 <TableRow>
                   <TableHead>Provider</TableHead>
                   <TableHead>Status</TableHead>
@@ -329,7 +334,10 @@ function ProviderKeys({
                         )}
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-caption text-muted-foreground md:hidden">
                           {status}
-                          <span>{lastUsed}</span>
+                          <span>
+                            <span className="sr-only">Last used </span>
+                            {lastUsed}
+                          </span>
                         </div>
                       </TableCell>
                       <TableCell className={FROM_MD}>{status}</TableCell>
