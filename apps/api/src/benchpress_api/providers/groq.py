@@ -120,7 +120,11 @@ async def open_groq(
         yield GroqAdapter(client, settings)
     finally:
         with anyio.CancelScope(shield=True):
-            await client.aclose()
+            try:
+                await client.aclose()
+            except Exception:
+                # The transport may expose unmapped cleanup errors. Drop their diagnostics.
+                logging.getLogger(__name__).warning("Groq HTTP client cleanup failed")
 
 
 class GroqKeyChecker:

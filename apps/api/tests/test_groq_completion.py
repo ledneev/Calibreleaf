@@ -307,9 +307,29 @@ async def test_external_cancellation_closes_owned_client() -> None:
     assert transport.closed
 
 
+async def test_client_close_error_does_not_expose_exception_graph(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class BrokenClose(httpx2.MockTransport):
+        async def aclose(self) -> None:
+            request = httpx2.Request(
+                "POST", GROQ.base_url, headers={"Authorization": f"Bearer {KEY}"}
+            )
+            raise httpx2.CloseError(KEY, request=request)
+
+    transport = BrokenClose(lambda _: httpx2.Response(200, json=response_data()))
+    async with open_groq(RunSettings(), transport=transport) as adapter:
+        assert isinstance(await adapter.complete(REQUEST, SecretStr(KEY)), CompletionResult)
+    assert "Groq HTTP client cleanup failed" in caplog.text
+    assert KEY not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
 async def test_inference_read_timeout_outlasts_key_check_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    result: CompletionResult | ProviderFailure | None = None
+
     async def serve(stream: SocketStream) -> None:
         async with stream:
             await stream.receive()
