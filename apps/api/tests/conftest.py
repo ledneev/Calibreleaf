@@ -18,6 +18,7 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any, cast
 
+import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -45,6 +46,20 @@ APP_ROLE = "benchpress_app"
 OWNER_ROLE = "benchpress_owner"
 WORKER_ROLE = "benchpress_worker"
 _SUPERUSER = "benchpress"
+
+
+@pytest.fixture(autouse=True)
+def offline_provider_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = httpx2.AsyncHTTPTransport.handle_async_request
+
+    async def local_only(
+        transport: httpx2.AsyncHTTPTransport, request: httpx2.Request
+    ) -> httpx2.Response:
+        if request.url.host not in ("localhost", "127.0.0.1", "::1"):
+            pytest.fail("External provider HTTP is disabled during tests")
+        return await real(transport, request)
+
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", local_only)
 
 
 @pytest.fixture(scope="session")

@@ -229,6 +229,96 @@
         }
       }
     },
+    "/api/orgs/{org_id}/budget": {
+      "get": {
+        "tags": ["budget"],
+        "summary": "Get Budget",
+        "operationId": "get_budget",
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Summary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["budget"],
+        "summary": "Set Budget",
+        "operationId": "set_budget",
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PoolSet"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoolUpdated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/limits": {
       "get": {
         "tags": ["limits"],
@@ -1999,6 +2089,48 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": ["experiments"],
+        "summary": "Delete Experiment",
+        "operationId": "delete_experiment",
+        "parameters": [
+          {
+            "name": "experiment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Experiment Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/orgs/{org_id}/experiments/{experiment_id}/results": {
@@ -2129,6 +2261,67 @@
         }
       }
     },
+    "/api/orgs/{org_id}/projects/{project_id}/experiments/estimate": {
+      "post": {
+        "tags": ["experiments"],
+        "summary": "Estimate Experiment",
+        "operationId": "estimate_experiment",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstimateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstimateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/models": {
       "get": {
         "tags": ["experiments"],
@@ -2202,6 +2395,61 @@
       },
       "CellOut": {
         "properties": {
+          "reserved_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Usd"
+          },
+          "measured_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured Usd"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "overrun_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overrun Usd"
+          },
+          "released_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released Usd"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -2244,7 +2492,11 @@
                   "job_attempts_exhausted",
                   "model_unavailable",
                   "provider_limit_wait_too_long",
-                  "request_refused_by_provider"
+                  "request_refused_by_provider",
+                  "budget_exhausted",
+                  "cap_exhausted",
+                  "provider_key_unavailable",
+                  "rate_limit_daily_exhausted"
                 ]
               },
               {
@@ -2388,6 +2640,85 @@
           "created_at"
         ],
         "title": "DatasetOut"
+      },
+      "EstimateIn": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "prompt_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Prompt Version Id"
+          },
+          "provider": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Provider"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Model"
+          },
+          "max_output_tokens": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Max Output Tokens"
+          }
+        },
+        "type": "object",
+        "required": ["dataset_id", "prompt_version_id", "provider", "model", "max_output_tokens"],
+        "title": "EstimateIn"
+      },
+      "EstimateOut": {
+        "properties": {
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "max_calls": {
+            "type": "integer",
+            "title": "Max Calls"
+          },
+          "max_tokens": {
+            "type": "integer",
+            "title": "Max Tokens"
+          },
+          "nominal_reserve_usd": {
+            "type": "string",
+            "title": "Nominal Reserve Usd"
+          },
+          "price_table_version": {
+            "type": "integer",
+            "title": "Price Table Version"
+          },
+          "estimated_seconds": {
+            "type": "integer",
+            "title": "Estimated Seconds"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows",
+          "max_calls",
+          "max_tokens",
+          "nominal_reserve_usd",
+          "price_table_version",
+          "estimated_seconds",
+          "warnings"
+        ],
+        "title": "EstimateOut"
       },
       "ExperimentIn": {
         "properties": {
@@ -2886,6 +3217,79 @@
         "required": ["password"],
         "title": "PasswordRequest"
       },
+      "PoolSet": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Operation Id"
+          },
+          "amount_usd": {
+            "type": "string",
+            "maxLength": 25,
+            "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,12})?$",
+            "title": "Amount Usd"
+          }
+        },
+        "type": "object",
+        "required": ["operation_id", "amount_usd"],
+        "title": "PoolSet"
+      },
+      "PoolUpdated": {
+        "properties": {
+          "operation_revision": {
+            "type": "integer",
+            "title": "Operation Revision"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/Summary"
+          }
+        },
+        "type": "object",
+        "required": ["operation_revision", "summary"],
+        "title": "PoolUpdated"
+      },
+      "Prices": {
+        "properties": {
+          "input_usd_per_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Usd Per Token"
+          },
+          "output_usd_per_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Usd Per Token"
+          },
+          "cached_input_usd_per_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Usd Per Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["input_usd_per_token", "output_usd_per_token"],
+        "title": "Prices"
+      },
       "ProjectIn": {
         "properties": {
           "name": {
@@ -3154,6 +3558,148 @@
       },
       "ResultOut": {
         "properties": {
+          "nominal_cost_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nominal Cost Usd"
+          },
+          "cost_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["measured", "estimated", "zero", "fake"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Basis"
+          },
+          "row_estimate_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Estimate Usd"
+          },
+          "estimated_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Input Tokens"
+          },
+          "cached_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Tokens"
+          },
+          "reasoning_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Tokens"
+          },
+          "price_table_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Table Version"
+          },
+          "prices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Prices"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "empty_truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empty Truncated"
+          },
+          "timings": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timings"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
           "item_idx": {
             "type": "integer",
             "title": "Item Idx"
@@ -3239,7 +3785,21 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["provider_unavailable", "rate_limited", "request_refused_by_provider"]
+                "enum": [
+                  "provider_unavailable",
+                  "rate_limited",
+                  "request_refused_by_provider",
+                  "retry_exhausted",
+                  "provider_unreachable",
+                  "outcome_unknown",
+                  "request_rejected",
+                  "provider_response_invalid",
+                  "provider_key_rejected",
+                  "model_unavailable",
+                  "unexpected_redirect",
+                  "invalid_request",
+                  "provider_capacity"
+                ]
               },
               {
                 "type": "null"
@@ -3416,6 +3976,59 @@
         "type": "object",
         "required": ["user", "organizations", "csrf_token", "reauthentication_remaining_seconds"],
         "title": "SessionOut"
+      },
+      "Summary": {
+        "properties": {
+          "pool_total_usd": {
+            "type": "string",
+            "title": "Pool Total Usd"
+          },
+          "available_usd": {
+            "type": "string",
+            "title": "Available Usd"
+          },
+          "open_reserved_usd": {
+            "type": "string",
+            "title": "Open Reserved Usd"
+          },
+          "measured_actual_usd": {
+            "type": "string",
+            "title": "Measured Actual Usd"
+          },
+          "estimated_actual_usd": {
+            "type": "string",
+            "title": "Estimated Actual Usd"
+          },
+          "pending_estimated_usd": {
+            "type": "string",
+            "title": "Pending Estimated Usd"
+          },
+          "unknown_count": {
+            "type": "integer",
+            "title": "Unknown Count"
+          },
+          "failed_estimated_count": {
+            "type": "integer",
+            "title": "Failed Estimated Count"
+          },
+          "pool_revision": {
+            "type": "integer",
+            "title": "Pool Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pool_total_usd",
+          "available_usd",
+          "open_reserved_usd",
+          "measured_actual_usd",
+          "estimated_actual_usd",
+          "pending_estimated_usd",
+          "unknown_count",
+          "failed_estimated_count",
+          "pool_revision"
+        ],
+        "title": "Summary"
       },
       "TextLimit": {
         "properties": {

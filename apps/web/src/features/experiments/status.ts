@@ -53,15 +53,28 @@ export const RESULT_STATUS: Record<ResultOutStatus, { label: string; variant: Ba
 
 /** Why a row failed (ADR-0008 section 6). Every code the API can store has a text. */
 export const RESULT_ERROR: Record<NonNullable<ResultOutErrorCode>, string> = {
-  [ResultOutErrorCode.provider_unavailable]:
-    "The provider was unavailable, also after retries. Nothing was charged.",
-  [ResultOutErrorCode.rate_limited]: "The provider kept asking to wait. The row was not processed.",
+  retry_exhausted: "The row reached its retry limit.",
+  provider_unreachable: "The worker could not connect to the provider.",
+  outcome_unknown: "The provider outcome is unknown.",
+  request_rejected: "The provider rejected the request.",
+  provider_response_invalid: "The provider returned an invalid response.",
+  provider_key_rejected: "The provider rejected the key.",
+  model_unavailable: "The model is unavailable.",
+  unexpected_redirect: "The provider returned a redirect.",
+  invalid_request: "The request could not be sent.",
+  provider_capacity: "The provider reported a capacity limit.",
+  [ResultOutErrorCode.provider_unavailable]: "The provider was unavailable.",
+  [ResultOutErrorCode.rate_limited]: "The provider reported a rate limit.",
   [ResultOutErrorCode.request_refused_by_provider]:
     "The provider refused this request, probably because it is too large.",
 };
 
 /** Why a whole run stopped (ADR-0008 sections 5 and 6). */
 export const CELL_ERROR: Record<NonNullable<CellOutErrorCode>, string> = {
+  budget_exhausted: "The result exceeded the reserved estimate.",
+  cap_exhausted: "The run reached its authorization limit.",
+  provider_key_unavailable: "The provider key is unavailable.",
+  rate_limit_daily_exhausted: "The provider reported a daily limit.",
   [CellOutErrorCode.job_attempts_exhausted]:
     "The run was interrupted too many times and was stopped. Rows still open were not run.",
   [CellOutErrorCode.model_unavailable]: "The model is not available. Rows still open were not run.",

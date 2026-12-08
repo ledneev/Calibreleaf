@@ -339,9 +339,14 @@ async def test_mismatched_target_fails_without_reading_or_writing_other_tenant_d
 
 
 async def test_cascade_removes_a_claimed_job(
-    worker_engine: AsyncEngine, run_settings: RunSettings, run_a: Run, app_sessions: Sessions
+    worker_engine: AsyncEngine,
+    run_settings: RunSettings,
+    run_a: Run,
+    app_sessions: Sessions,
+    world: World,
 ) -> None:
     execution = await take(worker_engine, run_settings)
+    assert await stop(app_sessions, run_a, world.alice) == "cancelled"
     async with app_sessions.begin() as session:
         await session.execute(SET_ORG, {"v": str(run_a.org_id)})
         await session.execute(

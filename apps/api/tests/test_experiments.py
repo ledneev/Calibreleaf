@@ -192,8 +192,8 @@ async def test_the_id_of_a_different_launch_is_a_conflict(
         headers=headers,
     )
 
-    # model "other" is not available at all: the catalog check answers before the id.
-    expected = "model_unavailable" if key == "model" else "conflict"
+    # Replay compares the immutable payload before current catalog eligibility.
+    expected = "conflict"
     assert response.json() == {"error": {"code": expected}}
     assert len(await _jobs(worker_engine)) == 1
 
@@ -341,6 +341,18 @@ async def test_rows_and_counts_as_the_worker_writes_them(
     assert page["experiment"]["counts"]["pending"] == 2
     assert [r["item_idx"] for r in page["items"]] == [0, 1]
     assert page["items"][0] | {"started_at": None, "finished_at": None} == {
+        "nominal_cost_usd": "0",
+        "cost_basis": "fake",
+        "row_estimate_usd": None,
+        "estimated_input_tokens": None,
+        "cached_input_tokens": None,
+        "reasoning_tokens": None,
+        "price_table_version": None,
+        "prices": None,
+        "request_id": None,
+        "empty_truncated": None,
+        "timings": None,
+        "http_status": None,
         "item_idx": 0,
         "status": "succeeded",
         "attempts": 0,
@@ -504,6 +516,7 @@ async def test_deleting_a_project_removes_its_experiments_and_jobs(
     headers = await sign_in(client, "alice@example.com")
     setup = await make_setup(client, everyone, headers)
     experiment_id = (await launch(client, setup, headers)).json()["id"]
+    await client.post(setup.url(experiment_id, "cancel"), headers=headers)
 
     response = await client.delete(
         f"/api/orgs/{everyone.org_a}/projects/{setup.project}", headers=headers
@@ -537,7 +550,8 @@ async def test_a_member_deletes_their_own_project_with_their_own_runs(
 ) -> None:
     carol = await sign_in(client, "carol@example.com")
     setup = await make_setup(client, everyone, carol)
-    await launch(client, setup, carol)
+    experiment_id = (await launch(client, setup, carol)).json()["id"]
+    await client.post(setup.url(experiment_id, "cancel"), headers=carol)
 
     response = await client.delete(
         f"/api/orgs/{everyone.org_a}/projects/{setup.project}", headers=carol

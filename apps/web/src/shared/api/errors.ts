@@ -5,6 +5,12 @@ import { ApiError, IdentityChanged, ReauthenticationCancelled } from "api-client
 
 /** Message for each code in packages/api-client/error-codes.json, plus the client-side ones. */
 export const MESSAGES = {
+  budget_insufficient: "The available organization budget is too low.",
+  experiments_running: "Stop the active runs before deleting this item.",
+  storage_quota_exceeded: "The run would exceed the organization’s output storage quota.",
+  request_exceeds_tpm: "The output limit exceeds the model’s tokens per minute.",
+  run_cap_exceeded: "The input or dataset exceeds the run limits.",
+  provider_key_unavailable: "An approved provider key is required.",
   already_member: "This person is already a member of the organization.",
   body_timeout: "The upload took too long and was stopped. Check your connection and try again.",
   conflict: "This conflicts with a recent change. Reload the page and try again.",

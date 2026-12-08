@@ -355,11 +355,11 @@ outweighs this.
 | `429` with the remaining daily requests at 0 and `x-ratelimit-reset-requests` further away than `rate_limit_daily_reset_threshold_s` | `RateLimited` | the cell stops with `rate_limit_daily_exhausted`, no retry; remaining rows `not_run` |
 | `429` whose `retry-after` is above `rate_limit_max_single_wait_s` (and the daily-requests row does not apply) | `RateLimited` | **the cell stops** with the neutral `provider_limit_wait_too_long`, no retry; remaining rows `not_run`. The cause may be the daily token limit (TPD), a request above the TPM, or something else: the code says only that the provider asked for a longer wait than we accept |
 | `413` | `RequestRefused` | the row `failed` with `request_refused_by_provider`, no retry; **the cell continues**. After `provider_refusal_stop_after` such refusals in a row (a success resets the count) the cell stops with `request_refused_by_provider` and its remaining rows are `not_run`, since every larger row would likely be refused too. Groq documents `413` only as "The request body is too large" [7]; whether a request above the TPM gets a `413`, a long `429` or something else is not verified (section 15), and each case has its row here |
-| `498`, `5xx` | `ProviderUnavailable` | with `charges_on_5xx = False` (Groq [7]): retry with backoff, at most `provider_unavailable_max_retries` times, nothing charged; with `unknown`: the row `unknown` (no automatic retry, upper bound charged) |
+| `498`, `5xx` | `ProviderUnavailable` | with `charges_on_5xx = False` (Groq [7]): retry with backoff, at most `provider_unavailable_max_retries` times, nothing charged; with `unknown`: the row `unknown` (no automatic retry, stored estimate charged) |
 | `401`, `403` | `KeyRejected` | the key is marked `invalid` (ADR-0007); the cell stops; remaining rows `not_run` |
 | `404`, or `400` saying the model does not exist | `ModelUnavailable` | the whole cell stops like `KeyRejected` (every row would fail the same way); remaining rows `not_run`; the price table entry is flagged for `prices check` |
 | other `4xx`, `3xx` | `RequestRejected(code)` | the row `failed`, no retry |
-| timeout after sending, connection lost after sending, the call deadline | `OutcomeUnknown` | the row `unknown`, **not retried automatically**; its cost counted at the upper bound |
+| timeout after sending, connection lost after sending, the call deadline | `OutcomeUnknown` | the row `unknown`, **not retried automatically**; its stored estimate recorded |
 | `ConnectTimeout`, `ConnectError`, `PoolTimeout` (no connection from the pool) | `ProviderUnreachable` | not sent, safe to retry with backoff |
 | invalid JSON or missing fields | `ProviderResponseInvalid` | the row `failed`; the call may have been billed, so its usage (if any) is charged |
 
@@ -393,7 +393,7 @@ bound, and the manual retry takes a new reservation (section 9).
     on a `429`;
   - **RPD**: `x-ratelimit-limit|remaining|reset-requests` (also present on a `429`);
   - **TPM**: `x-ratelimit-*-tokens` on successful responses (absent on a `429`). The limiter
-    does **not** use the budget's upper bound (bytes + overhead overestimates about 5 times:
+    does **not** use the budget estimate (bytes + overhead overestimates about 5 times:
     6.9 KB gave 1278 tokens live). It reserves a realistic estimate,
     `ceil(utf8_bytes / limiter_bytes_per_token) + limiter_overhead_tokens + max_output_tokens`,
     where `limiter_bytes_per_token` is tiktoken's stated average ("each token corresponds to
@@ -508,46 +508,28 @@ bound, and the manual retry takes a new reservation (section 9).
   ledger, refuse with `409 budget_insufficient` if the experiment's upper estimate exceeds
   it, otherwise insert the `reserve` entry and the experiment's jobs. Two simultaneous
   launches are serialized by the row lock; a race test like the last-owner one (ADR-0004).
-- **The upper estimate.** Per call: input tokens at most the UTF-8 length in bytes of the
-  rendered messages, plus a per-model overhead for the chat template and the provider's own
-  system text (`budget_overhead_tokens` in the price table entry; when an entry has none, the
-  setting `budget_overhead_tokens_default`). Reason: a byte-level BPE
-  tokenizer starts from a base vocabulary of the 256 byte values and every merge joins
-  non-empty byte sequences [36], and tokenization is "reversible and lossless" [37], so each
-  token of the text decodes to at least one byte and the text cannot have more tokens than
-  bytes; the special tokens of the chat format (gpt-oss's harmony format wraps every message in
-  `<|start|>…<|message|>…<|end|>` and adds a default system message [38]) are what the
-  overhead covers. Live data agrees (a 110-byte question: 97 prompt tokens; a 6.9 KB system
-  text: 1278). A tokenizer without byte-level fallback is not covered by this argument; such a
-  model gets a measured overhead factor before it is offered. Output: `max_output_tokens`.
-  The estimate of an experiment is the sum over calls at the input, cached-input-free price.
-- **During the run** the worker writes `actual` entries per finished row; before each call it
-  checks that `actual so far + the upper estimate of this call <= the cell's share of the
-  reservation`; otherwise it stops the cell with `budget_exhausted` (remaining rows
-  `not_run`). A call whose actual input exceeded its estimate is logged (a tokenizer the
-  argument does not cover) and charged as it was.
-- **Reservations always close.** Every terminal status of an experiment (`completed`,
-  `completed_with_errors`, `cancelled`, `failed`) writes, in the same transaction that sets
-  it, the final `actual` entries for `unknown` rows at their upper bound (**final**: there is
-  no retry window) and a `release` of `reserve - actual`. Paths that reach a terminal status:
-  the last cell finishing; a cancel; a poison cell (`job_attempts_exhausted`) ending the last
-  open cell; a worker crash or hard kill, after which the lease expires and the next claim of
-  the job marks the leftover `running` rows `unknown` and continues (section 5: no exit
-  handler is involved); deleting an experiment or its project is
-  refused while it runs (`409 experiments_running`, section 12, built together with the
-  budget), so it is stopped first and reaches `cancelled`, which closes the reservation
-  before the rows go. A manual retry of `unknown` rows takes **a new reservation** for them, and **the original
-  upper-bound `actual` of those rows stays**: the first call may have been billed (that is why
-  it is unknown), so writing a compensating `release` when the retry succeeds would undercount
-  in exactly the case the bound exists for. The overcount is documented in the UI ("includes N
-  unknown calls at their upper bound"). Tests: a
-  worker killed hard in the middle of a cell (section 5; the job is re-claimed after the
-  lease expires, `running` rows become
-  `unknown`, the experiment ends and the ledger balances: sum of `reserve` = sum of `actual` +
-  sum of `release`); a cancel; a poison cell; deleting a running experiment's project.
-- The budget is **our accounting from our price table, not the provider's billing**. The UI
-  says so: the hard limit remains in the provider's account (set one there). On free tiers
-  the cost is nominal.
+- **Reservation and settlement (revision 2026-12-09).** A reservation uses a conservative
+  estimate computed from the rendered input, configured model overhead, output cap and
+  reviewed price snapshot. The stored per-call estimate values an outcome whose usage is
+  unavailable. Provider usage and charges can exceed that estimate. Record the full measured
+  nominal cost, including any excess.
+- When measured cost exceeds its row estimate, or observed input or output exceeds its
+  reserved cap, stop admitting calls for that cell. Under the current ownership fence, settle
+  the result, finalize all unknown and failed estimated amounts, and close atomically.
+  For original reserve R and summed measured and estimated actuals A, append one overrun
+  reserve of O = max(A − R, 0) when positive. Append exactly one release of R + O − A,
+  including zero. Replays verify the existing accounting.
+- Serialize admissions, pool changes and terminal settlement within the organization.
+  Previously admitted queued and running experiments retain their original holds and can use
+  their remaining approved shares. New priced launches require sufficient available funds.
+  A negative available balance is a deficit in the organization's internal nominal budget.
+  It creates no amount payable to BenchPress. Increases may cover a deficit in part.
+  A decrease requires a nonnegative resulting available balance. Repeating an accepted
+  operation returns its original revision and the current balance.
+- Each committed POST authorization consumes one slot, including the first and one lost
+  before dispatch. Limit each row to nine and each experiment to 20,000 such authorizations.
+  A new attempt requires a durable, classified safe outcome. Unverified HTTP refusal policies
+  remain disabled for retry. A new experiment takes a fresh reserve.
 - Budget events (`pool_set` with the actor, reservations, releases) are the ledger itself,
   readable for the audit; a general audit log stays stage 5.
 
@@ -675,9 +657,9 @@ above.
 Assumptions the code is built to survive, to be confirmed with the first real (paid or free)
 key and noted in this ADR when seen:
 - **A `429` is not charged on a paid tier** [assumed; on the free tier it did not use the daily
-  quota, measured]. Until confirmed the budget treats every `429` as `actual` 0 with its share
+  quota, measured]. Only an approved no-processing profile may treat a `429` as `actual` 0 with its share
   returned by the closing `release` (section 6). If it turns out to be charged, a `429` row
-  becomes an `unknown`-style upper-bound charge.
+  becomes an `unknown`-style estimated charge.
 - **What a single request above the model's tokens per minute gets** (`413`, a `429` with a
   long `retry-after`, or something else) [unverified]. A `413` fails the row with
   `request_refused_by_provider` and stops the cell after `provider_refusal_stop_after` in a

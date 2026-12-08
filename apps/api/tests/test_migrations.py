@@ -14,6 +14,7 @@ from world import World, seed_run
 
 # Sync tests on purpose: migrations/env.py calls asyncio.run(), which cannot run
 # inside the event loop of an async test.
+@pytest.mark.usefixtures("clean_db", "anyio_backend")
 def test_migrations_upgrade_downgrade_roundtrip(alembic_config: Config) -> None:
     command.upgrade(alembic_config, "head")
     command.downgrade(alembic_config, "base")

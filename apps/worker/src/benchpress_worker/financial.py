@@ -1,0 +1,551 @@
+"""One priced POST per committed generation, under the same lease as execution."""
+
+import asyncio
+import uuid
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta
+from decimal import Decimal
+from time import monotonic
+from typing import Any
+
+from pydantic import SecretStr
+from sqlalchemy import func, insert, select, text, update
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from benchpress_api.db import SET_LOCAL
+from benchpress_api.models import DatasetItem, Job, ProviderKey, ProviderKeyEvent, Result
+from benchpress_api.providers.base import (
+    CompletionRequest,
+    CompletionResult,
+    ProviderAdapter,
+    ProviderFailure,
+)
+from benchpress_api.providers.groq import BEARER
+from benchpress_api.repositories.provider_keys import KeySnapshot, read_snapshot
+from benchpress_api.security.key_cipher import KeyCipher, ProviderKeyUnreadable
+from benchpress_api.services import models_catalog
+from benchpress_api.services.budget import ROW_CAP, ReservationTerms, row_estimate
+from benchpress_api.services.prompt_template import render
+from benchpress_worker import settlement
+from benchpress_worker.execution import Execution, LeaseLost, Target
+from benchpress_worker.limiter import Limiter, Permit, reset_seconds
+from benchpress_worker.queue import owned
+
+Outcome = CompletionResult | ProviderFailure
+
+
+@dataclass
+class Runtime:
+    adapter: ProviderAdapter
+    cipher: KeyCipher
+    limiter: Limiter = field(default_factory=Limiter)
+
+
+@dataclass(frozen=True)
+class Candidate:
+    id: uuid.UUID
+    attempts: int
+    input_tokens: int
+    estimate: Decimal
+    terms: ReservationTerms
+    request: CompletionRequest = field(repr=False)
+    network_retries: int
+    refusal_retries: int
+    wait_seconds: int
+
+
+@dataclass(frozen=True)
+class Send:
+    row: Candidate
+    key: KeySnapshot
+    secret: SecretStr = field(repr=False)
+
+
+class FinancialExecution(Execution):
+    async def stop_cell(
+        self, conn: AsyncConnection, target: Target, now: datetime, code: str
+    ) -> None:
+        await self._set_rows(conn, target, "pending", "not_run", now)
+        await self._set_run(conn, target, "failed", now, code)
+        await self._set_job(conn, "failed", lease_until=None)
+
+    async def finish(self, conn: AsyncConnection, target: Target, now: datetime) -> None:
+        if target.status == "cancelling":
+            await self._finish_cancel(conn, target, now)
+            return
+        errors = await conn.scalar(
+            select(Result.id).where(self._results(target), Result.status != "succeeded").limit(1)
+        )
+        await self._set_run(conn, target, "completed_with_errors" if errors else "completed", now)
+        await self._set_job(conn, "done", lease_until=None)
+
+    async def candidate(self) -> Candidate | float | None:
+        async with self._transaction() as (conn, target, now):
+            if not target:
+                return None
+            if target.status == "cancelling":
+                await self._finish_cancel(conn, target, now)
+                return None
+            row = (
+                await conn.execute(
+                    select(
+                        Result.id,
+                        Result.attempts,
+                        Result.next_attempt_at,
+                        DatasetItem.data,
+                        Result.network_retries,
+                        Result.refusal_retries,
+                        Result.wait_seconds,
+                    )
+                    .join(
+                        DatasetItem,
+                        (DatasetItem.org_id == Result.org_id)
+                        & (DatasetItem.dataset_id == Result.dataset_id)
+                        & (DatasetItem.idx == Result.item_idx),
+                    )
+                    .where(self._results(target), Result.status == "pending")
+                    .order_by(Result.item_idx)
+                    .limit(1)
+                )
+            ).one_or_none()
+            if row is None:
+                if not await conn.scalar(
+                    select(Result.id)
+                    .where(self._results(target), Result.status == "running")
+                    .limit(1)
+                ):
+                    await self.finish(conn, target, now)
+                return None
+            if row.next_attempt_at and row.next_attempt_at > now:
+                return (row.next_attempt_at - now).total_seconds()
+        terms = ReservationTerms.model_validate(target.snapshot)
+        tokens, estimate = row_estimate(terms, target.system, target.template, row.data)
+        request = CompletionRequest(
+            target.model,
+            target.system,
+            render(target.template, row.data),
+            target.max_output_tokens,
+        )
+        return Candidate(
+            row.id,
+            row.attempts,
+            tokens,
+            estimate,
+            terms,
+            request,
+            row.network_retries or 0,
+            row.refusal_retries or 0,
+            row.wait_seconds or 0,
+        )
+
+    async def key_for(
+        self, conn: AsyncConnection, target: Target, runtime: Runtime
+    ) -> tuple[KeySnapshot, SecretStr] | None:
+        if not models_catalog.find(self.fake.environment, "groq", target.model, self.settings):
+            return None
+        key = await read_snapshot(conn, self.job.org_id, "groq", lock=True)
+        if (
+            not key
+            or key.status == "invalid"
+            or (self.job.org_id, key.id, key.revision) not in self.settings.groq_free_revisions
+        ):
+            return None
+        try:
+            secret = runtime.cipher.open(self.job.org_id, key.id, "groq", key.sealed)
+        except ProviderKeyUnreadable:
+            return None
+        return (key, SecretStr(secret)) if BEARER.fullmatch(secret) else None
+
+    async def authorize(self, row: Candidate, runtime: Runtime) -> Send | None:
+        async with self._transaction() as (conn, target, now):
+            if not target:
+                return None
+            if target.status == "cancelling":
+                await self._finish_cancel(conn, target, now)
+                return None
+            eligible = await conn.scalar(
+                select(Result.id).where(
+                    self._results(target),
+                    Result.id == row.id,
+                    Result.status == "pending",
+                    Result.attempts == row.attempts,
+                    (Result.next_attempt_at.is_(None))
+                    | (Result.next_attempt_at <= func.clock_timestamp()),
+                )
+            )
+            if not eligible:
+                return None
+            totals = (
+                await conn.execute(
+                    text("""SELECT coalesce(sum(attempts),0) calls,
+                coalesce(sum(attempts::numeric*(estimated_input_tokens::bigint+:output)),0) tokens,
+                coalesce(sum(cost_usd),0) spent, count(*) FILTER(WHERE status='running') running
+                FROM results WHERE org_id=:org AND cell_id=:cell AND attempts>0"""),
+                    {
+                        "org": self.job.org_id,
+                        "cell": self.job.cell_id,
+                        "output": row.terms.max_output,
+                    },
+                )
+            ).one()
+            if totals.running:
+                return None
+            if (
+                totals.calls >= row.terms.max_calls
+                or totals.tokens + row.input_tokens + row.terms.max_output > row.terms.max_tokens
+            ):
+                await self.stop_cell(conn, target, now, "cap_exhausted")
+                return None
+            if target.reserved_usd is None or totals.spent + row.estimate > target.reserved_usd:
+                await self.stop_cell(conn, target, now, "budget_exhausted")
+                return None
+            if row.attempts >= ROW_CAP:
+                raise RuntimeError("exhausted row remained pending")
+            identity = await self.key_for(conn, target, runtime)
+            if identity is None:
+                await self.stop_cell(conn, target, now, "provider_key_unavailable")
+                return None
+            key, secret = identity
+            if key.status == "valid":
+                changed = await conn.execute(
+                    update(Result)
+                    .where(
+                        self._results(target),
+                        Result.id == row.id,
+                        Result.status == "pending",
+                        Result.attempts == row.attempts,
+                    )
+                    .values(
+                        status="running",
+                        attempts=row.attempts + 1,
+                        row_estimate_usd=row.estimate,
+                        estimated_input_tokens=row.input_tokens,
+                        key_id_used=key.id,
+                        key_revision_used=key.revision,
+                        started_at=now,
+                        next_attempt_at=None,
+                        finished_at=None,
+                        cost_usd=None,
+                        cost_basis=None,
+                        error_code=None,
+                        http_status=None,
+                    )
+                )
+                if changed.rowcount != 1:
+                    return None
+        await self.probe()
+        return Send(row, key, secret)
+
+    async def probe(self) -> None:
+        async with self.engine.connect() as conn:
+            if not await conn.scalar(
+                select(Job.id).where(owned(self.job), Job.lease_until > func.clock_timestamp())
+            ):
+                raise LeaseLost
+
+    async def key_effect(
+        self, conn: AsyncConnection, key: KeySnapshot, status: str, now: datetime
+    ) -> None:
+        where = (
+            ProviderKey.org_id == self.job.org_id,
+            ProviderKey.provider == "groq",
+            ProviderKey.id == key.id,
+            ProviderKey.revision == key.revision,
+        )
+        if status == "touch":
+            await conn.execute(
+                update(ProviderKey)
+                .where(*where)
+                .values(last_used_at=func.greatest(ProviderKey.last_used_at, now))
+            )
+            return
+        # Audit takes the implicit organization FK lock before the key write.
+        async with conn.begin_nested() as sp:
+            await conn.execute(
+                insert(ProviderKeyEvent)
+                .inline()
+                .values(
+                    id=uuid.uuid4(),
+                    org_id=self.job.org_id,
+                    key_id=key.id,
+                    provider="groq",
+                    event="verified" if status == "valid" else "marked_invalid",
+                    actor_user_id=None,
+                    kek_version=key.sealed.kek_version,
+                    at=now,
+                )
+            )
+            changed = await conn.execute(
+                update(ProviderKey)
+                .where(
+                    *where,
+                    ProviderKey.status.in_(
+                        ("unverified",) if status == "valid" else ("valid", "unverified")
+                    ),
+                )
+                .values(
+                    status=status,
+                    last_error_code=None if status == "valid" else "provider_key_rejected",
+                )
+            )
+            if not changed.rowcount:
+                await sp.rollback()
+
+    async def verify_key(self, send: Send, runtime: Runtime) -> bool:
+        check = await runtime.adapter.check_key(send.secret)
+        async with self._transaction() as (conn, target, now):
+            if not target:
+                return False
+            if check.outcome in ("valid", "rejected"):
+                await self.key_effect(
+                    conn, send.key, "valid" if check.outcome == "valid" else "invalid", now
+                )
+            if check.outcome != "valid":
+                await self.stop_cell(conn, target, now, "provider_key_unavailable")
+                return False
+        return True
+
+    async def record_outcome(self, send: Send, outcome: Outcome, latency: int) -> None:
+        row = send.row
+        async with self._transaction() as (conn, target, now):
+            if not target:
+                return
+            usage = outcome.usage
+            generation = row.attempts + 1
+            failure = outcome if isinstance(outcome, ProviderFailure) else None
+            cost = row.terms.model.prices.usage_cost(usage) if usage else row.estimate
+            basis = "measured" if usage else "estimated"
+            status = "failed" if failure else "succeeded"
+            error = failure.code if failure else None
+            cell_error = None
+            retry_at = None
+            network_retries, refusals, wait = (
+                row.network_retries,
+                row.refusal_retries,
+                row.wait_seconds,
+            )
+            approved = bool(failure and failure.status in row.terms.model.confirmed_free_refusals)
+            if failure and failure.code == "rate_limited" and approved:
+                basis, cost = "zero", Decimal(0)
+                delay = failure.rate_limits.retry_after_seconds or 2**refusals
+                if (
+                    failure.rate_limits.remaining_requests == 0
+                    and (reset_seconds(failure.rate_limits.reset_requests) or 0) > 600
+                ):
+                    cell_error = "rate_limit_daily_exhausted"
+                elif delay > 60:
+                    cell_error = "provider_limit_wait_too_long"
+                elif generation < ROW_CAP and refusals < 5 and wait + delay <= 600:
+                    refusals += 1
+                    wait += delay
+                    status = "pending"
+                    retry_at = now + timedelta(seconds=delay)
+                else:
+                    error = "retry_exhausted"
+            elif failure and failure.code == "request_refused_by_provider" and approved:
+                basis, cost = "zero", Decimal(0)
+                previous = list(
+                    await conn.scalars(
+                        select(Result.http_status)
+                        .where(
+                            self._results(target),
+                            Result.status.in_(("succeeded", "failed", "unknown")),
+                        )
+                        .order_by(Result.item_idx.desc())
+                        .limit(2)
+                    )
+                )
+                if previous == [413, 413]:
+                    cell_error = "request_refused_by_provider"
+            elif failure and (
+                failure.code == "provider_unreachable"
+                or (approved and failure.code in ("provider_unavailable", "provider_capacity"))
+            ):
+                basis, cost = "zero", Decimal(0)
+                if (
+                    generation < ROW_CAP
+                    and network_retries < 3
+                    and wait + 2**network_retries <= 600
+                ):
+                    network_retries += 1
+                    status = "pending"
+                    delay = 2 ** (network_retries - 1)
+                    wait += delay
+                    retry_at = now + timedelta(seconds=delay)
+                else:
+                    error = "retry_exhausted"
+            elif failure and failure.code in (
+                "outcome_unknown",
+                "provider_capacity",
+                "provider_unavailable",
+            ):
+                status = "unknown"
+            elif failure and failure.code in (
+                "provider_key_rejected",
+                "model_unavailable",
+                "invalid_request",
+            ):
+                cell_error = (
+                    "model_unavailable"
+                    if failure.code == "model_unavailable"
+                    else "provider_key_unavailable"
+                )
+                if failure.code in ("provider_key_rejected", "invalid_request"):
+                    basis, cost = "zero", Decimal(0)
+            if usage and (
+                usage.input_tokens > row.input_tokens
+                or usage.output_tokens > row.terms.max_output
+                or (cost is not None and cost > row.estimate)
+            ):
+                cell_error = "budget_exhausted"
+            values: dict[str, Any] = dict(
+                status=status,
+                finished_at=now if status != "pending" else None,
+                latency_ms=latency,
+                cost_usd=cost,
+                cost_basis=basis,
+                error_code=error,
+                http_status=failure.status if failure else 200,
+                provider_request_id=outcome.request_id,
+                next_attempt_at=retry_at,
+                network_retries=network_retries,
+                refusal_retries=refusals,
+                wait_seconds=wait,
+            )
+            if usage:
+                values.update(
+                    input_tokens=usage.input_tokens,
+                    output_tokens=usage.output_tokens,
+                    cached_input_tokens=usage.cached_input_tokens,
+                    reasoning_tokens=usage.reasoning_tokens,
+                )
+            if isinstance(outcome, CompletionResult):
+                raw = outcome.text.encode()
+                values.update(
+                    output_text=raw[: row.terms.output_bytes].decode(errors="ignore"),
+                    output_truncated=outcome.output_truncated or len(raw) > row.terms.output_bytes,
+                    finish_reason=outcome.finish_reason,
+                    empty_truncated=outcome.output_empty_truncated,
+                    timings=asdict(outcome.timings),
+                )
+            changed = await conn.execute(
+                update(Result)
+                .where(
+                    self._results(target),
+                    Result.id == row.id,
+                    Result.status == "running",
+                    Result.attempts == generation,
+                    Result.key_id_used == send.key.id,
+                    Result.key_revision_used == send.key.revision,
+                )
+                .values(**values)
+            )
+            if changed.rowcount != 1:
+                return
+            if usage:
+                await settlement.measured(conn, self.job, row.id)
+            await self.key_effect(
+                conn, send.key, "invalid" if error == "provider_key_rejected" else "touch", now
+            )
+            if cell_error:
+                await self.stop_cell(conn, target, now, cell_error)
+            elif target.status == "cancelling" or not await conn.scalar(
+                select(Result.id).where(self._results(target), Result.status == "pending").limit(1)
+            ):
+                await self.finish(conn, target, now)
+
+    async def receipt(self, send: Send, outcome: Outcome) -> bool:
+        """Resolve an ambiguous COMMIT by reading its durable generation and financial entry."""
+        async with self.engine.begin() as conn:
+            await conn.execute(SET_LOCAL, {"name": "app.org_id", "value": str(self.job.org_id)})
+            row = (
+                await conn.execute(
+                    text("""
+                SELECT r.status,r.attempts,r.cost_usd,r.cost_basis,r.http_status,r.error_code,
+                    r.input_tokens,r.output_tokens,r.cached_input_tokens,r.reasoning_tokens,
+                    a.amount_usd,a.generation,a.basis,a.result_status,
+                    c.status cell_status,l.amount_usd released,
+                    (SELECT sum(CASE kind WHEN 'reserve' THEN amount_usd
+                         WHEN 'actual' THEN -amount_usd ELSE 0 END) FROM budget_ledger
+                     WHERE org_id=c.org_id AND reservation_id=c.reservation_id) expected_release
+                FROM results r JOIN experiment_cells c ON (c.org_id,c.id)=(r.org_id,r.cell_id)
+                LEFT JOIN budget_ledger a ON a.org_id=r.org_id AND a.reservation_id=c.reservation_id
+                     AND a.result_id=r.id AND a.kind='actual'
+                LEFT JOIN budget_ledger l ON l.org_id=c.org_id AND l.reservation_id=c.reservation_id
+                     AND l.kind='release'
+                WHERE r.org_id=:org AND r.cell_id=:cell AND r.id=:result
+            """),
+                    {"org": self.job.org_id, "cell": self.job.cell_id, "result": send.row.id},
+                )
+            ).one_or_none()
+        if row is None or row.attempts != send.row.attempts + 1 or row.status == "running":
+            return False
+        if outcome.usage:
+            u = outcome.usage
+            cost = send.row.terms.model.prices.usage_cost(u)
+            if (row.cost_usd, row.amount_usd, row.basis, row.generation) != (
+                cost,
+                cost,
+                "measured",
+                row.attempts,
+            ) or (
+                row.input_tokens,
+                row.output_tokens,
+                row.cached_input_tokens,
+                row.reasoning_tokens,
+            ) != (u.input_tokens, u.output_tokens, u.cached_input_tokens, u.reasoning_tokens):
+                raise RuntimeError("Financial receipt differs from measured outcome")
+        elif isinstance(outcome, ProviderFailure) and (
+            row.http_status != outcome.status
+            or row.error_code not in (outcome.code, "retry_exhausted")
+        ):
+            raise RuntimeError("Financial receipt differs from failed outcome")
+        if row.cell_status not in ("running", "queued") and (
+            row.released is None or row.released != row.expected_release
+        ):
+            raise RuntimeError("Incomplete terminal financial receipt")
+        return True
+
+    async def run_priced(self, stop: asyncio.Event, runtime: Runtime) -> None:
+        while not stop.is_set():
+            row = await self.candidate()
+            if row is None:
+                return
+            if not isinstance(row, Candidate):
+                await asyncio.sleep(min(row, 0.5))
+                continue
+            limiter_tokens = (
+                (row.input_tokens - row.terms.overhead + 3) // 4
+                + row.terms.limiter_overhead
+                + row.terms.max_output
+            )
+            permit = runtime.limiter.admit(self.job.org_id, row.terms.model, limiter_tokens)
+            if not isinstance(permit, Permit):
+                if permit > 60:
+                    async with self._transaction() as (conn, target, now):
+                        if target:
+                            await self.stop_cell(conn, target, now, "provider_limit_wait_too_long")
+                    return
+                await asyncio.sleep(min(permit, 0.5))
+                continue
+            send = await self.authorize(row, runtime)
+            if not send:
+                return
+            if send.key.status == "unverified":
+                if not await self.verify_key(send, runtime):
+                    return
+                continue
+            start = monotonic()
+            outcome = await runtime.adapter.complete(send.row.request, send.secret)
+            runtime.limiter.settle(
+                self.job.org_id, row.terms.model.model, permit, outcome.usage, outcome.rate_limits
+            )
+            try:
+                await self.record_outcome(send, outcome, round((monotonic() - start) * 1000))
+            except DBAPIError as exc:
+                if not exc.connection_invalidated:
+                    raise
+                if not await self.receipt(send, outcome):
+                    await self.record_outcome(send, outcome, round((monotonic() - start) * 1000))
+        await self.requeue()

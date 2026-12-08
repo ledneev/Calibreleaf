@@ -21,6 +21,8 @@ pytestmark = pytest.mark.anyio
 Sessions = async_sessionmaker[AsyncSession]
 
 NEW_TABLES = (
+    "budget_ledger",
+    "budget_pools",
     "experiment_cells",
     "experiments",
     "job_queue",
@@ -33,6 +35,7 @@ NEW_TABLES = (
 
 # ADR-0003, "Grants": table-level privileges ...
 WORKER_TABLE_GRANTS = {
+    ("budget_ledger", "SELECT"),
     ("dataset_items", "SELECT"),
     ("experiment_cells", "SELECT"),
     ("experiments", "SELECT"),
@@ -45,7 +48,45 @@ WORKER_TABLE_GRANTS = {
     ("results", "SELECT"),
 }
 # ... and column-level UPDATE (no key columns: a row cannot move to another cell or org).
+LEDGER_COLUMNS = [
+    "org_id",
+    "kind",
+    "subtype",
+    "amount_usd",
+    "reservation_id",
+    "experiment_id",
+    "cell_id",
+    "result_id",
+    "generation",
+    "result_status",
+    "basis",
+    "input_tokens",
+    "output_tokens",
+    "cached_input_tokens",
+    "reasoning_tokens",
+]
+FINANCIAL_RESULTS = [
+    "row_estimate_usd",
+    "estimated_input_tokens",
+    "cost_usd",
+    "cost_basis",
+    "cached_input_tokens",
+    "reasoning_tokens",
+    "network_retries",
+    "refusal_retries",
+    "wait_seconds",
+    "key_id_used",
+    "key_revision_used",
+    "next_attempt_at",
+    "http_status",
+    "empty_truncated",
+    "timings",
+]
+
 WORKER_COLUMN_GRANTS = {
+    ("provider_keys", "last_used_at", "SELECT"),
+    *(("budget_ledger", col, "INSERT") for col in LEDGER_COLUMNS),
+    *(("results", col, "UPDATE") for col in FINANCIAL_RESULTS),
     *(
         ("job_queue", column, "UPDATE")
         for column in ("attempts", "claim_token", "error_code", "lease_until", "run_after", "state")
@@ -91,6 +132,9 @@ WORKER_COLUMN_GRANTS = {
 }
 # The app on the new tables: create, read and cancel only; deletes come by cascade.
 APP_TABLE_GRANTS_ON_NEW_TABLES = {
+    ("budget_pools", "SELECT"),
+    ("budget_ledger", "SELECT"),
+    ("experiments", "DELETE"),
     ("experiment_cells", "INSERT"),
     ("experiment_cells", "SELECT"),
     ("experiments", "INSERT"),
@@ -104,6 +148,19 @@ APP_TABLE_GRANTS_ON_NEW_TABLES = {
     ("results", "SELECT"),
 }
 APP_COLUMN_GRANTS = {
+    ("budget_pools", "created_at", "UPDATE"),
+    ("budget_pools", "org_id", "INSERT"),
+    *(
+        ("budget_ledger", col, "INSERT")
+        for col in [
+            *LEDGER_COLUMNS,
+            "id",
+            "actor_user_id",
+            "pool_operation_id",
+            "pool_revision",
+            "snapshot",
+        ]
+    ),
     *(
         ("provider_keys", column, "UPDATE")
         for column in (
@@ -234,6 +291,7 @@ async def test_worker_holds_no_sequence_or_function_rights(app_engine: AsyncEngi
 @pytest.mark.parametrize(
     "table",
     [
+        "budget_pools",
         "alembic_version",
         "datasets",
         "invitations",

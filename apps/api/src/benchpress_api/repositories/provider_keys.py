@@ -2,7 +2,7 @@ import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from benchpress_api.models.provider_key import KeyStatus, Provider, ProviderKey
 from benchpress_api.security.key_cipher import Sealed
@@ -17,23 +17,20 @@ class KeySnapshot:
 
 
 async def read_snapshot(
-    db: AsyncSession, org_id: uuid.UUID, provider: Provider
+    db: AsyncSession | AsyncConnection, org_id: uuid.UUID, provider: Provider, *, lock: bool = False
 ) -> KeySnapshot | None:
     """Read only the columns granted to the future worker, under its job's tenant context."""
-    row = (
-        await db.execute(
-            select(
-                ProviderKey.id,
-                ProviderKey.revision,
-                ProviderKey.status,
-                ProviderKey.ciphertext,
-                ProviderKey.nonce,
-                ProviderKey.wrapped_dek,
-                ProviderKey.dek_nonce,
-                ProviderKey.kek_version,
-            ).where(ProviderKey.org_id == org_id, ProviderKey.provider == provider)
-        )
-    ).one_or_none()
+    stmt = select(
+        ProviderKey.id,
+        ProviderKey.revision,
+        ProviderKey.status,
+        ProviderKey.ciphertext,
+        ProviderKey.nonce,
+        ProviderKey.wrapped_dek,
+        ProviderKey.dek_nonce,
+        ProviderKey.kek_version,
+    ).where(ProviderKey.org_id == org_id, ProviderKey.provider == provider)
+    row = (await db.execute(stmt.with_for_update() if lock else stmt)).one_or_none()
     if row is None:
         return None
     sealed = Sealed(row.ciphertext, row.nonce, row.wrapped_dek, row.dek_nonce, row.kek_version)

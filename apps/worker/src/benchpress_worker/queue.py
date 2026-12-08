@@ -3,9 +3,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import cast
 
-from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from benchpress_api.db import lock_org
 from benchpress_api.models import Job
 from benchpress_api.run_settings import RunSettings
 
@@ -32,12 +33,6 @@ def _due(now: datetime):
 
 def _live(now: datetime):
     return (Job.state == "running") & (Job.lease_until > now)
-
-
-async def _lock_org(conn: AsyncConnection, org_id: uuid.UUID) -> None:
-    await conn.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:org, 0))"), {"org": str(org_id)}
-    )
 
 
 async def claim(engine: AsyncEngine, settings: RunSettings) -> Claim | None:
@@ -73,7 +68,7 @@ async def claim(engine: AsyncEngine, settings: RunSettings) -> Claim | None:
 async def _claim_for_org(
     conn: AsyncConnection, org_id: uuid.UUID, settings: RunSettings
 ) -> Claim | None:
-    await _lock_org(conn, org_id)
+    await lock_org(conn, org_id)
     selection_time = await database_time(conn)
     row = (
         await conn.execute(
@@ -124,7 +119,7 @@ async def heartbeat(engine: AsyncEngine, job: Claim, settings: RunSettings) -> b
 
 
 async def _heartbeat(conn: AsyncConnection, job: Claim, settings: RunSettings) -> bool:
-    await _lock_org(conn, job.org_id)
+    await lock_org(conn, job.org_id)
     locked = await conn.scalar(select(Job.id).where(owned(job)).with_for_update())
     if locked is None:
         return False

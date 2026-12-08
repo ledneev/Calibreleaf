@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Request, status
 from pydantic import BaseModel
 
 from benchpress_api.auth import CsrfProtectedSession
@@ -11,6 +11,7 @@ from benchpress_api.clock import utc_now
 from benchpress_api.db import DbSession
 from benchpress_api.models import Project
 from benchpress_api.org_access import MemberContext
+from benchpress_api.routers.budget import check_session, lock_writer
 from benchpress_api.services import projects
 from benchpress_api.validation import Description, DisplayName
 
@@ -82,7 +83,13 @@ async def update_project(
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_project(
-    project_id: uuid.UUID, ctx: MemberContext, _csrf: CsrfProtectedSession, db: DbSession
+    project_id: uuid.UUID,
+    request: Request,
+    ctx: MemberContext,
+    current: CsrfProtectedSession,
+    db: DbSession,
 ) -> None:
     """The author or an admin/owner."""
+    ctx = await lock_writer(db, request, current, ctx)
     await projects.delete(db, ctx, project_id)
+    await check_session(db, request, current)
