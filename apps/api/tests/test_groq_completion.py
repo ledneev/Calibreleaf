@@ -168,6 +168,17 @@ async def test_valid_usage_survives_invalid_output_envelope() -> None:
     )
 
 
+async def test_usage_above_output_limit_rejects_answer_and_preserves_cost_input() -> None:
+    transport = httpx2.MockTransport(lambda _: httpx2.Response(200, json=response_data()))
+    async with open_groq(RunSettings(), transport=transport) as adapter:
+        result = await adapter.complete(
+            CompletionRequest("demo-model", "System", "Question", 3), SecretStr(KEY)
+        )
+    assert result == ProviderFailure(
+        "provider_response_invalid", 200, "req_mock", Usage(8, 4, 2, 3)
+    )
+
+
 @pytest.mark.parametrize("encode", [False, True])
 async def test_reflected_key_is_removed_from_metadata_and_output(
     encode: bool, caplog: pytest.LogCaptureFixture

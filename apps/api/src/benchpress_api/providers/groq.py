@@ -293,7 +293,11 @@ def _status_failure(status: int, payload: dict[str, object], limits: RateLimits)
 
 
 def _completion(
-    payload: dict[str, object], limits: RateLimits, secret_forms: tuple[str, ...], latency_ms: int
+    payload: dict[str, object],
+    limits: RateLimits,
+    secret_forms: tuple[str, ...],
+    latency_ms: int,
+    max_output_tokens: int,
 ) -> CompletionResult | ProviderFailure:
     try:
         request_id = _GroqId.model_validate(payload.get("x_groq")).id
@@ -309,6 +313,9 @@ def _completion(
     except ValidationError:
         return ProviderFailure("provider_response_invalid", 200, request_id, rate_limits=limits)
     invalid = ProviderFailure("provider_response_invalid", 200, request_id, usage, limits)
+    if usage.output_tokens > max_output_tokens:
+        # Preserve provider-reported usage for accounting even when the response is rejected.
+        return invalid
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices:
         return invalid
@@ -443,4 +450,10 @@ class GroqAdapter(GroqKeyChecker):
             return ProviderFailure("outcome_unknown")
         if status != 200:
             return _status_failure(status, payload, limits)
-        return _completion(payload, limits, secret_forms, round((monotonic() - started) * 1000))
+        return _completion(
+            payload,
+            limits,
+            secret_forms,
+            round((monotonic() - started) * 1000),
+            request.max_output_tokens,
+        )
