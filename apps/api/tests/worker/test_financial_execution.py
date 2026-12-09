@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from test_groq_completion import response_data
 
 from benchpress_api.db import create_engine, lock_org
@@ -33,7 +33,7 @@ from benchpress_api.services.pricing import Prices, PriceSnapshot
 from benchpress_worker.execution import LeaseLost
 from benchpress_worker.fake import Fake
 from benchpress_worker.financial import Candidate, FinancialExecution, Runtime, Send
-from benchpress_worker.queue import claim
+from benchpress_worker.queue import Claim, claim
 from benchpress_worker.runner import execute
 
 from world import SET_ORG, World, sign_in
@@ -714,6 +714,16 @@ def _crash_worker(url: str, settings_json: str, prices_json: str, phase: str, ma
             await barrier("after_post")
             return httpx2.Response(200, json=response_data())
 
+        if phase == "before_commit":
+            from benchpress_worker import settlement
+
+            close = settlement.close
+
+            async def hold_close(conn: AsyncConnection, job: Claim, reservation: uuid.UUID) -> None:
+                await close(conn, job, reservation)
+                await barrier("before_commit")
+
+            settlement.close = hold_close
         async with open_groq(settings, transport=httpx2.MockTransport(respond)) as adapter:
             runtime = Runtime(adapter, load_key_cipher("dev", {}))
             job = await claim(engine, settings)
@@ -733,7 +743,9 @@ def _crash_worker(url: str, settings_json: str, prices_json: str, phase: str, ma
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("phase", ["before_authorize", "before_post", "after_post", "after_close"])
+@pytest.mark.parametrize(
+    "phase", ["before_authorize", "before_post", "after_post", "before_commit", "after_close"]
+)
 async def test_financial_worker_process_kill(
     demo: Demo, worker_database_url: str, tmp_path: Path, phase: str
 ) -> None:
@@ -780,7 +792,7 @@ async def test_financial_worker_process_kill(
     row = (await demo.client.get(demo.experiment + "/results")).json()["items"][0]
     assert row["attempts"] == 1
     assert row["cost_basis"] == (
-        "estimated" if phase in ("before_post", "after_post") else "measured"
+        "estimated" if phase in ("before_post", "after_post", "before_commit") else "measured"
     )
 
 
@@ -1282,7 +1294,8 @@ async def test_retry_classification_survives_requeue(
             retry = (
                 await conn.execute(
                     text(
-                        "SELECT next_attempt_at, network_retries, refusal_retries, wait_seconds FROM results WHERE id=:id"
+                        "SELECT next_attempt_at, network_retries, refusal_retries, wait_seconds "
+                        "FROM results WHERE id=:id"
                     ),
                     {"id": send.row.id},
                 )
@@ -1308,12 +1321,13 @@ async def test_ddl_waits_for_uncommitted_financial_history(
 ) -> None:
     from worker_support import wait_for_blocker
 
-    _, user = str(demo.org), str(everyone.alice)
+    user = str(everyone.alice)
     async with app_engine.connect() as observer, app_engine.begin() as holder, asyncio.timeout(15):
         await holder.execute(SET_ORG, {"v": str(demo.org)})
         await holder.execute(text("SELECT set_config('app.user_id',:user,true)"), {"user": user})
         await holder.execute(
-            text("""INSERT INTO budget_ledger(org_id,kind,amount_usd,actor_user_id,pool_operation_id,pool_revision)
+            text("""INSERT INTO budget_ledger(org_id,kind,amount_usd,actor_user_id,
+                pool_operation_id,pool_revision)
             VALUES (:org,'pool_set',3,:user,:op,2)"""),
             {"org": demo.org, "user": everyone.alice, "op": uuid.uuid4()},
         )
