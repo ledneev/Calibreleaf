@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from time import monotonic
 
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from benchpress_api.run_settings import RunSettings
@@ -35,8 +36,15 @@ async def execute(
                         raise RuntimeError("Missing financial worker runtime")
 
                     async def run_financial(worker: FinancialExecution, resources: Runtime) -> None:
-                        with suppress(LeaseLost):
+                        try:
                             await worker.run_priced(stop, resources)
+                        except LeaseLost:
+                            return
+                        except DBAPIError as exc:
+                            # The database may have committed the authorization. Only takeover
+                            # can reconcile this claim. Other in-flight jobs keep their leases.
+                            if not exc.connection_invalidated:
+                                raise
 
                     financial = tasks.create_task(run_financial(execution, runtime))
                     await asyncio.wait((financial, stopping), return_when=asyncio.FIRST_COMPLETED)

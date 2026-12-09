@@ -858,3 +858,47 @@ async def test_pool_lock_allows_lock_only(
                 with pytest.raises(ProgrammingError):
                     await conn.execute(text(sql), {"org": demo.org})
                 await sp.rollback()
+
+
+async def test_scheduler_survives_lost_authorization_ack(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from benchpress_worker.runner import serve
+
+    first = await demo.launch()
+    demo.body["id"] = str(uuid.uuid4())
+    await demo.launch()
+    lost = asyncio.Event()
+    stop = asyncio.Event()
+    authorize = FinancialExecution.authorize
+
+    async def lose_ack(worker: FinancialExecution, row: Candidate, runtime: Runtime):
+        send = await authorize(worker, row, runtime)
+        if send and str(worker.job.cell_id) == first["cell"]["id"] and not lost.is_set():
+            lost.set()
+            raise DBAPIError(
+                None, None, ConnectionError("lost commit ACK"), connection_invalidated=True
+            )
+        return send
+
+    monkeypatch.setattr(FinancialExecution, "authorize", lose_ack)
+    async with asyncio.timeout(15), asyncio.TaskGroup() as tasks:
+        tasks.create_task(
+            serve(demo.worker, demo.settings, Fake("dev", demo.settings), stop, demo.runtime)
+        )
+        await lost.wait()
+        while (await demo.client.get(demo.experiment)).json()["status"] != "completed":
+            await asyncio.sleep(0.02)
+        stop.set()
+    assert demo.methods == ["GET", "POST"]
+    async with demo.worker.begin() as conn:
+        await conn.execute(
+            text("UPDATE job_queue SET lease_until=clock_timestamp() WHERE state='running'")
+        )
+    takeover = await demo.take()
+    await execute(takeover, asyncio.Event(), takeover.fake, demo.runtime)
+    assert demo.methods == ["GET", "POST"]
+    assert sorted(e[3] for e in await demo.ledger() if e[0] == "actual") == [
+        "estimated",
+        "measured",
+    ]
