@@ -1,17 +1,24 @@
-import { useMutation } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   createExperiment,
   createPrompt,
-  type ExperimentOut,
+  estimateExperiment,
+  type EstimateOut,
+  type ExperimentIn,
   getExperiment,
+  getGetBudgetQueryKey,
+  getGetOrganizationQueryKey,
+  getListProviderKeysQueryKey,
+  useGetExperiment,
 } from "api-client";
 import { useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { useSessionData } from "@/shared/auth/use-session-data";
+import { isCanonicalUuid } from "@/shared/lib/uuid";
+import { useOrg } from "@/shared/org/org-context";
+import { useOrgRequest } from "@/shared/org/use-org-request";
 
-/**
- * How long Run and cancel wait for an answer. There is no general request timeout in the fetch
- * wrapper (ADR-0006); these two have their own, because their outcome can be checked with a GET.
- */
 export const REQUEST_TIMEOUT_MS = 15_000;
 
 export type RunInput = {
@@ -23,14 +30,9 @@ export type RunInput = {
   maxOutputTokens: number;
 };
 
-/**
- * What became of a Run whose answer did not arrive: the prompt request got none (nothing to
- * check, a repeat is harmless), the experiment is being looked up, it does not exist, or the
- * look-up got no answer either.
- */
-export type RunCheck = "unreached" | "checking" | "not_created" | "unconfirmed" | null;
+type RunCheck = "unreached" | "checking" | "not_created" | "unconfirmed" | null;
+const PENDING = "pendingRun";
 
-/** No answer at all: a network failure, or our own timeout gave up. The server may have acted. */
 export function noAnswer(error: unknown): boolean {
   return (
     error instanceof TypeError ||
@@ -39,99 +41,199 @@ export function noAnswer(error: unknown): boolean {
   );
 }
 
-/**
- * Launching a run: a prompt with its first version, then the experiment (ADR-0008 sections 2, 4).
- *
- * The experiment's id is chosen here, once per launch, and the server answers a repeat of the
- * same launch with the first one (plan v2, M2). So a Run without an answer is checked with a GET
- * of that id, never sent again on its own, and pressing Run again repeats the same launch safely:
- * the prompt version that already exists is reused and the id stays. Any change to the form is
- * another launch: `changed()` forgets both.
- */
-export function useRun(orgId: string, projectId: string, datasetId: string) {
-  const launch = useRef({ id: crypto.randomUUID(), promptVersionId: null as string | null });
-  // Which request was on its way when the answer did not come.
-  const stage = useRef<"prompt" | "experiment">("prompt");
-  const [check, setCheck] = useState<RunCheck>(null);
+function uncertain(error: unknown): boolean {
+  return (
+    noAnswer(error) ||
+    (error instanceof ApiError && (error.status >= 500 || error.code === "invalid_response"))
+  );
+}
 
-  const mutation = useMutation<ExperimentOut, unknown, RunInput>({
-    gcTime: 0,
-    mutationFn: async (input) => {
-      const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-      let versionId = launch.current.promptVersionId;
-      if (versionId === null) {
-        stage.current = "prompt";
-        const prompt = await createPrompt(
-          orgId,
-          projectId,
-          { name: input.name, system: input.system, user_template: input.userTemplate },
-          { signal },
-        );
-        versionId = prompt.version.id;
-        launch.current.promptVersionId = versionId;
-      }
-      stage.current = "experiment";
-      return createExperiment(
-        orgId,
+export function useRun(projectId: string, datasetId: string) {
+  const org = useOrg();
+  const me = useSessionData()?.user.id;
+  const request = useOrgRequest();
+  const cache = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const candidate = params.get(PENDING) ?? undefined;
+  const pendingId = isCanonicalUuid(candidate) ? candidate : null;
+  const [busy, setBusy] = useState(false);
+  const [check, setCheck] = useState<RunCheck>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [quote, setQuote] = useState<{ body: ExperimentIn; estimate: EstimateOut } | null>(null);
+  const [replay, setReplay] = useState<ExperimentIn | null>(null);
+  const inFlight = useRef(false);
+  const fakeId = useRef<string | null>(null);
+  // Only the active form and request see prompt text. A reload retains only the run UUID.
+  const prompt = useRef<{ key: string; version: string } | null>(null);
+  const recovered = useGetExperiment(org.id, pendingId ?? "", {
+    query: { enabled: pendingId !== null && !busy, retry: false },
+  });
+  const result = recovered.data;
+  const recoveredId =
+    pendingId !== null &&
+    !busy &&
+    !recovered.isError &&
+    result?.id === pendingId &&
+    result.project_id === projectId &&
+    result.dataset_id === datasetId &&
+    result.created_by === me
+      ? result.id
+      : null;
+
+  const replacePending = (id: string | null) => {
+    const next = new URLSearchParams(location.search);
+    if (id === null) next.delete(PENDING);
+    else next.set(PENDING, id);
+    return navigate(
+      { pathname: location.pathname, search: next.toString() },
+      {
+        replace: true,
+        preventScrollReset: true,
+      },
+    );
+  };
+
+  const bodyFor = async (input: RunInput, id: string, signal: AbortSignal) => {
+    const key = JSON.stringify([input.name, input.system, input.userTemplate]);
+    if (prompt.current?.key !== key) {
+      const created = await createPrompt(
+        org.id,
         projectId,
         {
-          id: launch.current.id,
           name: input.name,
-          dataset_id: datasetId,
-          prompt_version_id: versionId,
-          provider: input.provider,
-          model: input.model,
-          max_output_tokens: input.maxOutputTokens,
+          system: input.system,
+          user_template: input.userTemplate,
         },
         { signal },
       );
-    },
-  });
+      signal.throwIfAborted();
+      prompt.current = { key, version: created.version.id };
+    }
+    return {
+      id,
+      name: input.name,
+      dataset_id: datasetId,
+      prompt_version_id: prompt.current.version,
+      provider: input.provider,
+      model: input.model,
+      max_output_tokens: input.maxOutputTokens,
+    };
+  };
 
-  const run = (input: RunInput, onStarted: (experiment: ExperimentOut) => void) => {
+  const act = async (kind: "estimate" | "launch" | "fake", input: RunInput | ExperimentIn) => {
+    if (inFlight.current) return;
+    const scope = request();
+    if (!scope.current()) return;
+    const signal = () => AbortSignal.any([scope.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
+    inFlight.current = true;
+    setBusy(true);
     setCheck(null);
-    mutation.mutate(input, {
-      onSuccess: (experiment) => {
-        mutation.reset();
-        onStarted(experiment);
-      },
-      onError: (failure) => {
-        if (!noAnswer(failure)) return;
-        if (stage.current === "prompt") {
+    setError(null);
+    let submitted: ExperimentIn | null = null;
+    const retry = kind === "launch" && pendingId !== null;
+    try {
+      const body =
+        "prompt_version_id" in input
+          ? input
+          : await bodyFor(
+              input,
+              kind === "fake" ? (fakeId.current ??= crypto.randomUUID()) : crypto.randomUUID(),
+              signal(),
+            );
+      if (!scope.current()) return;
+      if (kind === "estimate") {
+        const { dataset_id, prompt_version_id, provider, model, max_output_tokens } = body;
+        const estimate = await estimateExperiment(
+          org.id,
+          projectId,
+          {
+            dataset_id,
+            prompt_version_id,
+            provider,
+            model,
+            max_output_tokens,
+          },
+          { signal: signal() },
+        );
+        if (scope.current()) setQuote({ body, estimate });
+        return;
+      }
+      if (kind === "launch" && !retry) {
+        await replacePending(body.id);
+        if (!scope.current()) return;
+      }
+      submitted = body;
+      const run = await createExperiment(org.id, projectId, body, { signal: signal() });
+      if (!scope.current()) return;
+      if (kind === "launch")
+        void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
+      void navigate("/orgs/" + org.id + "/experiments/" + run.id, { replace: kind === "launch" });
+    } catch (failure) {
+      if (!scope.current()) return;
+      if (kind === "fake" && uncertain(failure)) {
+        if (submitted === null) {
           setCheck("unreached");
           return;
         }
-        // The experiment may exist: ask for it by the id we chose.
         setCheck("checking");
-        getExperiment(orgId, launch.current.id, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
-          .then((experiment) => {
-            mutation.reset();
-            setCheck(null);
-            onStarted(experiment);
-          })
-          .catch((reason: unknown) => {
-            // A 404 does not prove the first request will never land (it may still be on its way
-            // in the server); repeating with the same id is safe either way.
+        try {
+          const run = await getExperiment(org.id, submitted.id, { signal: signal() });
+          if (scope.current()) void navigate("/orgs/" + org.id + "/experiments/" + run.id);
+        } catch (reason) {
+          if (scope.current())
             setCheck(
               reason instanceof ApiError && reason.status === 404 ? "not_created" : "unconfirmed",
             );
-          });
-      },
-    });
-  };
-
-  const changed = () => {
-    if (launch.current.promptVersionId === null && check === null) return;
-    launch.current = { id: crypto.randomUUID(), promptVersionId: null };
-    setCheck(null);
+        }
+        return;
+      }
+      if (kind === "launch" && submitted !== null) {
+        if (uncertain(failure) || retry) setReplay(submitted);
+        else void replacePending(null);
+        void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
+        void cache.invalidateQueries({ queryKey: getListProviderKeysQueryKey(org.id) });
+      }
+      if (failure instanceof ApiError && (failure.status === 403 || failure.status === 404)) {
+        void cache.invalidateQueries({ queryKey: getGetOrganizationQueryKey(org.id) });
+      }
+      setError(failure);
+    } finally {
+      inFlight.current = false;
+      if (scope.current()) setBusy(false);
+    }
   };
 
   return {
-    run,
-    changed,
+    busy,
     check,
-    busy: mutation.isPending || check === "checking",
-    /** An answer from the server that refused the launch (shown by its code). */
-    error: noAnswer(mutation.error) ? null : mutation.error,
+    error,
+    quote,
+    pendingId,
+    recovered,
+    recoveredId,
+    canReplay: replay !== null && replay.id === pendingId,
+    checkAgain: () => void recovered.refetch(),
+    retry: () => {
+      if (replay !== null && replay.id === pendingId) void act("launch", replay);
+    },
+    dismiss: () => {
+      setReplay(null);
+      setQuote(null);
+      setError(null);
+      void replacePending(null);
+    },
+    changed: () => {
+      fakeId.current = null;
+      setCheck(null);
+      setError(null);
+      setQuote(null);
+    },
+    estimate: (input: RunInput) => void act("estimate", input),
+    launch: () => {
+      if (quote !== null && pendingId === null) void act("launch", quote.body);
+    },
+    fake: (input: RunInput) => void act("fake", input),
   };
 }

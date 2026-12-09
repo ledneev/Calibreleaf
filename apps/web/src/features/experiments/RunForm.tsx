@@ -1,24 +1,33 @@
 import { ApiError, type LimitsOut, type ModelOut, useGetLimits, useListModels } from "api-client";
 import { type SyntheticEvent, useState } from "react";
-import { useNavigate } from "react-router";
+import { Navigate } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
+import { useSessionData } from "@/shared/auth/use-session-data";
 import { textProblem } from "@/shared/lib/text-limit";
 import { useOrg } from "@/shared/org/org-context";
 import { Alert } from "@/shared/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDestructive,
+  AlertDialogFooter,
+  AlertDialogTrigger,
+} from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { SegmentedControl } from "@/shared/ui/segmented-control";
+import { Select } from "@/shared/ui/select";
 import { Spinner } from "@/shared/ui/spinner";
 import { Textarea } from "@/shared/ui/textarea";
+import { EstimatePanel } from "./EstimatePanel";
 import { templateVariables, utf8Bytes } from "./template";
 import { RUN_MESSAGES } from "./messages";
 import { useRun } from "./use-run";
 
-/** The form's starting output limit: a presentation default, never above the model's limit. */
 const DEFAULT_MAX_OUTPUT_TOKENS = 256;
-
 const INVALID_PROMPT: Record<string, string> = {
   too_large: RUN_MESSAGES.text_too_long,
   empty_template: RUN_MESSAGES.template_required,
@@ -27,14 +36,22 @@ const INVALID_PROMPT: Record<string, string> = {
 
 type Props = { projectId: string; datasetId: string; datasetName: string; columns: string[] };
 
-/**
- * Run a prompt over the rows of a dataset with one model (stage 2, one cell). Shown on the
- * dataset page through a slot from the router, so the features stay apart (ADR-0006).
- */
 export function RunForm(props: Props) {
+  const org = useOrg();
+  const user = useSessionData()?.user.id;
+  return (
+    <ScopedRunForm key={JSON.stringify([org.id, org.role, user, props.datasetId])} {...props} />
+  );
+}
+
+function ScopedRunForm(props: Props) {
+  const org = useOrg();
+  const launch = useRun(props.projectId, props.datasetId);
   const models = useListModels();
   const limits = useGetLimits();
-
+  if (launch.recoveredId !== null) {
+    return <Navigate to={"/orgs/" + org.id + "/experiments/" + launch.recoveredId} replace />;
+  }
   return (
     <Card className="flex flex-col gap-4 p-4">
       <div className="flex flex-col gap-1">
@@ -45,169 +62,210 @@ export function RunForm(props: Props) {
           Every row of this dataset is sent to the model with your prompt.
         </p>
       </div>
-      {models.data === undefined ? (
-        models.isPending ? (
-          <div
-            aria-busy="true"
-            className="flex items-center gap-2 text-label text-muted-foreground"
-          >
-            <Spinner />
-            <span>Loading models…</span>
-          </div>
-        ) : (
-          <Alert variant="destructive">
-            <span>{errorMessage(models.error)}</span>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                void models.refetch();
-              }}
-            >
-              Try again
-            </Button>
-          </Alert>
-        )
-      ) : models.data[0] === undefined ? (
-        <p className="text-muted-foreground">{RUN_MESSAGES.no_models}</p>
+      {launch.pendingId !== null && <RecoverRun run={launch} />}
+      {models.data?.[0] !== undefined ? (
+        <Form
+          {...props}
+          first={models.data[0]}
+          models={models.data}
+          limits={limits.data}
+          launch={launch}
+        />
+      ) : models.isPending ? (
+        <p aria-busy="true" className="flex items-center gap-2 text-label text-muted-foreground">
+          <Spinner />
+          Loading models…
+        </p>
+      ) : models.isError ? (
+        <Alert variant="destructive">
+          <span>{errorMessage(models.error)}</span>
+          <Button variant="secondary" size="sm" onClick={() => void models.refetch()}>
+            Try again
+          </Button>
+        </Alert>
       ) : (
-        <Form {...props} first={models.data[0]} models={models.data} limits={limits.data} />
+        <p className="text-muted-foreground">{RUN_MESSAGES.no_models}</p>
+      )}
+      {models.isRefetchError && models.data[0] && (
+        <Alert role="status">The model catalog may be out of date.</Alert>
       )}
     </Card>
   );
 }
 
 function Form({
-  projectId,
-  datasetId,
   datasetName,
   columns,
   first,
   models,
   limits,
-}: Props & { first: ModelOut; models: ModelOut[]; limits: LimitsOut | undefined }) {
-  const org = useOrg();
-  const navigate = useNavigate();
-  const launch = useRun(org.id, projectId, datasetId);
-  const [name, setName] = useState(`${datasetName} run`);
+  launch,
+}: Props & {
+  first: ModelOut;
+  models: ModelOut[];
+  limits: LimitsOut | undefined;
+  launch: ReturnType<typeof useRun>;
+}) {
+  const [name, setName] = useState(datasetName + " run");
   const [system, setSystem] = useState("");
   const [template, setTemplate] = useState("");
   const [modelKey, setModelKey] = useState(keyOf(first));
-  const model = models.find((m) => keyOf(m) === modelKey) ?? first;
   const [tokens, setTokens] = useState(
-    String(Math.min(DEFAULT_MAX_OUTPUT_TOKENS, model.max_output_tokens)),
+    String(Math.min(DEFAULT_MAX_OUTPUT_TOKENS, first.max_output_tokens)),
   );
-  const [problems, setProblems] = useState<
-    Partial<Record<"name" | "system" | "template" | "tokens", string>>
-  >({});
+  const [problems, setProblems] = useState<ReturnType<typeof check>>({});
+  const model = models.find((entry) => keyOf(entry) === modelKey);
+  const priced = model?.provider !== "fake";
+  const locked = launch.busy || launch.pendingId !== null;
+  const quote =
+    model &&
+    launch.quote?.body.model === model.model &&
+    launch.quote.body.provider === model.provider &&
+    launch.quote.body.max_output_tokens <= model.max_output_tokens
+      ? launch.quote.estimate
+      : undefined;
 
-  // Any change is another launch: a new id, a new prompt version (use-run.ts). While a Run is
-  // on its way, or its outcome is being checked, the form keeps what was sent: the fields are
-  // read-only, not disabled, so focus stays where it is (ADR-0006, "Busy controls").
-  const edit =
-    <T,>(set: (value: T) => void) =>
-    (value: T) => {
-      if (launch.busy) return;
-      set(value);
-      setProblems({});
-      launch.changed();
-    };
+  const edit = (set: (value: string) => void, value: string) => {
+    if (locked) return;
+    set(value);
+    setProblems({});
+    launch.changed();
+  };
 
-  const submit = (event: SyntheticEvent) => {
+  const chooseModel = (key: string) => {
+    const next = models.find((entry) => keyOf(entry) === key);
+    if (!locked && next) {
+      edit(setModelKey, key);
+      if (Number(tokens) > next.max_output_tokens) setTokens(String(next.max_output_tokens));
+    }
+  };
+
+  const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (launch.busy) return;
-    const found = check({ name, system, template, tokens, model, columns, limits });
-    setProblems(found);
-    if (Object.keys(found).length > 0) return;
-    launch.run(
-      {
-        name: name.normalize("NFC").trim(),
-        system,
-        userTemplate: template,
-        provider: model.provider,
-        model: model.model,
-        maxOutputTokens: Number(tokens),
-      },
-      (experiment) => {
-        void navigate(`/orgs/${org.id}/experiments/${experiment.id}`);
-      },
-    );
+    if (locked || !model) return;
+    const issues = check({ name, system, template, tokens, model, columns, limits });
+    setProblems(issues);
+    if (Object.keys(issues).length > 0) return;
+    const input = {
+      name: name.normalize("NFC").trim(),
+      system,
+      userTemplate: template,
+      provider: model.provider,
+      model: model.model,
+      maxOutputTokens: Number(tokens),
+    };
+    if (priced) launch.estimate(input);
+    else launch.fake(input);
   };
 
   const serverField = fieldOfServerError(launch.error);
-  const hintColumns = columns.length > 0 ? columns.map((c) => `{{${c}}}`).join(", ") : "none";
-  return (
-    <form
-      noValidate
-      aria-labelledby="run-heading"
-      onSubmit={submit}
-      className="flex flex-col gap-4"
+  const availabilityError =
+    launch.error instanceof ApiError &&
+    ["budget_insufficient", "provider_key_unavailable"].includes(launch.error.code);
+  const hintColumns =
+    columns.length > 0 ? columns.map((column) => "{{" + column + "}}").join(", ") : "none";
+  const systemField = (
+    <Field
+      label="System message (optional)"
+      hint="Sent as is, before the prompt."
+      error={problems.system}
     >
-      <div aria-busy={launch.busy || undefined} className="flex min-w-0 flex-col gap-4">
+      {(c) => (
+        <Textarea
+          {...c}
+          readOnly={locked}
+          rows={2}
+          value={system}
+          onChange={(e) => {
+            edit(setSystem, e.target.value);
+          }}
+        />
+      )}
+    </Field>
+  );
+
+  return (
+    <div className={priced ? "grid items-start gap-4 xl:grid-cols-2" : ""}>
+      <form
+        noValidate
+        aria-labelledby="run-heading"
+        onSubmit={submit}
+        className="flex w-full min-w-0 max-w-220 flex-col gap-4"
+      >
         <Field label="Name" error={problems.name}>
           {(c) => (
             <Input
-              readOnly={launch.busy}
+              {...c}
+              readOnly={locked}
               value={name}
               onChange={(e) => {
-                edit(setName)(e.target.value);
+                edit(setName, e.target.value);
               }}
-              {...c}
             />
           )}
         </Field>
-        <Field
-          label="System message (optional)"
-          hint="Sent as is, before the prompt."
-          error={problems.system}
-        >
-          {(c) => (
-            <Textarea
-              readOnly={launch.busy}
-              rows={2}
-              value={system}
-              onChange={(e) => {
-                edit(setSystem)(e.target.value);
-              }}
-              {...c}
-            />
-          )}
-        </Field>
+        {!priced && systemField}
         <Field
           label="Prompt"
-          hint={`Write {{column}} for a value of the row. Columns: ${hintColumns}.`}
+          hint={"Write {{column}} for a value of the row. Columns: " + hintColumns + "."}
           error={
             problems.template ?? (serverField?.field === "template" ? serverField.text : undefined)
           }
         >
           {(c) => (
             <Textarea
-              readOnly={launch.busy}
+              {...c}
+              readOnly={locked}
               rows={4}
               value={template}
               onChange={(e) => {
-                edit(setTemplate)(e.target.value);
+                edit(setTemplate, e.target.value);
               }}
-              {...c}
             />
           )}
         </Field>
-        <div className="flex flex-col gap-1.5">
-          {/* The group is named by its aria-label; this is the visible caption. */}
-          <span aria-hidden="true" className="text-label font-medium">
-            Model
-          </span>
-          <SegmentedControl
+        {models.length === 1 && first.provider === "fake" ? (
+          <div className="flex flex-col gap-1.5">
+            <span aria-hidden="true" className="text-label font-medium">
+              Model
+            </span>
+            <SegmentedControl
+              label="Model"
+              options={[{ value: keyOf(first), label: "fake / fake" }]}
+              value={modelKey}
+              onValueChange={chooseModel}
+              className="self-start"
+            />
+          </div>
+        ) : (
+          <Field
             label="Model"
-            options={models.map((m) => ({ value: keyOf(m), label: `${m.provider} / ${m.model}` }))}
-            value={modelKey}
-            onValueChange={edit(setModelKey)}
-            className="self-start"
-          />
-        </div>
+            error={model ? undefined : "This model is no longer available. Choose another model."}
+          >
+            {(c) => (
+              <Select
+                {...c}
+                value={modelKey}
+                disabled={locked}
+                onChange={(e) => {
+                  chooseModel(e.target.value);
+                }}
+              >
+                {!model && <option value={modelKey}>Unavailable model</option>}
+                {models.map((entry) => (
+                  <option key={keyOf(entry)} value={keyOf(entry)}>
+                    {entry.provider} / {entry.model}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
         <Field
           label="Max output tokens"
-          hint={`At most ${String(model.max_output_tokens)} for this model.`}
+          hint={
+            model ? "At most " + String(model.max_output_tokens) + " for this model." : undefined
+          }
           error={
             problems.tokens ?? (serverField?.field === "tokens" ? serverField.text : undefined)
           }
@@ -215,30 +273,103 @@ function Form({
         >
           {(c) => (
             <Input
-              readOnly={launch.busy}
+              {...c}
+              readOnly={locked}
               inputMode="numeric"
               value={tokens}
               onChange={(e) => {
-                edit(setTokens)(e.target.value);
+                edit(setTokens, e.target.value);
               }}
-              {...c}
             />
           )}
         </Field>
-      </div>
+        {priced && (
+          <details>
+            <summary className="min-h-11 w-fit cursor-pointer content-center text-primary-text lg:min-h-7">
+              Advanced settings
+            </summary>
+            {systemField}
+          </details>
+        )}
+        {launch.error !== null &&
+          serverField === null &&
+          !availabilityError &&
+          launch.pendingId === null && (
+            <Alert variant="destructive">{runErrorMessage(launch.error)}</Alert>
+          )}
+        {launch.check !== null && (
+          <Alert role="status" variant={launch.check === "checking" ? "info" : "destructive"}>
+            {RUN_MESSAGES[launch.check]}
+          </Alert>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="submit"
+            busy={launch.busy}
+            disabled={launch.pendingId !== null || !model}
+            variant={quote ? "secondary" : "primary"}
+          >
+            {priced ? (quote ? "Refresh estimate" : "Get estimate") : "Run"}
+          </Button>
+          {priced && (
+            <p className="text-label text-muted-foreground">
+              Saves this prompt version for the estimate.
+            </p>
+          )}
+        </div>
+      </form>
+      {priced && (
+        <EstimatePanel quote={quote} busy={locked} error={launch.error} onLaunch={launch.launch} />
+      )}
+    </div>
+  );
+}
 
-      {launch.error !== null && serverField === null && (
-        <Alert variant="destructive">{runErrorMessage(launch.error)}</Alert>
-      )}
-      {launch.check !== null && (
-        <Alert variant={launch.check === "checking" ? "info" : "destructive"} role="status">
-          {RUN_MESSAGES[launch.check]}
-        </Alert>
-      )}
-      <Button type="submit" busy={launch.busy} className="self-start">
-        Run
-      </Button>
-    </form>
+function RecoverRun({ run }: { run: ReturnType<typeof useRun> }) {
+  return (
+    <Alert role="status">
+      <strong>Checking a launch</strong>
+      <p>
+        {run.busy || run.recovered.isFetching
+          ? "Checking whether this run started…"
+          : "Run not confirmed yet. Check again before starting a new run."}
+      </p>
+      {run.error instanceof ApiError && run.error.status < 500 && <p>{errorMessage(run.error)}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="secondary"
+          busy={run.busy || run.recovered.isFetching}
+          onClick={run.checkAgain}
+        >
+          Check again
+        </Button>
+        {run.canReplay && (
+          <Button
+            variant="secondary"
+            busy={run.busy || run.recovered.isFetching}
+            onClick={run.retry}
+          >
+            Retry original launch
+          </Button>
+        )}
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button disabled={run.busy} variant="ghost">
+              Leave recovery…
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent
+            title="Leave run recovery?"
+            description="The run may already have started. Keep its link if you want to check it later."
+          >
+            <AlertDialogFooter>
+              <AlertDialogCancel />
+              <AlertDialogDestructive onClick={run.dismiss}>Leave recovery</AlertDialogDestructive>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    </Alert>
   );
 }
 
