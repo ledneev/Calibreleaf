@@ -1317,19 +1317,24 @@ async def test_retry_classification_survives_requeue(
 
 
 async def test_ddl_waits_for_uncommitted_financial_history(
-    demo: Demo, app_engine: AsyncEngine, alembic_config: Config, everyone: World
+    client: AsyncClient, app_engine: AsyncEngine, alembic_config: Config, everyone: World
 ) -> None:
     from worker_support import wait_for_blocker
 
+    await sign_in(client, "alice@example.com")
     user = str(everyone.alice)
     async with app_engine.connect() as observer, app_engine.begin() as holder, asyncio.timeout(15):
-        await holder.execute(SET_ORG, {"v": str(demo.org)})
+        await holder.execute(SET_ORG, {"v": str(everyone.org_a)})
         await holder.execute(text("SELECT set_config('app.user_id',:user,true)"), {"user": user})
+        assert await holder.scalar(text("SELECT count(*) FROM budget_pools")) == 0
+        await holder.execute(
+            text("INSERT INTO budget_pools(org_id) VALUES (:org)"), {"org": everyone.org_a}
+        )
         await holder.execute(
             text("""INSERT INTO budget_ledger(org_id,kind,amount_usd,actor_user_id,
                 pool_operation_id,pool_revision)
-            VALUES (:org,'pool_set',3,:user,:op,2)"""),
-            {"org": demo.org, "user": everyone.alice, "op": uuid.uuid4()},
+            VALUES (:org,'pool_set',3,:user,:op,1)"""),
+            {"org": everyone.org_a, "user": everyone.alice, "op": uuid.uuid4()},
         )
         attempt = asyncio.create_task(
             anyio.to_thread.run_sync(command.downgrade, alembic_config, "0011")
@@ -1338,7 +1343,7 @@ async def test_ddl_waits_for_uncommitted_financial_history(
         await holder.commit()
         with pytest.raises(IntegrityError, match="preserve_financial_history"):
             await attempt
-    assert (await demo.client.get(demo.budget_url)).json()["pool_revision"] == 2
+    assert (await client.get(f"/api/orgs/{everyone.org_a}/budget")).json()["pool_revision"] == 1
 
 
 async def test_terminal_receipt_validates_estimated_failure(demo: Demo) -> None:
@@ -1378,6 +1383,7 @@ async def test_replaced_key_ignores_blocked_get_rejection(
     demo: Demo, app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from benchpress_api.providers.base import KeyCheck
+
     from worker_support import wait_for_blocker
 
     await demo.launch()
