@@ -803,7 +803,7 @@ async def test_worker_actual_requires_its_fence_and_economic_identity(demo: Demo
             "token": str(worker.job.token),
             "other": other,
         }
-        for change in ("amount", "result", "basis", "generation", "token", "org"):
+        for change in ("amount", "result", "basis", "generation", "token", "org", "duplicate"):
             async with conn.begin_nested() as sp:
                 await conn.execute(
                     text(
@@ -826,6 +826,9 @@ async def test_worker_actual_requires_its_fence_and_economic_identity(demo: Demo
                 if change == "org":
                     await conn.execute(SET_ORG, {"v": str(uuid.uuid4())})
                     assert (await conn.execute(text(sql), {**args, "change": change})).rowcount == 0
+                elif change == "duplicate":
+                    with pytest.raises(IntegrityError, match="uq_budget_actual"):
+                        await conn.execute(text(sql), {**args, "change": change})
                 else:
                     with pytest.raises(ProgrammingError, match="row-level security"):
                         await conn.execute(text(sql), {**args, "change": change})
@@ -1104,3 +1107,130 @@ async def test_estimate_uses_distinct_rate_and_budget_token_counts(
     # Eight input bytes, 128 limiter overhead and 16 output tokens at 200 tokens/min.
     assert preview.json()["estimated_seconds"] == 44
     assert [r[0] for r in await demo.ledger()] == ["pool_set"]
+
+
+async def test_priced_commit_probe_rejects_expired_lease(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await demo.launch()
+    w = await demo.take()
+    assert await w.initialize()
+    row = await w.candidate()
+    assert isinstance(row, Candidate)
+    original = w.probe
+
+    async def delayed_commit_ack() -> None:
+        await expire(demo, w.job.id)
+        await original()
+
+    monkeypatch.setattr(w, "probe", delayed_commit_ack)
+    with pytest.raises(LeaseLost):
+        await w.authorize(row, demo.runtime)
+    new = await demo.take()
+    await execute(new, asyncio.Event(), new.fake, demo.runtime)
+    assert demo.methods == ["GET"]
+    assert [r[3] for r in await demo.ledger() if r[0] == "actual"] == ["estimated"]
+
+
+async def test_storage_and_snapshot_survive_price_change(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    demo.settings.org_storage_quota_bytes = demo.settings.stored_output_max_bytes
+    await demo.launch()
+    original = demo.experiment
+    demo.body["id"] = str(uuid.uuid4())
+    denied = await demo.client.post(demo.url, json=demo.body, headers=demo.headers)
+    assert denied.json()["error"]["code"] == "storage_quota_exceeded"
+    old = models_catalog.load_price_snapshot()
+    model = old.models[0].model_copy(
+        update={
+            "prices": Prices.model_validate(
+                {"input_usd_per_token": "0.001", "output_usd_per_token": "0.001"}
+            )
+        }
+    )
+    monkeypatch.setattr(
+        models_catalog,
+        "load_price_snapshot",
+        lambda: old.model_copy(update={"version": 2, "models": (model,)}),
+    )
+    worker = await demo.take()
+    await execute(worker, asyncio.Event(), worker.fake, demo.runtime)
+    row = (await demo.client.get(original + "/results")).json()["items"][0]
+    assert row["price_table_version"] == 1 and Decimal(row["nominal_cost_usd"]) == Decimal(
+        "0.000001725"
+    )
+    demo.settings.org_storage_quota_bytes += len(row["output_text"].encode())
+    await demo.launch()
+    assert len([r for r in await demo.ledger() if r[1] == "original"]) == 2
+
+
+@pytest.mark.parametrize("cause", ["revoked", "demoted", "reauth"])
+async def test_budget_rechecks_access_after_org_lock(
+    demo: Demo, app_engine: AsyncEngine, everyone: World, cause: str
+) -> None:
+    from worker_support import wait_for_blocker
+
+    owner = await sign_in(demo.client, "alice@example.com")
+    before = await demo.ledger()
+    async with app_engine.connect() as observer, app_engine.begin() as holder, asyncio.timeout(12):
+        await lock_org(holder, demo.org)
+        request = asyncio.create_task(
+            demo.client.put(
+                demo.budget_url,
+                headers=owner,
+                json={"amount_usd": "3", "operation_id": str(uuid.uuid4())},
+            )
+        )
+        await wait_for_blocker(observer, holder)
+        await holder.execute(SET_ORG, {"v": str(demo.org)})
+        if cause == "demoted":
+            await holder.execute(
+                text("UPDATE memberships SET role='member' WHERE org_id=:org AND user_id=:user"),
+                {"org": demo.org, "user": everyone.alice},
+            )
+        elif cause == "revoked":
+            await holder.execute(
+                text("UPDATE sessions SET revoked_at=clock_timestamp() WHERE user_id=:user"),
+                {"user": everyone.alice},
+            )
+        else:
+            await holder.execute(
+                text(
+                    "UPDATE sessions SET reauthenticated_at=clock_timestamp()-interval '2 hours' WHERE user_id=:user"
+                ),
+                {"user": everyone.alice},
+            )
+        await holder.commit()
+        response = await request
+    assert (
+        response.json()["error"]["code"]
+        == {
+            "demoted": "forbidden",
+            "revoked": "not_authenticated",
+            "reauth": "reauthentication_required",
+        }[cause]
+    )
+    assert await demo.ledger() == before
+
+
+async def test_budget_roles_csrf_and_first_concurrent_set(
+    demo: Demo, everyone: World, other_client: AsyncClient
+) -> None:
+    owner = await sign_in(other_client, "bob@example.com")
+    body = {"operation_id": str(uuid.uuid4()), "amount_usd": "7.125"}
+    assert (await other_client.get(demo.budget_url)).status_code == 404
+    assert (await other_client.put(demo.budget_url, headers=owner, json=body)).status_code == 404
+    assert (
+        await demo.client.put(demo.budget_url, headers=demo.headers, json=body)
+    ).status_code == 403
+    target = f"/api/orgs/{everyone.org_b}/budget"
+    assert (await other_client.put(target, json=body)).json()["error"]["code"] == "csrf_invalid"
+    a, b = await asyncio.gather(
+        *(other_client.put(target, headers=owner, json=body) for _ in range(2))
+    )
+    assert a.status_code == b.status_code == 200 and a.json() == b.json()
+    assert a.json()["operation_revision"] == 1
+    assert (
+        await other_client.put(target, headers=owner, json={**body, "amount_usd": "7"})
+    ).status_code == 409
