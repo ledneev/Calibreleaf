@@ -77,6 +77,6 @@ async def set_budget(
 ) -> PoolUpdated:
     ctx = await lock_writer(db, request, current, ctx, Role.ADMIN)
     await budget.lock_pool(db, ctx.org_id, create=True)
-    await check_session(db, request, current, recent=True)
     revision, result = await budget.set_pool(db, ctx, body.operation_id, Decimal(body.amount_usd))
+    await check_session(db, request, current, recent=True)
     return PoolUpdated(operation_revision=revision, summary=result)

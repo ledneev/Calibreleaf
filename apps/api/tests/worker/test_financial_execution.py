@@ -1197,7 +1197,8 @@ async def test_budget_rechecks_access_after_org_lock(
         else:
             await holder.execute(
                 text(
-                    "UPDATE sessions SET reauthenticated_at=clock_timestamp()-interval '2 hours' WHERE user_id=:user"
+                    "UPDATE sessions SET reauthenticated_at=clock_timestamp()-interval '2 hours' "
+                    "WHERE user_id=:user"
                 ),
                 {"user": everyone.alice},
             )
@@ -1234,3 +1235,93 @@ async def test_budget_roles_csrf_and_first_concurrent_set(
     assert (
         await other_client.put(target, headers=owner, json={**body, "amount_usd": "7"})
     ).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("http_status", "approved", "expected"),
+    [
+        (498, False, "unknown"),
+        (503, False, "unknown"),
+        (498, True, "pending"),
+        (503, True, "pending"),
+        (429, False, "failed"),
+        (429, True, "pending"),
+        (401, False, "failed"),
+    ],
+)
+async def test_retry_classification_survives_requeue(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch, http_status: int, approved: bool, expected: str
+) -> None:
+    snapshot = models_catalog.load_price_snapshot()
+    model = snapshot.models[0].model_copy(
+        update={"confirmed_free_refusals": (http_status,) if approved else ()}
+    )
+    monkeypatch.setattr(
+        models_catalog,
+        "load_price_snapshot",
+        lambda: snapshot.model_copy(update={"models": (model,)}),
+    )
+    await demo.launch()
+    w = await demo.take()
+    assert await w.initialize()
+    send = await next_send(demo, w)
+    demo.reply.append(httpx2.Response(http_status))
+    await deliver(demo, w, send)
+    row = (await demo.client.get(demo.experiment + "/results")).json()["items"][0]
+    assert (row["status"], row["attempts"], row["cost_basis"]) == (
+        expected,
+        1,
+        "zero" if approved else "estimated",
+    )
+    if expected == "pending":
+        await w.requeue()
+        new = await demo.take()
+        assert await new.initialize()
+        async with demo.worker.begin() as conn:
+            await conn.execute(SET_ORG, {"v": str(demo.org)})
+            retry = (
+                await conn.execute(
+                    text(
+                        "SELECT next_attempt_at, network_retries, refusal_retries, wait_seconds FROM results WHERE id=:id"
+                    ),
+                    {"id": send.row.id},
+                )
+            ).one()
+            assert (
+                retry.next_attempt_at
+                and retry.network_retries + retry.refusal_retries == 1
+                and retry.wait_seconds == 1
+            )
+            await conn.execute(
+                text("UPDATE results SET next_attempt_at=clock_timestamp() WHERE id=:id"),
+                {"id": send.row.id},
+            )
+        await execute(new, asyncio.Event(), new.fake, demo.runtime)
+        assert demo.methods == ["GET", "POST", "POST"]
+    else:
+        assert demo.methods == ["GET", "POST"]
+    assert sum(r[0] == "release" for r in await demo.ledger()) == 1
+
+
+async def test_ddl_waits_for_uncommitted_financial_history(
+    demo: Demo, app_engine: AsyncEngine, alembic_config: Config, everyone: World
+) -> None:
+    from worker_support import wait_for_blocker
+
+    _, user = str(demo.org), str(everyone.alice)
+    async with app_engine.connect() as observer, app_engine.begin() as holder, asyncio.timeout(15):
+        await holder.execute(SET_ORG, {"v": str(demo.org)})
+        await holder.execute(text("SELECT set_config('app.user_id',:user,true)"), {"user": user})
+        await holder.execute(
+            text("""INSERT INTO budget_ledger(org_id,kind,amount_usd,actor_user_id,pool_operation_id,pool_revision)
+            VALUES (:org,'pool_set',3,:user,:op,2)"""),
+            {"org": demo.org, "user": everyone.alice, "op": uuid.uuid4()},
+        )
+        attempt = asyncio.create_task(
+            anyio.to_thread.run_sync(command.downgrade, alembic_config, "0011")
+        )
+        await wait_for_blocker(observer, holder)
+        await holder.commit()
+        with pytest.raises(IntegrityError, match="preserve_financial_history"):
+            await attempt
+    assert (await demo.client.get(demo.budget_url)).json()["pool_revision"] == 2

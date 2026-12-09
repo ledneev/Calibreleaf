@@ -299,6 +299,19 @@ class FinancialExecution(Execution):
         async with self._transaction() as (conn, target, now):
             if not target:
                 return False
+            if target.status == "cancelling":
+                await self._finish_cancel(conn, target, now)
+                return False
+            current = (
+                await conn.execute(
+                    select(ProviderKey.id, ProviderKey.revision).where(
+                        ProviderKey.org_id == self.job.org_id, ProviderKey.provider == "groq"
+                    )
+                )
+            ).one_or_none()
+            if current != (send.key.id, send.key.revision):
+                # Admission will read the current revision before authorizing another request.
+                return True
             if check.outcome in ("valid", "rejected"):
                 await self.key_effect(
                     conn, send.key, "valid" if check.outcome == "valid" else "invalid", now
