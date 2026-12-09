@@ -492,7 +492,7 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     await estimate(member, datasetPath, "OVERRUN");
     await launch(member);
     await expect(member.getByText("The result exceeded the reserved estimate.")).toBeVisible();
-    await owner.reload();
+    await owner.goto(pageRoot + "/budget");
     await expect(owner.getByRole("heading", { name: "Budget deficit" })).toBeVisible();
     expect((await budget(owner, org)).available_usd).toMatch(/^-/);
     await savePool(owner, "1.1", password);
