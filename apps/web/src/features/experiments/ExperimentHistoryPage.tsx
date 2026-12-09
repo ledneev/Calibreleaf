@@ -131,13 +131,7 @@ function ExperimentHistory({ projectId }: { projectId: string }) {
         </h1>
       </div>
       <ProjectSections orgId={orgId} projectId={projectId} />
-      <HistoryFilters
-        key={params.q}
-        orgId={orgId}
-        projectId={projectId}
-        filters={filters}
-        change={change}
-      />
+      <HistoryFilters orgId={orgId} projectId={projectId} filters={filters} change={change} />
       {error !== null && (
         <Alert variant="destructive">
           <span>
@@ -182,6 +176,7 @@ function ExperimentHistory({ projectId }: { projectId: string }) {
               variant="secondary"
               onClick={() => {
                 change({});
+                heading.current?.focus();
               }}
             >
               Clear filters
@@ -200,7 +195,7 @@ function ExperimentHistory({ projectId }: { projectId: string }) {
             <nav aria-label="Experiment pages" className="flex flex-wrap gap-2">
               {(["prev", "next"] as const).map((direction) => {
                 const cursor =
-                  direction === "prev" ? history.data?.prev_cursor : history.data?.next_cursor;
+                  direction === "prev" ? history.data.prev_cursor : history.data.next_cursor;
                 return (
                   <Button
                     key={direction}
@@ -238,8 +233,12 @@ function HistoryFilters({
 }) {
   const datasets = useListDatasets(orgId, projectId);
   const limits = useGetLimits();
-  const [draft, setDraft] = useState(filters.q ?? "");
-  const [problem, setProblem] = useState(false);
+  const committed = filters.q ?? "";
+  const [edit, setEdit] = useState<{ base: string; value: string; invalid: boolean }>();
+  const currentEdit = edit?.base === committed ? edit : undefined;
+  const draft = currentEdit?.value ?? committed;
+  const problem = currentEdit?.invalid ?? false;
+  const options = lostAccess(datasets.error) ? undefined : datasets.data;
   return (
     <form
       aria-label="Experiment filters"
@@ -249,8 +248,12 @@ function HistoryFilters({
         const q = normalizedText(draft);
         const invalid =
           textProblem(q, limits.data?.names.project_name, { required: false }) !== null;
-        setProblem(invalid);
-        if (!invalid) change({ ...filters, q: q || undefined });
+        if (invalid) {
+          setEdit({ base: committed, value: draft, invalid });
+        } else {
+          setEdit(undefined);
+          change({ ...filters, q: q || undefined });
+        }
       }}
     >
       <div className="flex min-w-0 grow items-end gap-2 sm:grow-0">
@@ -262,8 +265,7 @@ function HistoryFilters({
             aria-invalid={problem || undefined}
             aria-describedby={problem ? "history-search-problem" : undefined}
             onChange={(event) => {
-              setDraft(event.currentTarget.value);
-              setProblem(false);
+              setEdit({ base: committed, value: event.currentTarget.value, invalid: false });
             }}
           />
         </label>
@@ -296,22 +298,43 @@ function HistoryFilters({
         <Label htmlFor="history-dataset">Dataset</Label>
         <Select
           id="history-dataset"
+          disabled={options === undefined && !filters.dataset_id}
           value={filters.dataset_id ?? ""}
           onChange={(event) => {
             change({ ...filters, dataset_id: event.currentTarget.value || undefined });
           }}
         >
           <option value="">All datasets</option>
-          {filters.dataset_id && !datasets.data?.some(({ id }) => id === filters.dataset_id) && (
+          {filters.dataset_id && !options?.some(({ id }) => id === filters.dataset_id) && (
             <option value={filters.dataset_id}>Selected dataset</option>
           )}
-          {datasets.data?.map(({ id, name }) => (
+          {options?.map(({ id, name }) => (
             <option key={id} value={id}>
               {name}
             </option>
           ))}
         </Select>
       </div>
+      {datasets.isPending && (
+        <p role="status" className="text-label">
+          Loading datasets?
+        </p>
+      )}
+      {datasets.error !== null && (
+        <Alert variant="destructive" className="w-full">
+          <span>{errorMessage(datasets.error)}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              void datasets.refetch();
+            }}
+          >
+            Retry datasets
+          </Button>
+        </Alert>
+      )}
       {problem && (
         <p id="history-search-problem" className="w-full text-label text-destructive">
           Search text is too long.

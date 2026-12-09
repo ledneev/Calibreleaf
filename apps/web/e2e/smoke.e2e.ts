@@ -301,8 +301,10 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
       .getByRole("navigation", { name: "Project sections" })
       .getByRole("link", { name: "Experiments" })
       .click();
-    await owner.getByRole("searchbox", { name: "Search by name" }).fill("Completed run");
-    await owner.getByRole("button", { name: "Search", exact: true }).click();
+    const nameSearch = owner.getByRole("searchbox", { name: "Search by name" });
+    await nameSearch.fill("Completed run");
+    await nameSearch.press("Enter");
+    await expect(nameSearch).toBeFocused();
     const found = owner.getByRole("link", { name: "Completed run", exact: true });
     await expect(found).toBeVisible();
     await owner.reload();

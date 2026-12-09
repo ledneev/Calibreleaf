@@ -98,6 +98,7 @@ it("keeps the filters in the URL, clears cursors on filter change and formats ex
   await waitFor(() => {
     expect(router.state.location.search).toContain("q=First");
   });
+  expect(screen.getByRole("searchbox", { name: "Search by name" })).toHaveFocus();
 });
 
 it("hides previous project data during a context switch and on access loss during refresh", async () => {
@@ -131,4 +132,24 @@ it("hides previous project data during a context switch and on access loss durin
   });
   expect(await screen.findByRole("heading", { name: "Not found" })).toBeVisible();
   expect(screen.queryByRole("link", { name: row.name })).not.toBeInTheDocument();
+});
+
+it("keeps history visible and lets the user retry failed dataset options", async () => {
+  projectMocks(() => response([row]));
+  let failed = true;
+  server.use(
+    http.get(`/api/orgs/${org}/projects/${project}/datasets`, () =>
+      failed
+        ? new HttpResponse(null, { status: 500 })
+        : HttpResponse.json([{ id: dataset, name: "Tickets" }]),
+    ),
+  );
+  renderRoutes(path, routes);
+  await screen.findByRole("link", { name: row.name });
+  const retry = await screen.findByRole("button", { name: "Retry datasets" });
+  expect(screen.getByLabelText("Dataset")).toBeDisabled();
+  failed = false;
+  await userEvent.click(retry);
+  expect(await screen.findByRole("option", { name: "Tickets" })).toBeVisible();
+  expect(screen.getByLabelText("Dataset")).toBeEnabled();
 });
