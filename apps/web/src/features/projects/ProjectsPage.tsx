@@ -297,10 +297,7 @@ function ProjectsTable({
         {state.data.map((project) => (
           <TableRow key={project.id}>
             <TableCell className={cn("font-medium", MAIN_CELL)}>
-              <Link
-                to={project.id}
-                className="text-primary-text underline-offset-2 hover:underline"
-              >
+              <Link to={project.id} className="text-primary-text underline underline-offset-2">
                 {project.name}
               </Link>
               <TableMeta
@@ -317,33 +314,40 @@ function ProjectsTable({
               {created.format(new Date(project.created_at))}
             </TableCell>
             <TableCell className="text-right">
-              {canModifyProject(role, project.created_by, me) && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild {...blockOpeningWhile(menusBlocked)}>
-                    <Button variant="ghost" size="sm" aria-label={`Actions for ${project.name}`}>
-                      Actions ▾
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        onEdit(project);
-                      }}
-                    >
-                      Edit…
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      destructive
-                      onSelect={() => {
-                        onDelete(project);
-                      }}
-                    >
-                      Delete project…
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
+              <div className="flex flex-wrap justify-end gap-1">
+                <Button asChild size="sm" variant="secondary">
+                  <Link to={project.id} aria-label={"Open " + project.name}>
+                    Open
+                  </Link>
+                </Button>
+                {canModifyProject(role, project.created_by, me) && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild {...blockOpeningWhile(menusBlocked)}>
+                      <Button variant="ghost" size="sm" aria-label={`Actions for ${project.name}`}>
+                        Actions ▾
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          onEdit(project);
+                        }}
+                      >
+                        Edit…
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        destructive
+                        onSelect={() => {
+                          onDelete(project);
+                        }}
+                      >
+                        Delete project…
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
             </TableCell>
           </TableRow>
         ))}

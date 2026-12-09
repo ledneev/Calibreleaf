@@ -153,7 +153,7 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
     const create = owner.getByRole("dialog", { name: "New project" });
     await create.getByLabel("Name").fill(projectName);
     await create.getByRole("button", { name: "Create project" }).click();
-    await owner.getByRole("link", { name: projectName }).click();
+    await owner.getByRole("link", { name: "Open " + projectName, exact: true }).click();
     await expect(owner.getByRole("heading", { name: projectName, level: 1 })).toBeVisible();
 
     await owner.getByRole("button", { name: "Upload dataset…" }).click();
@@ -170,7 +170,7 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
 
     const row = owner.getByRole("row").filter({ hasText: datasetName });
     await expect(row.getByRole("cell", { name: "3", exact: true }).first()).toBeVisible();
-    await row.getByRole("link", { name: datasetName }).click();
+    await row.getByRole("link", { name: "Open " + datasetName, exact: true }).click();
     await expect(owner.getByRole("heading", { name: datasetName, level: 1 })).toBeVisible();
     for (const { question } of ROWS) {
       await expect(owner.getByRole("cell", { name: question, exact: true })).toBeVisible();
@@ -189,7 +189,7 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
       [
         `${orgUrl}/projects`,
         "Projects",
-        () => expect(owner.getByRole("link", { name: projectName })).toBeVisible(),
+        () => expect(owner.getByRole("link", { name: projectName, exact: true })).toBeVisible(),
       ],
       [
         `${orgUrl}/members`,
@@ -200,7 +200,7 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
       [
         projectUrl,
         "the project",
-        () => expect(owner.getByRole("link", { name: datasetName })).toBeVisible(),
+        () => expect(owner.getByRole("link", { name: datasetName, exact: true })).toBeVisible(),
       ],
       [
         datasetUrl,

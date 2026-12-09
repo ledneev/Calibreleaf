@@ -20,6 +20,9 @@ async function enterKey(page: Page, action: "Add Groq key" | "Replace", value: s
   await page.getByRole("button", { name: action, exact: true }).click();
   const field = page.getByLabel("Groq API key");
   await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("type", "text");
+  await expect(field).toHaveAttribute("autocomplete", "off");
+  await expect(field).toHaveCSS("-webkit-text-security", "disc");
   await field.fill(value);
   await page.getByRole("button", { name: "Save key" }).click();
 }
