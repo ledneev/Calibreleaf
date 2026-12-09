@@ -628,12 +628,17 @@ async def test_project_history_keyset_filters_and_access(
     expected.sort(reverse=True)
 
     reads: list[str] = []
+    saw_history_select, removed_member = asyncio.Event(), asyncio.Event()
+    pause_history = False
     execute = AsyncSession.execute
 
     async def observe(self: AsyncSession, statement: Any, *args: Any, **kwargs: Any) -> Any:
         sql = str(statement)
         if "FROM experiments" in sql or "budget_ledger" in sql or "FROM results" in sql:
             reads.append(sql)
+            if pause_history and "FROM experiments" in sql:
+                saw_history_select.set()
+                await removed_member.wait()
         return await execute(self, statement, *args, **kwargs)
 
     monkeypatch.setattr(AsyncSession, "execute", observe)
@@ -641,6 +646,10 @@ async def test_project_history_keyset_filters_and_access(
     assert first.status_code == 200, first.text
     assert len(reads) == 1
     assert first.headers["cache-control"] == "no-store"
+    reads.clear()
+    wide = await other_client.get(setup.experiments_url, params={"limit": 3})
+    assert wide.status_code == 200 and [x["id"] for x in wide.json()["items"]] == expected
+    assert len(reads) == 1
     page = first.json()
     assert page["prev_cursor"] is None
     ids: list[str] = []
@@ -714,10 +723,22 @@ async def test_project_history_keyset_filters_and_access(
         "items"
     ] == []
 
-    removed = await client.delete(
-        f"/api/orgs/{everyone.org_a}/members/{everyone.carol}", headers=owner
-    )
-    assert removed.status_code == 204, removed.text
+    pause_history = True
+    in_flight = asyncio.create_task(other_client.get(setup.experiments_url))
+    try:
+        async with asyncio.timeout(10):
+            await saw_history_select.wait()
+            removed = await client.delete(
+                f"/api/orgs/{everyone.org_a}/members/{everyone.carol}", headers=owner
+            )
+            assert removed.status_code == 204, removed.text
+            removed_member.set()
+            assert (await in_flight).status_code == 404
+    finally:
+        if not in_flight.done():
+            in_flight.cancel()
+            await asyncio.gather(in_flight, return_exceptions=True)
+    pause_history = False
     assert (await other_client.get(setup.experiments_url)).status_code == 404
     after = await client.get(setup.experiments_url)
     assert after.status_code == 200 and "carol@example.com" not in after.text

@@ -8,6 +8,7 @@ from decimal import Decimal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from benchpress_api.errors import NotFound
 from benchpress_api.tenancy import OrgContext
 
 
@@ -86,16 +87,20 @@ async def list_page(
 
     rows = await db.execute(
         text(f"""
-        WITH candidates AS MATERIALIZED (
+        WITH viewer AS MATERIALIZED (
+            SELECT EXISTS (
+                SELECT FROM memberships WHERE org_id = :org AND user_id = :user
+            ) AS can_read
+        ), candidates AS MATERIALIZED (
             SELECT e.id, e.org_id, e.project_id, e.dataset_id, e.name, e.status,
                    e.created_at, e.created_by
             FROM experiments e
-            WHERE {scope} {boundary}
+            WHERE (SELECT can_read FROM viewer) AND {scope} {boundary}
             ORDER BY e.created_at {direction}, e.id {direction}
             LIMIT :lookahead
         ), page AS MATERIALIZED (
             SELECT * FROM candidates ORDER BY created_at {direction}, id {direction} LIMIT :limit
-        )
+        ), entries AS (
         SELECT e.id, e.name, e.status, e.created_at, e.dataset_id, d.name AS dataset_name,
                e.created_by, u.email AS author_email, c.provider, c.model,
                d.row_count AS total_rows, r.resolved_rows, r.result_rows, r.unavailable_rows,
@@ -134,8 +139,18 @@ async def list_page(
             FROM budget_ledger
             WHERE org_id = :org AND reservation_id = c.reservation_id AND cell_id = c.id
         ) a
-        ORDER BY e.created_at DESC, e.id DESC
+        )
+        SELECT viewer.can_read, entries.*
+        FROM viewer LEFT JOIN entries ON viewer.can_read
+        ORDER BY entries.created_at DESC, entries.id DESC
         """),
         params,
     )
-    return [HistoryRow(**dict(row)) for row in rows.mappings()]
+    page: list[HistoryRow] = []
+    for row in rows.mappings():
+        fields = dict(row)
+        if not fields.pop("can_read"):
+            raise NotFound
+        if fields["id"] is not None:
+            page.append(HistoryRow(**fields))
+    return page
