@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { getListModelsQueryKey } from "api-client";
 import type {
   DatasetOut,
   EstimateOut,
@@ -479,5 +480,27 @@ test("a pending URL uses the original run even when the deployment catalog is em
   await waitFor(() => {
     expect(address()).toBe(`/orgs/${ORG_ID}/experiments/${original.id}`);
   });
+  expect(launches).toHaveLength(0);
+});
+
+test("an empty catalog retires a quote without silently replacing the visible prompt", async () => {
+  pricedEndpoints();
+  const { queryClient, launches } = setup({ models: [GROQ] });
+  await requestEstimate();
+  expect(await screen.findByRole("button", { name: "Run experiment" })).toBeVisible();
+  expect(screen.getByText("Estimate ready. Review the reserve before launching.")).toHaveAttribute(
+    "role",
+    "status",
+  );
+
+  act(() => {
+    queryClient.setQueryData(getListModelsQueryKey(), []);
+  });
+  expect(screen.queryByRole("button", { name: "Run experiment" })).not.toBeInTheDocument();
+  act(() => {
+    queryClient.setQueryData(getListModelsQueryKey(), [GROQ]);
+  });
+  expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveValue("{{question}}");
+  expect(screen.queryByRole("button", { name: "Run experiment" })).not.toBeInTheDocument();
   expect(launches).toHaveLength(0);
 });

@@ -238,6 +238,41 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     await screenshotMatrix(owner, "budget", info);
   });
 
+  await test.step("a new login in a second tab cannot replay a held write under the new cookie", async () => {
+    const before = await budget(owner, org);
+    const newTab = await owner.context().newPage();
+    let writes = 0;
+    const intercept = "**" + apiRoot + "/budget";
+    await owner.route(intercept, async (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      writes += 1;
+      if (writes !== 1) return route.continue();
+      // An already-signed-in tab routes away from the sign-in page. Use its real login API.
+      const login = await newTab.request.post("/api/auth/login", {
+        headers: { origin: new URL(owner.url()).origin },
+        data: { email: env("E2E_OWNER_EMAIL"), password },
+      });
+      expect(login.status()).toBe(200);
+      const cookie = (await owner.context().cookies(owner.url()))
+        .map(({ name, value }) => name + "=" + value)
+        .join("; ");
+      // eslint-disable-next-line no-restricted-syntax -- Delay delivery and keep the original CSRF header.
+      const response = await route.fetch({ headers: { ...route.request().headers(), cookie } });
+      expect(response.status()).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { code: "csrf_invalid" } });
+      await route.fulfill({ response });
+    });
+    await owner.getByRole("button", { name: "Change budget pool" }).click();
+    await owner.getByLabel("Total pool in USD").fill("3");
+    await owner.getByRole("button", { name: "Save budget" }).click();
+    await expect(owner.getByRole("dialog", { name: "Change budget pool" })).toHaveCount(0);
+    expect(writes).toBe(1);
+    expect(await budget(owner, org)).toEqual(before);
+    await owner.unroute(intercept);
+    await newTab.close();
+    await owner.reload();
+  });
+
   const projectResponse = await unsafe(member, apiRoot + "/projects", "POST", {
     name: "Answer quality",
   });
@@ -285,6 +320,15 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     await expect(member.getByText("Insufficient organization budget")).toBeVisible();
     await expect(member.getByLabel("Prompt", { exact: true })).toHaveValue("BLOCKED {{question}}");
     expect(calls("BLOCKED")).toBe(0);
+    await member.setViewportSize({ width: 320, height: 900 });
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320,
+    );
+    await member.screenshot({
+      path: info.outputPath("budget-denied-320-light.png"),
+      fullPage: true,
+    });
+    await member.setViewportSize({ width: 1440, height: 900 });
     expect(Number((await budget(member, org)).open_reserved_usd)).toBe(0);
     await savePool(owner, "1", password);
   });
@@ -358,6 +402,9 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
   await test.step("unknown outcome shows estimated cost and unavailable usage", async () => {
     await estimate(member, datasetPath, "UNKNOWN");
     await launch(member);
+    await expect.poll(() => calls("UNKNOWN")).toBe(2);
+    expect(Number((await budget(member, org)).pending_estimated_usd)).toBeGreaterThan(0);
+    control("release-UNKNOWN");
     await expect(member.getByText("Completed with errors", { exact: true })).toBeVisible();
     await member.getByRole("button", { name: "Details for row 1" }).click();
     const dialog = member.getByRole("dialog", { name: "Row 1" });
@@ -372,12 +419,27 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
   });
 
   await test.step("Stop protects prior results; the author or admin may stop", async () => {
-    await estimate(member, datasetPath, "STOP");
+    const prepared = await unsafe(
+      member,
+      apiRoot + "/projects/" + project.id + "/datasets",
+      "POST",
+      {
+        name: "Stop fixture",
+        items: [{ question: "first" }, { question: "second" }, { question: "third" }],
+      },
+    );
+    expect(prepared.status()).toBe(201);
+    const stopDataset = (await prepared.json()) as { id: string };
+    await estimate(
+      member,
+      pageRoot + "/projects/" + project.id + "/datasets/" + stopDataset.id,
+      "STOP",
+    );
     await launch(member);
     await expect.poll(() => calls("STOP")).toBe(2);
     const runUrl = member.url();
     await other.goto(runUrl);
-    await expect(other.getByText("1 of 2 rows finished")).toBeVisible();
+    await expect(other.getByText("1 of 3 rows finished")).toBeVisible();
     await expect(other.getByRole("button", { name: "Stop run…" })).toHaveCount(0);
     const denied = await unsafe(other, "/api" + new URL(runUrl).pathname + "/cancel", "POST", {});
     expect(denied.status()).toBe(403);
@@ -391,6 +453,11 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     control("release-STOP");
     await expect(admin.getByText("Cancelled", { exact: true }).first()).toBeVisible();
     await expect(admin.getByText("Synthetic answer", { exact: true }).first()).toBeVisible();
+    const stopped = (await (
+      await admin.request.get("/api" + new URL(runUrl).pathname + "/results")
+    ).json()) as ResultsPage;
+    expect(stopped.items).toHaveLength(3);
+    expect(stopped.items[2]).toMatchObject({ status: "cancelled", attempts: 0 });
     expect(calls("STOP")).toBe(2);
   });
 
@@ -408,6 +475,7 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
         const response = await route.fetch();
         expect(response.status()).toBe(201);
         pendingUrl = member.url();
+        await member.route("**" + apiRoot + "/experiments/" + body.id, (read) => read.abort());
         committed = body;
         await route.abort();
       },
@@ -418,6 +486,17 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     if (!committed) throw new Error("No launch POST captured");
     // Open the bookmarked recovery URL in a fresh document, eliminating any in-memory retry data.
     expect(new URL(pendingUrl).searchParams.get("pendingRun")).toBe(committed.id);
+    await expect(member.getByText(/Run not confirmed yet/)).toBeVisible();
+    await member.setViewportSize({ width: 320, height: 900 });
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320,
+    );
+    await member.screenshot({
+      path: info.outputPath("run-recovery-320-light.png"),
+      fullPage: true,
+    });
+    await member.setViewportSize({ width: 1440, height: 900 });
+    await member.unroute("**" + apiRoot + "/experiments/" + committed.id);
     await member.goto(pendingUrl);
     await expect(member).toHaveURL(new RegExp("/experiments/" + committed.id + "$"));
     await expect(member.getByText("Completed", { exact: true })).toBeVisible();
@@ -432,8 +511,15 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     );
     const before = await budget(owner, org);
     let operation: PoolSet | undefined;
+    let releaseRefresh: (() => void) | undefined;
+    const delayedRefresh = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
     await owner.route("**" + apiRoot + "/budget", async (route) => {
-      if (route.request().method() !== "PUT") return route.continue();
+      if (route.request().method() !== "PUT") {
+        if (operation !== undefined) await delayedRefresh;
+        return route.continue();
+      }
       if (operation === undefined) {
         operation = route.request().postDataJSON() as PoolSet;
         // eslint-disable-next-line no-restricted-syntax -- The browser fixture forwards to the real API before dropping a response.
@@ -452,8 +538,12 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     await owner.getByRole("button", { name: "Change budget pool" }).click();
     await owner.getByLabel("Total pool in USD").fill("1.01");
     await owner.getByRole("button", { name: "Save budget" }).click();
-    await expect(owner.getByRole("button", { name: "Retry original change" })).toBeVisible();
-    await owner.getByRole("button", { name: "Retry original change" }).click();
+    const retry = owner.getByRole("button", { name: "Retry original change" });
+    await expect(owner.getByText("Checking the current pool…")).toBeVisible();
+    await expect(retry).toBeDisabled();
+    releaseRefresh?.();
+    await expect(retry).toBeEnabled();
+    await retry.click();
     await expect(owner.getByText("Budget pool saved.")).toBeVisible();
     await owner.unroute("**" + apiRoot + "/budget");
     expect((await budget(owner, org)).pool_revision).toBe(before.pool_revision + 1);
@@ -480,9 +570,12 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     ).toBeVisible();
     await expect(member.getByLabel("Prompt", { exact: true })).toHaveValue("BLOCKED {{question}}");
     expect(calls("BLOCKED")).toBe(0);
-    await member.setViewportSize({ width: 375, height: 900 });
+    await member.setViewportSize({ width: 320, height: 900 });
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320,
+    );
     await member.emulateMedia({ colorScheme: "dark" });
-    await member.screenshot({ path: info.outputPath("key-denied-375-dark.png"), fullPage: true });
+    await member.screenshot({ path: info.outputPath("key-denied-320-dark.png"), fullPage: true });
     await member.setViewportSize({ width: 1440, height: 900 });
     await member.emulateMedia({ colorScheme: "light" });
     control("admission.json", JSON.stringify([org, key.id, key.revision]));
@@ -502,10 +595,14 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
   });
 
   await test.step("Groq can be disabled again while existing experiments and fake still work", async () => {
+    await estimate(member, datasetPath, "BLOCKED");
     control("disabled");
     await expect
       .poll(async () => (await (await owner.request.get("/api/models")).json()) as unknown)
       .toEqual([expect.objectContaining({ provider: "fake" })]);
+    await member.getByRole("button", { name: "Refresh estimate" }).click();
+    await expect(member.getByRole("button", { name: "Run experiment" })).toHaveCount(0);
+    await expect(member.getByLabel("Prompt", { exact: true })).toHaveValue("BLOCKED {{question}}");
     await member.goto(datasetPath);
     await member.getByLabel("Prompt", { exact: true }).fill("{{question}}");
     await member.getByRole("button", { name: "Run", exact: true }).click();

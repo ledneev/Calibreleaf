@@ -156,7 +156,11 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
   const [unconfirmed, setUnconfirmed] = useState(false);
   const cancel = useMutation<ExperimentOut, unknown, AbortSignal>({
     gcTime: 0,
-    mutationFn: (signal) => cancelExperiment(org.id, experiment.id, { signal }),
+    mutationFn: (signal) =>
+      cancelExperiment(org.id, experiment.id, {
+        signal,
+        ...(experiment.cell.provider === "fake" ? {} : { retryCsrf: false as const }),
+      }),
   });
   const status = EXPERIMENT_STATUS[experiment.status];
   const counts = experiment.counts;

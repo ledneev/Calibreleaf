@@ -51,12 +51,14 @@ function Budget() {
   if (denied) return <NotFoundPage />;
 
   const canEdit = org.role !== "member";
+  const checkingPool = ambiguous !== null && query.fetchStatus !== "idle";
+  const poolRefreshFailed = ambiguous !== null && query.isError;
   const available = usd(data?.available_usd);
   const deficit = available.startsWith("−");
 
   const save = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (pending.current || !canEdit) return;
+    if (pending.current || !canEdit || checkingPool || poolRefreshFailed) return;
     if (!/^(0|[1-9]\d{0,11})(\.\d{1,12})?$/.test(amount)) {
       setProblem(
         "Enter a nonnegative USD amount with up to 12 digits before and after the decimal point.",
@@ -70,7 +72,7 @@ function Budget() {
     setBusy(true);
     setProblem("");
     try {
-      const result = await setBudget(org.id, body, { signal: scope.signal });
+      const result = await setBudget(org.id, body, { signal: scope.signal, retryCsrf: false });
       if (!scope.current()) return;
       await query.refetch();
       if (!scope.current()) return;
@@ -214,9 +216,25 @@ function Budget() {
                 )}
               </Field>
               {ambiguous && (
-                <Alert role="status">
-                  Current pool {usd(data?.pool_total_usd)}. Retrying may replace a newer pool if the
-                  original change was never recorded.
+                <Alert role="status" className="flex-col items-start">
+                  {checkingPool
+                    ? "Checking the current pool…"
+                    : poolRefreshFailed
+                      ? "Could not refresh the pool. Last known amount " +
+                        usd(data?.pool_total_usd) +
+                        "."
+                      : "Current pool " +
+                        usd(data?.pool_total_usd) +
+                        ". Retrying may replace a newer pool if the original change was never recorded."}
+                  {poolRefreshFailed && (
+                    <Button
+                      variant="secondary"
+                      busy={checkingPool}
+                      onClick={() => void query.refetch()}
+                    >
+                      Refresh pool
+                    </Button>
+                  )}
                 </Alert>
               )}
               <DialogFooter>
@@ -229,7 +247,7 @@ function Budget() {
                 >
                   {ambiguous ? "Dismiss" : "Cancel"}
                 </Button>
-                <Button type="submit" busy={busy}>
+                <Button type="submit" busy={busy} disabled={checkingPool || poolRefreshFailed}>
                   {ambiguous ? "Retry original change" : "Save budget"}
                 </Button>
               </DialogFooter>
@@ -260,7 +278,7 @@ function BudgetBreakdown({ data }: { data: Summary }) {
       </dl>
       <Card className="p-4">
         <details>
-          <summary className="flex min-h-11 w-fit cursor-pointer items-center text-primary-text lg:min-h-7">
+          <summary className="min-h-11 w-fit cursor-pointer content-center text-primary-text lg:min-h-7">
             Budget details
           </summary>
           <dl className="mt-2 grid gap-3 sm:grid-cols-3">

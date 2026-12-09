@@ -50,6 +50,13 @@ export function EstimatePanel({
   return (
     <Card className="flex min-w-0 flex-col gap-3 p-4">
       <h3 className="text-title">Launch estimate</h3>
+      <p className="sr-only" role="status">
+        {quote
+          ? "Estimate ready. Review the reserve before launching."
+          : busy
+            ? "Checking the estimate…"
+            : ""}
+      </p>
       <div className="flex flex-wrap items-center gap-2 text-label">
         <Badge
           variant={
@@ -79,11 +86,7 @@ export function EstimatePanel({
         <p className="text-muted-foreground">Get an estimate before launching this Groq run.</p>
       ) : (
         <>
-          <dl
-            className="grid gap-3 sm:grid-cols-2"
-            aria-label="Estimate and available budget"
-            role="status"
-          >
+          <dl className="grid gap-3 sm:grid-cols-2" aria-label="Estimate and available budget">
             <div>
               <dt className="text-label text-muted-foreground">Estimated reserve</dt>
               <dd className="font-data text-title wrap-anywhere">
@@ -128,7 +131,7 @@ export function EstimatePanel({
         </>
       )}
       {denied === "budget_insufficient" && (
-        <Alert variant="destructive" role="status">
+        <Alert variant="destructive" role="status" className="flex-col items-start">
           <strong>Insufficient organization budget</strong>
           <span>
             {manager
@@ -141,7 +144,7 @@ export function EstimatePanel({
         </Alert>
       )}
       {(keyBlocked || denied === "provider_key_unavailable") && (
-        <Alert variant="destructive" role="status">
+        <Alert variant="destructive" role="status" className="flex-col items-start">
           <strong>Groq key unavailable for this run</strong>
           <span>
             {manager

@@ -15,6 +15,7 @@ import httpx2
 import uvicorn
 from fastapi import FastAPI
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 
 from benchpress_api.cli import uvicorn_options
 from benchpress_api.db import assert_role_subject_to_rls, create_engine
@@ -41,7 +42,24 @@ def local_network_only(event: str, args: tuple[Any, ...]) -> None:
         raise RuntimeError("The financial browser fixture only permits loopback resolution")
 
 
+def fixture_target(setting: str, user: str) -> tuple[str | None, int | None, str | None]:
+    url = make_url(os.environ.get(setting, "postgresql+asyncpg://"))
+    if (
+        url.drivername != "postgresql+asyncpg"
+        or url.host != "127.0.0.1"
+        or url.database != "benchpress_financial_e2e"
+        or url.username != user
+        or url.query
+    ):
+        raise RuntimeError("The financial fixture requires a dedicated loopback database")
+    return url.host, url.port, url.database
+
+
 def setup(root: Path) -> RunSettings:
+    if fixture_target("BENCHPRESS_DATABASE_URL", "benchpress_app") != fixture_target(
+        "BENCHPRESS_WORKER_DATABASE_URL", WORKER_ROLE
+    ):
+        raise RuntimeError("The API and worker must use the same financial E2E database")
     sys.addaudithook(local_network_only)
     path = Path(__file__).parents[2] / "api/tests/fixtures/prices-synthetic.json"
     snapshot = PriceSnapshot.model_validate_json(path.read_bytes())
@@ -82,7 +100,7 @@ def transport(root: Path, *, worker: bool) -> httpx2.MockTransport:
             raise RuntimeError("Unexpected synthetic scenario")
         with (root / "completion-events.txt").open("a", encoding="utf-8") as events:
             events.write(case + "\n")
-        if case in {"MEASURED", "STOP"} and user.endswith("second"):
+        if case in {"MEASURED", "STOP", "UNKNOWN"} and user.endswith("second"):
             async with asyncio.timeout(25):
                 # The signal is a file written by the separate Playwright process.
                 while not (root / ("release-" + case)).exists():  # noqa: ASYNC110

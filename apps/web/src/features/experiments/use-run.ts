@@ -10,6 +10,7 @@ import {
   getGetBudgetQueryKey,
   getGetOrganizationQueryKey,
   getListProviderKeysQueryKey,
+  getListModelsQueryKey,
   useGetExperiment,
 } from "api-client";
 import { useRef, useState } from "react";
@@ -61,7 +62,11 @@ export function useRun(projectId: string, datasetId: string) {
   const [busy, setBusy] = useState(false);
   const [check, setCheck] = useState<RunCheck>(null);
   const [error, setError] = useState<unknown>(null);
-  const [quote, setQuote] = useState<{ body: ExperimentIn; estimate: EstimateOut } | null>(null);
+  const [quote, setQuote] = useState<{
+    body: ExperimentIn;
+    estimate: EstimateOut;
+    snapshot: string;
+  } | null>(null);
   const [replay, setReplay] = useState<ExperimentIn | null>(null);
   const inFlight = useRef(false);
   const fakeId = useRef<string | null>(null);
@@ -106,7 +111,7 @@ export function useRun(projectId: string, datasetId: string) {
           system: input.system,
           user_template: input.userTemplate,
         },
-        { signal },
+        { signal, ...(input.provider === "fake" ? {} : { retryCsrf: false as const }) },
       );
       signal.throwIfAborted();
       prompt.current = { key, version: created.version.id };
@@ -131,6 +136,7 @@ export function useRun(projectId: string, datasetId: string) {
     setBusy(true);
     setCheck(null);
     setError(null);
+    if (kind === "estimate") setQuote(null);
     let submitted: ExperimentIn | null = null;
     const retry = kind === "launch" && pendingId !== null;
     try {
@@ -155,9 +161,9 @@ export function useRun(projectId: string, datasetId: string) {
             model,
             max_output_tokens,
           },
-          { signal: signal() },
+          { signal: signal(), retryCsrf: false },
         );
-        if (scope.current()) setQuote({ body, estimate });
+        if (scope.current()) setQuote({ body, estimate, snapshot: JSON.stringify(input) });
         return;
       }
       if (kind === "launch" && !retry) {
@@ -165,7 +171,10 @@ export function useRun(projectId: string, datasetId: string) {
         if (!scope.current()) return;
       }
       submitted = body;
-      const run = await createExperiment(org.id, projectId, body, { signal: signal() });
+      const run = await createExperiment(org.id, projectId, body, {
+        signal: signal(),
+        ...(kind === "launch" ? { retryCsrf: false as const } : {}),
+      });
       if (!scope.current()) return;
       if (kind === "launch")
         void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
@@ -198,6 +207,10 @@ export function useRun(projectId: string, datasetId: string) {
       if (failure instanceof ApiError && (failure.status === 403 || failure.status === 404)) {
         void cache.invalidateQueries({ queryKey: getGetOrganizationQueryKey(org.id) });
       }
+      if (failure instanceof ApiError && failure.code === "model_unavailable") {
+        setQuote(null);
+        void cache.invalidateQueries({ queryKey: getListModelsQueryKey() });
+      }
       setError(failure);
     } finally {
       inFlight.current = false;
@@ -223,6 +236,9 @@ export function useRun(projectId: string, datasetId: string) {
       setQuote(null);
       setError(null);
       void replacePending(null);
+    },
+    retireEstimate: () => {
+      setQuote(null);
     },
     changed: () => {
       fakeId.current = null;

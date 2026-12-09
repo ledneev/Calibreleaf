@@ -1,5 +1,5 @@
 import { ApiError, type LimitsOut, type ModelOut, useGetLimits, useListModels } from "api-client";
-import { type SyntheticEvent, useState } from "react";
+import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { Navigate } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
 import { useSessionData } from "@/shared/auth/use-session-data";
@@ -49,6 +49,23 @@ function ScopedRunForm(props: Props) {
   const launch = useRun(props.projectId, props.datasetId);
   const models = useListModels();
   const limits = useGetLimits();
+  const currentFirst = models.data?.[0];
+  const [initialModel, setInitialModel] = useState<ModelOut>();
+  if (initialModel === undefined && currentFirst !== undefined) setInitialModel(currentFirst);
+  const firstModel = initialModel ?? currentFirst;
+  const quoted = launch.quote?.body;
+  if (
+    quoted &&
+    models.data &&
+    !models.data.some(
+      (model) =>
+        model.provider === quoted.provider &&
+        model.model === quoted.model &&
+        model.max_output_tokens >= quoted.max_output_tokens,
+    )
+  ) {
+    launch.retireEstimate();
+  }
   if (launch.recoveredId !== null) {
     return <Navigate to={"/orgs/" + org.id + "/experiments/" + launch.recoveredId} replace />;
   }
@@ -63,11 +80,11 @@ function ScopedRunForm(props: Props) {
         </p>
       </div>
       {launch.pendingId !== null && <RecoverRun run={launch} />}
-      {models.data?.[0] !== undefined ? (
+      {firstModel !== undefined ? (
         <Form
           {...props}
-          first={models.data[0]}
-          models={models.data}
+          first={firstModel}
+          models={models.data ?? []}
           limits={limits.data}
           launch={launch}
         />
@@ -117,11 +134,18 @@ function Form({
   const model = models.find((entry) => keyOf(entry) === modelKey);
   const priced = model?.provider !== "fake";
   const locked = launch.busy || launch.pendingId !== null;
+  const draft = {
+    name: name.normalize("NFC").trim(),
+    system,
+    userTemplate: template,
+    provider: model?.provider,
+    model: model?.model,
+    maxOutputTokens: Number(tokens),
+  };
   const quote =
     model &&
-    launch.quote?.body.model === model.model &&
-    launch.quote.body.provider === model.provider &&
-    launch.quote.body.max_output_tokens <= model.max_output_tokens
+    Number(tokens) <= model.max_output_tokens &&
+    launch.quote?.snapshot === JSON.stringify(draft)
       ? launch.quote.estimate
       : undefined;
 
@@ -146,14 +170,7 @@ function Form({
     const issues = check({ name, system, template, tokens, model, columns, limits });
     setProblems(issues);
     if (Object.keys(issues).length > 0) return;
-    const input = {
-      name: name.normalize("NFC").trim(),
-      system,
-      userTemplate: template,
-      provider: model.provider,
-      model: model.model,
-      maxOutputTokens: Number(tokens),
-    };
+    const input = { ...draft, provider: model.provider, model: model.model };
     if (priced) launch.estimate(input);
     else launch.fake(input);
   };
@@ -185,7 +202,11 @@ function Form({
   );
 
   return (
-    <div className={priced ? "grid items-start gap-4 xl:grid-cols-2" : ""}>
+    <div
+      className={
+        priced ? "grid items-start gap-4 xl:grid-cols-[minmax(0,min(55rem,55%))_minmax(0,1fr)]" : ""
+      }
+    >
       <form
         noValidate
         aria-labelledby="run-heading"
@@ -224,14 +245,14 @@ function Form({
             />
           )}
         </Field>
-        {models.length === 1 && first.provider === "fake" ? (
+        {models.length === 1 && models[0]?.provider === "fake" ? (
           <div className="flex flex-col gap-1.5">
             <span aria-hidden="true" className="text-label font-medium">
               Model
             </span>
             <SegmentedControl
               label="Model"
-              options={[{ value: keyOf(first), label: "fake / fake" }]}
+              options={[{ value: keyOf(models[0]), label: "fake / fake" }]}
               value={modelKey}
               onValueChange={chooseModel}
               className="self-start"
@@ -326,9 +347,15 @@ function Form({
 }
 
 function RecoverRun({ run }: { run: ReturnType<typeof useRun> }) {
+  const title = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!run.busy) title.current?.focus();
+  }, [run.busy]);
   return (
-    <Alert role="status">
-      <strong>Checking a launch</strong>
+    <Alert role="status" className="flex-col items-start">
+      <strong ref={title} tabIndex={-1}>
+        Checking a launch
+      </strong>
       <p>
         {run.busy || run.recovered.isFetching
           ? "Checking whether this run started…"

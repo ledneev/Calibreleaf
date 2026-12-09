@@ -977,3 +977,25 @@ describe("request URL guard", () => {
     }
   });
 });
+
+it("keeps a sensitive write bound to its starting CSRF token through reauthentication", async () => {
+  const post = recorder([fail(403, "reauthentication_required"), fail(403, "csrf_invalid")]);
+  const sessions = [sessionOut("original-session"), sessionOut("new-session-same-account")];
+  server.use(
+    http.get(getGetSessionUrl(), () => HttpResponse.json(sessions.shift())),
+    http.post(getCreateProjectUrl(ORG), post.resolver),
+  );
+  await getSession();
+  const unregister = setReauthenticationHandler(async () => {
+    await getSession();
+  });
+  try {
+    await expect(
+      createProject(ORG, { name: "Sensitive action" }, { retryCsrf: false }),
+    ).rejects.toMatchObject({ code: "csrf_invalid" });
+    expect(post.tokens).toEqual(["original-session", "original-session"]);
+    expect(post.bodies[0]).toBe(post.bodies[1]);
+  } finally {
+    unregister();
+  }
+});
