@@ -465,22 +465,35 @@ class FinancialExecution(Execution):
                 SELECT r.status,r.attempts,r.cost_usd,r.cost_basis,r.http_status,r.error_code,
                     r.input_tokens,r.output_tokens,r.cached_input_tokens,r.reasoning_tokens,
                     a.amount_usd,a.generation,a.basis,a.result_status,
-                    c.status cell_status,l.amount_usd released,
+                    c.status cell_status,l.amount_usd released,j.claim_token owner_generation,
                     (SELECT sum(CASE kind WHEN 'reserve' THEN amount_usd
                          WHEN 'actual' THEN -amount_usd ELSE 0 END) FROM budget_ledger
                      WHERE org_id=c.org_id AND reservation_id=c.reservation_id) expected_release
                 FROM results r JOIN experiment_cells c ON (c.org_id,c.id)=(r.org_id,r.cell_id)
+                LEFT JOIN job_queue j ON j.org_id=c.org_id AND j.cell_id=c.id AND j.id=:job
                 LEFT JOIN budget_ledger a ON a.org_id=r.org_id AND a.reservation_id=c.reservation_id
                      AND a.result_id=r.id AND a.kind='actual'
                 LEFT JOIN budget_ledger l ON l.org_id=c.org_id AND l.reservation_id=c.reservation_id
                      AND l.kind='release'
                 WHERE r.org_id=:org AND r.cell_id=:cell AND r.id=:result
             """),
-                    {"org": self.job.org_id, "cell": self.job.cell_id, "result": send.row.id},
+                    {
+                        "org": self.job.org_id,
+                        "cell": self.job.cell_id,
+                        "result": send.row.id,
+                        "job": self.job.id,
+                    },
                 )
             ).one_or_none()
         if row is None or row.attempts != send.row.attempts + 1 or row.status == "running":
             return False
+        if (
+            row.owner_generation != self.job.token
+            and row.status == "unknown"
+            and row.cost_basis == "estimated"
+            and row.error_code == "outcome_unknown"
+        ):
+            raise LeaseLost
         if outcome.usage:
             u = outcome.usage
             cost = send.row.terms.model.prices.usage_cost(u)
@@ -501,7 +514,7 @@ class FinancialExecution(Execution):
             or row.error_code not in (outcome.code, "retry_exhausted")
         ):
             raise RuntimeError("Financial receipt differs from failed outcome")
-        if row.cell_status not in ("running", "queued") and (
+        if row.cell_status not in ("running", "queued", "cancelling") and (
             row.released is None or row.released != row.expected_release
         ):
             raise RuntimeError("Incomplete terminal financial receipt")

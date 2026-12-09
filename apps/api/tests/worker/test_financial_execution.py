@@ -902,3 +902,18 @@ async def test_scheduler_survives_lost_authorization_ack(
         "estimated",
         "measured",
     ]
+
+
+async def test_takeover_receipt_discards_late_measured_outcome(demo: Demo) -> None:
+    await demo.launch()
+    w = await demo.take()
+    assert await w.initialize()
+    send = await next_send(demo, w)
+    result = await demo.runtime.adapter.complete(send.row.request, send.secret)
+    await expire(demo, w.job.id)
+    other = await demo.take()
+    await execute(other, asyncio.Event(), other.fake, demo.runtime)
+    with pytest.raises(LeaseLost):
+        await w.receipt(send, result)
+    assert demo.methods == ["GET", "POST"]
+    assert [r[3] for r in await demo.ledger() if r[0] == "actual"] == ["estimated"]
