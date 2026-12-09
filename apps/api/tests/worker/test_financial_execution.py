@@ -1372,3 +1372,41 @@ async def test_settled_result_is_immutable_for_worker(demo: Demo) -> None:
     await deliver(demo, w, await next_send(demo, w))
     page = (await demo.client.get(demo.experiment + "/results")).json()
     assert all(r["cost_basis"] == "measured" for r in page["items"])
+
+
+async def test_replaced_key_ignores_blocked_get_rejection(
+    demo: Demo, app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from benchpress_api.providers.base import KeyCheck
+    from worker_support import wait_for_blocker
+
+    await demo.launch()
+    w = await demo.take()
+    assert await w.initialize()
+    async with demo.worker.begin() as conn:
+        await conn.execute(SET_ORG, {"v": str(demo.org)})
+        await conn.execute(
+            text("UPDATE provider_keys SET status='unverified' WHERE org_id=:org"),
+            {"org": demo.org},
+        )
+    send = await next_send(demo, w)
+    assert send.key.status == "unverified"
+
+    async def delayed_rejection(_key: object) -> KeyCheck:
+        return KeyCheck("rejected")
+
+    monkeypatch.setattr(demo.runtime.adapter, "check_key", delayed_rejection)
+    async with app_engine.connect() as observer, app_engine.begin() as holder, asyncio.timeout(12):
+        await holder.execute(SET_ORG, {"v": str(demo.org)})
+        await holder.execute(
+            text("UPDATE provider_keys SET revision=revision+1,status='valid' WHERE id=:id"),
+            {"id": send.key.id},
+        )
+        process = asyncio.create_task(w.verify_key(send, demo.runtime))
+        await wait_for_blocker(observer, holder)
+        await holder.commit()
+        assert await process
+    demo.settings.groq_free_revisions |= {(demo.org, send.key.id, send.key.revision + 1)}
+    await w.run_priced(asyncio.Event(), demo.runtime)
+    assert (await demo.client.get(demo.experiment)).json()["status"] == "completed"
+    assert demo.methods == ["GET", "POST"]

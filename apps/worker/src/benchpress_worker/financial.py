@@ -302,20 +302,20 @@ class FinancialExecution(Execution):
             if target.status == "cancelling":
                 await self._finish_cancel(conn, target, now)
                 return False
+            if check.outcome in ("valid", "rejected"):
+                await self.key_effect(
+                    conn, send.key, "valid" if check.outcome == "valid" else "invalid", now
+                )
             current = (
                 await conn.execute(
-                    select(ProviderKey.id, ProviderKey.revision).where(
-                        ProviderKey.org_id == self.job.org_id, ProviderKey.provider == "groq"
-                    )
+                    select(ProviderKey.id, ProviderKey.revision)
+                    .where(ProviderKey.org_id == self.job.org_id, ProviderKey.provider == "groq")
+                    .with_for_update()
                 )
             ).one_or_none()
             if current != (send.key.id, send.key.revision):
                 # Admission will read the current revision before authorizing another request.
                 return True
-            if check.outcome in ("valid", "rejected"):
-                await self.key_effect(
-                    conn, send.key, "valid" if check.outcome == "valid" else "invalid", now
-                )
             if check.outcome != "valid":
                 await self.stop_cell(conn, target, now, "provider_key_unavailable")
                 return False
