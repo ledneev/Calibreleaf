@@ -945,3 +945,26 @@ async def test_priced_unknown_requires_durable_cost(demo: Demo) -> None:
             await conn.execute(
                 text("UPDATE results SET status='unknown' WHERE id=:id"), {"id": send.row.id}
             )
+
+
+async def test_worker_key_check_preserves_last_post_permit(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = models_catalog.load_price_snapshot()
+    model = snapshot.models[0].model_copy(update={"rpd": 1})
+    monkeypatch.setattr(
+        models_catalog,
+        "load_price_snapshot",
+        lambda: snapshot.model_copy(update={"models": (model,)}),
+    )
+    await demo.launch()
+    async with demo.worker.begin() as conn:
+        await conn.execute(SET_ORG, {"v": str(demo.org)})
+        await conn.execute(
+            text("UPDATE provider_keys SET status='unverified' WHERE org_id=:org"),
+            {"org": demo.org},
+        )
+    w = await demo.take()
+    await execute(w, asyncio.Event(), w.fake, demo.runtime)
+    assert demo.methods == ["GET", "GET", "POST"]
+    assert (await demo.client.get(demo.experiment)).json()["status"] == "completed"

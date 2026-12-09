@@ -10,7 +10,7 @@ from benchpress_api.providers.base import RateLimits, Usage
 from benchpress_api.services.pricing import ModelPrice
 
 
-@dataclass
+@dataclass(eq=False)
 class Permit:
     at: float
     tokens: int
@@ -19,7 +19,7 @@ class Permit:
 @dataclass
 class Window:
     minute: deque[Permit] = field(default_factory=deque[Permit])
-    day: deque[float] = field(default_factory=deque[float])
+    day: deque[Permit] = field(default_factory=deque[float])
     blocked_until: float = 0
 
 
@@ -42,7 +42,7 @@ class Limiter:
         w = self.windows.setdefault((org, price.model), Window())
         while w.minute and w.minute[0].at <= now - 60:
             w.minute.popleft()
-        while w.day and w.day[0] <= now - 86400:
+        while w.day and w.day[0].at <= now - 86400:
             w.day.popleft()
         assert price.rpm and price.tpm and price.rpd
         debit = min(tokens, price.tpm)
@@ -52,13 +52,19 @@ class Limiter:
         ):
             until = max(until, w.minute[0].at + 60)
         if len(w.day) >= price.rpd:
-            until = max(until, w.day[0] + 86400)
+            until = max(until, w.day[0].at + 86400)
         if until > now:
             return until - now
         permit = Permit(now, debit)
         w.minute.append(permit)
-        w.day.append(now)
+        w.day.append(permit)
         return permit
+
+    def cancel(self, org: uuid.UUID, model: str, permit: Permit) -> None:
+        window = self.windows[org, model]
+        for debits in (window.minute, window.day):
+            if permit in debits:
+                debits.remove(permit)
 
     def settle(
         self, org: uuid.UUID, model: str, permit: Permit, usage: Usage | None, limits: RateLimits

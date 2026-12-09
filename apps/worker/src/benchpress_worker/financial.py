@@ -542,11 +542,19 @@ class FinancialExecution(Execution):
                     return
                 await asyncio.sleep(min(permit, 0.5))
                 continue
-            send = await self.authorize(row, runtime)
-            if not send:
-                return
-            if send.key.status == "unverified":
-                if not await self.verify_key(send, runtime):
+            dispatch = False
+            try:
+                send = await self.authorize(row, runtime)
+                if not send:
+                    return
+                dispatch = send.key.status == "valid"
+            finally:
+                if not dispatch:
+                    runtime.limiter.cancel(self.job.org_id, row.terms.model.model, permit)
+            if not dispatch:
+                verified = await self.verify_key(send, runtime)
+                del send
+                if not verified:
                     return
                 continue
             start = monotonic()
