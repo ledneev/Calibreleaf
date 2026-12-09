@@ -3,6 +3,7 @@ import {
   ApiError,
   cancelExperiment,
   type ExperimentOut,
+  getGetBudgetQueryKey,
   getGetOrganizationQueryKey,
   getListExperimentResultsQueryKey,
   IdentityChanged,
@@ -10,7 +11,7 @@ import {
   type ResultsPage,
   useListExperimentResults,
 } from "api-client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
 import { useSessionData } from "@/shared/auth/use-session-data";
@@ -19,6 +20,7 @@ import { isCanonicalUuid } from "@/shared/lib/uuid";
 import { NotFoundPage } from "@/shared/layout/NotFoundPage";
 import { PAGE_PADDING } from "@/shared/layout/page-padding";
 import { useOrg } from "@/shared/org/org-context";
+import { useOrgRequest } from "@/shared/org/use-org-request";
 import { Alert } from "@/shared/ui/alert";
 import {
   AlertDialog,
@@ -44,6 +46,9 @@ import {
   TableMeta,
   TableRow,
 } from "@/shared/ui/table";
+import { ResultDetails } from "./ResultDetails";
+import { RowCost, RunFinance } from "./RunFinance";
+import { usage } from "./usage";
 import { canCancel } from "./permissions";
 import {
   CELL_ERROR,
@@ -68,8 +73,12 @@ export const PAGE_SIZE = 50;
  */
 export function ExperimentPage() {
   const { experimentId } = useParams();
+  const { id, role } = useOrg();
+  const user = useSessionData()?.user.id;
   if (!isCanonicalUuid(experimentId)) return <NotFoundPage kind="experiment" />;
-  return <Experiment key={experimentId} experimentId={experimentId} />;
+  return (
+    <Experiment key={JSON.stringify([id, role, user, experimentId])} experimentId={experimentId} />
+  );
 }
 
 function Experiment({ experimentId }: { experimentId: string }) {
@@ -88,6 +97,14 @@ function Experiment({ experimentId }: { experimentId: string }) {
       },
     },
   );
+  const cache = useQueryClient();
+  const cell = page.data?.experiment.cell;
+  const priced = cell !== undefined && cell.provider !== "fake";
+  const terminal = isTerminal(page.data?.experiment.status);
+  useEffect(() => {
+    if (priced && terminal)
+      void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
+  }, [cache, org.id, priced, terminal]);
   const { error } = page;
 
   if (error instanceof ApiError && error.status === 404) return <NotFoundPage kind="experiment" />;
@@ -115,10 +132,11 @@ function Experiment({ experimentId }: { experimentId: string }) {
     >
       <Header experiment={experiment} onStopped={() => void page.refetch()} />
       {page.isRefetchError && <Alert role="status">{EXPERIMENT_MESSAGES.status_stale}</Alert>}
+      {priced && <RunFinance cell={experiment.cell} terminal={terminal} />}
       <Rows
         experiment={experiment}
         items={items}
-        offset={offset}
+        offset={page.data.offset}
         loadingMore={page.isFetching && page.isPlaceholderData}
         onPage={setOffset}
       />
@@ -130,14 +148,15 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
   const org = useOrg();
   const me = useSessionData()?.user.id;
   const queryClient = useQueryClient();
+  const request = useOrgRequest();
+  const pending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<unknown>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
-  const cancel = useMutation<ExperimentOut>({
+  const cancel = useMutation<ExperimentOut, unknown, AbortSignal>({
     gcTime: 0,
-    mutationFn: () =>
-      cancelExperiment(org.id, experiment.id, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }),
+    mutationFn: (signal) => cancelExperiment(org.id, experiment.id, { signal }),
   });
   const status = EXPERIMENT_STATUS[experiment.status];
   const counts = experiment.counts;
@@ -154,17 +173,32 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
     });
 
   const confirmStop = () => {
+    if (pending.current) return;
+    const scope = request();
+    if (!scope.current()) return;
+    pending.current = true;
     setStopError(null);
     setUnconfirmed(false);
-    cancel.mutate(undefined, {
+    cancel.mutate(AbortSignal.any([scope.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]), {
       onSuccess: () => {
+        pending.current = false;
+        if (!scope.current()) return;
         cancel.reset();
+        if (experiment.cell.provider !== "fake") {
+          void queryClient.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
+        }
         setStopping(false);
         void refresh();
       },
       onError: (failure) => {
+        pending.current = false;
+        if (!scope.current()) return;
         cancel.reset();
-        if (noAnswer(failure)) {
+        if (
+          noAnswer(failure) ||
+          (failure instanceof ApiError &&
+            (failure.status >= 500 || failure.code === "invalid_response"))
+        ) {
           // The cancel may have happened: the next answer of the page shows what is true.
           setStopping(false);
           setUnconfirmed(true);
@@ -197,7 +231,7 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
             id="page-heading"
             ref={heading}
             tabIndex={-1}
-            className="font-heading text-headline wrap-anywhere outline-none"
+            className="font-heading text-headline wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
           >
             {experiment.name}
           </h1>
@@ -205,7 +239,7 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
             <Badge role="status" variant={status.variant}>
               {status.label}
             </Badge>
-            <span className="font-data">
+            <span className="font-data wrap-anywhere">
               {experiment.cell.provider} / {experiment.cell.model}
             </span>
             <span>·</span>
@@ -254,7 +288,11 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
         {stopping && (
           <AlertDialogContent
             title={`Stop ${experiment.name}?`}
-            description="Rows already sent finish; the others are not run. Results so far stay."
+            description={
+              experiment.cell.provider === "fake"
+                ? "Rows already sent finish; the others are not run. Results so far stay."
+                : "Requests already sent may finish. Existing results and costs stay. Remaining rows won’t be sent."
+            }
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               heading.current?.focus();
@@ -295,6 +333,7 @@ function Rows({
   loadingMore: boolean;
   onPage: (offset: number) => void;
 }) {
+  const priced = experiment.cell.provider !== "fake";
   const shown = Object.values(experiment.counts).reduce((sum, n) => sum + n, 0);
   if (shown === 0) {
     const text =
@@ -312,15 +351,16 @@ function Rows({
         <TableHeader className={HEADER_FROM_MD}>
           <TableRow>
             <TableHead className="w-14">#</TableHead>
-            <TableHead className="w-36">Status</TableHead>
+            <TableHead className={cn("w-36", priced && FROM_MD)}>Status</TableHead>
             <TableHead>Answer</TableHead>
             <TableHead className={cn(FROM_MD, "w-32")}>Tokens in / out</TableHead>
             <TableHead className={cn(FROM_MD, "w-28")}>Latency</TableHead>
+            {priced && <TableHead className={cn(FROM_MD, "w-40 xl:w-52")}>Nominal cost</TableHead>}
           </TableRow>
         </TableHeader>
         <TableBody>
           {items.map((row) => (
-            <Row key={row.item_idx} row={row} />
+            <Row key={row.item_idx} row={row} priced={priced} />
           ))}
         </TableBody>
       </Table>
@@ -356,12 +396,14 @@ function Rows({
   );
 }
 
-function Row({ row }: { row: ResultOut }) {
+function Row({ row, priced }: { row: ResultOut; priced: boolean }) {
   const status = RESULT_STATUS[row.status];
   const tokens =
-    row.input_tokens === null
-      ? "—"
-      : `${String(row.input_tokens)} / ${String(row.output_tokens ?? 0)}`;
+    row.input_tokens === null && row.output_tokens === null
+      ? priced
+        ? "Unavailable"
+        : "—"
+      : `${usage(row.input_tokens)} / ${usage(row.output_tokens)}`;
   const latency = row.latency_ms === null ? "—" : `${String(row.latency_ms)} ms`;
   const problem =
     row.error_code !== null
@@ -374,10 +416,15 @@ function Row({ row }: { row: ResultOut }) {
       <TableCell className="align-top font-data text-muted-foreground">
         {row.item_idx + 1}
       </TableCell>
-      <TableCell className="align-top">
+      <TableCell className={cn("align-top", priced && FROM_MD)}>
         <Badge variant={status.variant}>{status.label}</Badge>
       </TableCell>
       <TableCell className={cn(MAIN_CELL, "align-top")}>
+        {priced && (
+          <div className="mb-1 md:hidden">
+            <Badge variant={status.variant}>{status.label}</Badge>
+          </div>
+        )}
         {row.output_text !== null && (
           <span className="line-clamp-3 whitespace-pre-wrap">{row.output_text}</span>
         )}
@@ -386,9 +433,22 @@ function Row({ row }: { row: ResultOut }) {
         )}
         {problem !== null && <span className="block text-caption text-destructive">{problem}</span>}
         <TableMeta values={[`Tokens ${tokens}`, latency]} />
+        {priced && (
+          <div className="flex flex-col items-start gap-1">
+            <div className="text-caption md:hidden">
+              <RowCost row={row} />
+            </div>
+            <ResultDetails row={row} />
+          </div>
+        )}
       </TableCell>
       <TableCell className={cn(FROM_MD, "align-top font-data")}>{tokens}</TableCell>
       <TableCell className={cn(FROM_MD, "align-top font-data")}>{latency}</TableCell>
+      {priced && (
+        <TableCell className={cn(FROM_MD, "align-top")}>
+          <RowCost row={row} />
+        </TableCell>
+      )}
     </TableRow>
   );
 }
