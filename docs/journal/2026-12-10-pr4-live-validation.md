@@ -1,0 +1,5 @@
+# 2026-12-10 — PR-4 Live Validation
+
+- После PR #39 на базе `64fc6e78ce29c6936b0adb5e4f1f95b4d5708b96` ограниченный live-пакет подтвердил Price Check, BYOK и завершение эксперимента на одной синтетической строке с `qwen/qwen3.8-27b`. Провайдер вернул 32 входных и 5 выходных токенов. Cached input и reasoning usage не были сообщены. Пакет закрыли после двух запросов моделей и одного completion.
+- UI после перезагрузки, API и PostgreSQL согласовались. Номинальный резерв составил `0.000976000000 USD`, измеренный actual — `0.000045600000 USD`, release и доступный остаток — `0.000930400000 USD`. Открытый резерв и overrun равны нулю. Сверка относится к номинальному бюджету BenchPress.
+- Сохранён [кандидат v3](../evidence/groq-pricing-v3-candidate.json), проверенный 2026-12-10 по Groq Models API. Cached input rate составляет `0.0000004 USD/token`, модель имеет `active: false`. SHA-256 файла: `a7eb308ea912a2e0d46126cf17231ce2d036f0a63b15deb4d4658f97d5f2e6e8`. Runtime snapshot остаётся пустым v1, launch выключен по умолчанию.
