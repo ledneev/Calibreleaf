@@ -322,18 +322,21 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
       await owner.request.get("/api/auth/session")
     ).json()) as SessionOut;
     for (let i = 0; i < 26; i++) {
-      const queued = await owner.request.post("/api" + projectUrl + "/experiments", {
-        headers: { origin: new URL(owner.url()).origin, "x-csrf-token": csrf_token },
-        data: {
-          id: crypto.randomUUID(),
-          name: `History queued ${String(i).padStart(2, "0")}`,
-          dataset_id: completedRun.dataset_id,
-          prompt_version_id: completedRun.cell.prompt_version_id,
-          provider: "fake",
-          model: "fake",
-          max_output_tokens: 32,
+      const queued = await owner.request.post(
+        "/api" + new URL(projectUrl).pathname + "/experiments",
+        {
+          headers: { origin: new URL(owner.url()).origin, "x-csrf-token": csrf_token },
+          data: {
+            id: crypto.randomUUID(),
+            name: `History queued ${String(i).padStart(2, "0")}`,
+            dataset_id: completedRun.dataset_id,
+            prompt_version_id: completedRun.cell.prompt_version_id,
+            provider: "fake",
+            model: "fake",
+            max_output_tokens: 32,
+          },
         },
-      });
+      );
       expect(queued.status()).toBe(201);
     }
 

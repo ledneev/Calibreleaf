@@ -1,4 +1,4 @@
-﻿import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   type ExperimentListItem,
@@ -177,7 +177,12 @@ function ExperimentHistory({ projectId }: { projectId: string }) {
               First page
             </Button>
           ) : filtered ? (
-            <Button variant="secondary" onClick={() => change({})}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                change({});
+              }}
+            >
               Clear filters
             </Button>
           ) : (
@@ -267,13 +272,13 @@ function HistoryFilters({
         Status
         <Select
           value={filters.status ?? ""}
-          onChange={(event) =>
+          onChange={(event) => {
             change({
               ...filters,
               status: (event.currentTarget.value ||
                 undefined) as ListProjectExperimentsParams["status"],
-            })
-          }
+            });
+          }}
         >
           <option value="">All statuses</option>
           {Object.entries(EXPERIMENT_STATUS).map(([key, { label }]) => (
@@ -287,9 +292,9 @@ function HistoryFilters({
         Dataset
         <Select
           value={filters.dataset_id ?? ""}
-          onChange={(event) =>
-            change({ ...filters, dataset_id: event.currentTarget.value || undefined })
-          }
+          onChange={(event) => {
+            change({ ...filters, dataset_id: event.currentTarget.value || undefined });
+          }}
         >
           <option value="">All datasets</option>
           {filters.dataset_id && !datasets.data?.some(({ id }) => id === filters.dataset_id) && (
@@ -366,7 +371,7 @@ function HistoryTable({
               unknown: "Unknown author",
             }[item.author.kind];
           const date = created.format(new Date(item.created_at));
-          const rows = `${item.resolved_rows} / ${item.total_rows}`;
+          const rows = `${String(item.resolved_rows)} / ${String(item.total_rows)}`;
           const [amount, basis] = nominalLabel(item);
           return (
             <TableRow key={item.id}>

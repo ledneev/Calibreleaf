@@ -95,7 +95,9 @@ it("keeps the filters in the URL, clears cursors on filter change and formats ex
   });
   await user.type(screen.getByRole("searchbox", { name: "Search by name" }), "First");
   await user.keyboard("{Enter}");
-  await waitFor(() => expect(router.state.location.search).toContain("q=First"));
+  await waitFor(() => {
+    expect(router.state.location.search).toContain("q=First");
+  });
 });
 
 it("hides previous project data during a context switch and on access loss during refresh", async () => {
@@ -116,7 +118,9 @@ it("hides previous project data during a context switch and on access loss durin
   await screen.findByRole("link", { name: row.name });
   await act(async () => router.navigate(path.replace(project, otherProject)));
   expect(screen.queryByRole("link", { name: row.name })).not.toBeInTheDocument();
-  await waitFor(() => expect(finish).toBeDefined());
+  await waitFor(() => {
+    expect(finish).toBeDefined();
+  });
   finish?.();
   await screen.findByRole("link", { name: "Other project run" });
   await act(async () => router.navigate(path));
