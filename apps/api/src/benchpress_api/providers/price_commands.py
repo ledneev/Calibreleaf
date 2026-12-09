@@ -12,7 +12,7 @@ import anyio
 from pydantic import SecretStr, ValidationError
 
 from benchpress_api.providers.base import ProviderFailure
-from benchpress_api.providers.groq import MODELS_URL, open_groq
+from benchpress_api.providers.groq import MODELS_URL, PriceLookupFailure, open_groq
 from benchpress_api.run_settings import load_run_settings
 from benchpress_api.services.pricing import PriceSnapshot, groq_prices, load_price_snapshot
 
@@ -48,14 +48,25 @@ async def prices_command(
     except (getpass.GetPassWarning, EOFError, OSError):
         print("error: provide GROQ_API_KEY or use a terminal with no-echo input", file=err)
         return 1
+    if not key.get_secret_value().strip():
+        print("error: Groq API key is empty (empty_api_key)", file=err)
+        return 1
     models = {entry.model for entry in reviewed.models}
     async with open_groq(settings) as adapter:
         remote = await adapter.model_prices(key, models)
-    if isinstance(remote, ProviderFailure):
-        print(f"error: Groq price lookup failed ({remote.code})", file=err)
+    if isinstance(remote, (ProviderFailure, PriceLookupFailure)):
+        details = [remote.code]
+        if isinstance(remote, PriceLookupFailure) and remote.phase is not None:
+            details.append(remote.phase)
+        if remote.status is not None:
+            details.append(f"HTTP {remote.status}")
+        print(f"error: Groq price lookup failed ({', '.join(details)})", file=err)
         return 1
     if set(remote) != models:
         print("error: at least one selected model is absent from Groq", file=err)
+        return 1
+    if args.prices_action == "check" and any(data is None for data in remote.values()):
+        print("error: Groq price lookup failed (pricing_fields_missing, HTTP 200)", file=err)
         return 1
     try:
         values = {model: groq_prices(data) for model, data in remote.items()}

@@ -4,12 +4,12 @@ import base64
 import json
 import logging
 import re
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from http.cookiejar import DefaultCookiePolicy
 from time import monotonic
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 
 import anyio
 import httpx2
@@ -261,12 +261,14 @@ def _rate_limits(headers: httpx2.Headers, secret_forms: tuple[str, ...]) -> Rate
     )
 
 
-async def _read_json(response: httpx2.Response) -> dict[str, object]:
+async def _read_json(
+    response: httpx2.Response, chunks: AsyncIterable[bytes] | None = None
+) -> dict[str, object]:
     # Avoid decompressing a provider-controlled body before enforcing the byte limit.
     if response.headers.get("content-encoding", "identity").lower() != "identity":
         return {}
     body = bytearray()
-    async for chunk in response.aiter_bytes():
+    async for chunk in response.aiter_bytes() if chunks is None else chunks:
         if len(body) + len(chunk) > RESPONSE_MAX_BYTES:
             return {}
         body.extend(chunk)
@@ -352,6 +354,13 @@ def _completion(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class PriceLookupFailure:
+    code: Literal["price_lookup_timeout", "price_lookup_transport_error", "pricing_fields_missing"]
+    status: int | None = None
+    phase: Literal["before_headers", "reading_body", "closing_stream"] | None = None
+
+
 class GroqAdapter(GroqKeyChecker):
     def __init__(self, client: httpx2.AsyncClient, settings: RunSettings) -> None:
         super().__init__(client)
@@ -370,11 +379,13 @@ class GroqAdapter(GroqKeyChecker):
 
     async def model_prices(
         self, key: SecretStr, models: set[str]
-    ) -> dict[str, dict[str, str] | None] | ProviderFailure:
+    ) -> dict[str, dict[str, str] | None] | ProviderFailure | PriceLookupFailure:
         """Return selected pricing fields for the operator's reviewed model IDs."""
         secret = key.get_secret_value()
         if not BEARER.fullmatch(secret):
             return ProviderFailure("invalid_request")
+        status = None
+        phase: Literal["before_headers", "reading_body", "closing_stream"] = "before_headers"
         try:
             with anyio.fail_after(CHECK_DEADLINE):
                 async with self._client.stream(
@@ -383,9 +394,19 @@ class GroqAdapter(GroqKeyChecker):
                     headers={"Authorization": f"Bearer {secret}", "Accept-Encoding": "identity"},
                 ) as response:
                     status = response.status_code
-                    payload = await _read_json(response) if status == 200 else {}
-        except (httpx2.HTTPError, TimeoutError):
-            return ProviderFailure("provider_unavailable")
+                    phase = "reading_body"
+                    # The decoded iterator closes the response as part of iteration. Read
+                    # identity bytes directly so context exit owns the close phase.
+                    stream = cast(httpx2.AsyncByteStream, response.stream)
+                    payload = await _read_json(response, stream) if status == 200 else {}
+                    phase = "closing_stream"
+        except (httpx2.HTTPError, TimeoutError) as error:
+            code = (
+                "price_lookup_timeout"
+                if isinstance(error, (httpx2.TimeoutException, TimeoutError))
+                else "price_lookup_transport_error"
+            )
+            return PriceLookupFailure(code, status, phase)
         if status != 200:
             return _status_failure(status, {}, RateLimits())
         raw_models = payload.get("data")
@@ -404,9 +425,14 @@ class GroqAdapter(GroqKeyChecker):
             if raw_prices is None:
                 found[model] = None
                 continue
+            if not isinstance(raw_prices, dict):
+                return ProviderFailure("provider_response_invalid", status)
+            fields = cast(dict[str, object], raw_prices)
+            if not {"prompt", "completion"} <= fields.keys():
+                return PriceLookupFailure("pricing_fields_missing", status)
             prices: dict[str, str] = {}
             for name in ("prompt", "completion", "input_cache_read"):
-                price = _object(raw_prices).get(name)
+                price = fields.get(name)
                 if price is None and name == "input_cache_read":
                     continue
                 if not isinstance(price, str) or _reflects_secret(price, secret_forms):
