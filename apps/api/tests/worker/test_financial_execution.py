@@ -615,12 +615,24 @@ async def test_cross_tenant_overlapping_credentials(
         assert all(s not in response.text + str(response.headers) for s in forms)
         async with app_engine.begin() as conn:
             await conn.execute(SET_ORG, {"v": str(org)})
-            for table in ("results", "budget_ledger", "provider_keys", "experiment_cells"):
+            for table in (
+                "results",
+                "budget_ledger",
+                "provider_keys",
+                "provider_key_events",
+                "experiment_cells",
+                "experiments",
+            ):
                 data = await conn.scalars(
                     text(f"SELECT row_to_json(t)::text FROM {table} t WHERE org_id=:org"),
                     {"org": org},
                 )
                 assert all(s not in value for value in data for s in forms)
+        async with demo.worker.connect() as conn:
+            jobs = await conn.scalars(
+                text("SELECT row_to_json(j)::text FROM job_queue j WHERE org_id=:org"), {"org": org}
+            )
+            assert all(s not in value for value in jobs for s in forms)
     assert all(s not in caplog.text for s in forms)
 
 
@@ -1472,3 +1484,52 @@ async def test_two_terminal_callbacks_leave_one_charge_and_deleted_id(demo: Demo
         await demo.client.get(demo.budget_url)
     ).json() == amount and await demo.ledger() == before
     assert demo.methods == ["GET", "POST"]
+
+
+async def test_two_launches_compete_for_the_last_reservation(demo: Demo) -> None:
+    quote = await demo.client.post(demo.url + "/estimate", json=demo.body, headers=demo.headers)
+    owner = await sign_in(demo.client, "alice@example.com")
+    reserve = format(Decimal(quote.json()["nominal_reserve_usd"]), "f")
+    funded = await demo.client.put(
+        demo.budget_url,
+        headers=owner,
+        json={"amount_usd": reserve, "operation_id": str(uuid.uuid4())},
+    )
+    assert funded.status_code == 200
+    responses = await asyncio.gather(
+        *(
+            demo.client.post(demo.url, json={**demo.body, "id": str(uuid.uuid4())}, headers=owner)
+            for _ in range(2)
+        )
+    )
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    assert [r[1] for r in await demo.ledger() if r[0] == "reserve"] == ["original"]
+
+
+@pytest.mark.parametrize(
+    ("headers", "code"),
+    [
+        ({"retry-after": "61"}, "provider_limit_wait_too_long"),
+        (
+            {"x-ratelimit-remaining-requests": "0", "x-ratelimit-reset-requests": "12m"},
+            "rate_limit_daily_exhausted",
+        ),
+    ],
+)
+async def test_approved_long_rate_limit_closes_without_another_post(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch, headers: dict[str, str], code: str
+) -> None:
+    snapshot = models_catalog.load_price_snapshot()
+    model = snapshot.models[0].model_copy(update={"confirmed_free_refusals": (429,)})
+    monkeypatch.setattr(
+        models_catalog,
+        "load_price_snapshot",
+        lambda: snapshot.model_copy(update={"models": (model,)}),
+    )
+    demo.reply.append(httpx2.Response(429, headers=headers))
+    await demo.launch()
+    w = await demo.take()
+    await execute(w, asyncio.Event(), w.fake, demo.runtime)
+    assert (await demo.client.get(demo.experiment)).json()["cell"]["error_code"] == code
+    assert demo.methods == ["GET", "POST"]
+    assert sorted(r[0] for r in await demo.ledger()) == ["pool_set", "release", "reserve"]
