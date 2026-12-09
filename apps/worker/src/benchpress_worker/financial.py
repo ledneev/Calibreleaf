@@ -394,7 +394,7 @@ class FinancialExecution(Execution):
                     if failure.code == "model_unavailable"
                     else "provider_key_unavailable"
                 )
-                if failure.code in ("provider_key_rejected", "invalid_request"):
+                if failure.code == "invalid_request" or approved:
                     basis, cost = "zero", Decimal(0)
             if usage and (
                 usage.input_tokens > row.input_tokens

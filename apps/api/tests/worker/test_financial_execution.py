@@ -1053,3 +1053,36 @@ async def test_unapproved_replacement_blocks_new_and_queued_launches(demo: Demo)
     assert result["experiment"]["cell"]["error_code"] == "provider_key_unavailable"
     assert result["items"][0]["attempts"] == 0
     assert demo.methods == ["GET", "GET"]
+
+
+def test_positive_remaining_header_limits_the_next_admission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from benchpress_api.providers.base import RateLimits
+    from benchpress_worker import limiter
+
+    clock = [10.0]
+    monkeypatch.setattr(limiter, "monotonic", lambda: clock[0])
+    entry = PriceSnapshot.model_validate_json(
+        (Path(__file__).parents[1] / "fixtures/prices-synthetic.json").read_bytes()
+    ).models[0]
+    model = entry.model_copy(update={"rpm": 99, "rpd": 99, "tpm": 1000})
+    org = uuid.uuid4()
+    bucket = limiter.Limiter()
+    first = bucket.admit(org, model, 20)
+    assert isinstance(first, limiter.Permit)
+    bucket.settle(
+        org,
+        model.model,
+        first,
+        None,
+        RateLimits(
+            remaining_requests=1, remaining_tokens=5, reset_tokens="2s", reset_requests="5s"
+        ),
+        rate_limited=False,
+    )
+    assert bucket.admit(org, model, 6) == 2
+    assert isinstance(bucket.admit(org, model, 5), limiter.Permit)
+    assert bucket.admit(org, model, 1) == 5
+    clock[0] += 5
+    assert isinstance(bucket.admit(org, model, 6), limiter.Permit)
