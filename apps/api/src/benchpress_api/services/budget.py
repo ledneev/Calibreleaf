@@ -30,6 +30,9 @@ class ReservationTerms(BaseModel):
     max_calls: int
     max_tokens: int = 0
 
+    def limiter_tokens(self, estimated_input: int) -> int:
+        return (estimated_input - self.overhead + 3) // 4 + self.limiter_overhead + self.max_output
+
 
 def row_estimate(
     terms: ReservationTerms, layout: PromptSize, data: Mapping[str, Any]
@@ -51,11 +54,13 @@ async def estimate_rows(
     system: str,
     template: str,
     terms: ReservationTerms,
-) -> Decimal:
+) -> tuple[Decimal, int, int]:
     if count > terms.max_calls:
         raise RunCapExceeded
     total = Decimal(0)
     largest = 0
+    limiter_total = 0
+    limiter_largest = 0
     layout = PromptSize.compile(system, template)
     for offset in range(0, count, 64):
         rows = await datasets.list_items(db, ctx, dataset_id, offset=offset, limit=64)
@@ -65,9 +70,12 @@ async def estimate_rows(
             tokens, price = row_estimate(terms, layout, row)
             largest = max(largest, tokens + terms.max_output)
             total += price
+            limiter = terms.limiter_tokens(tokens)
+            limiter_total += limiter
+            limiter_largest = max(limiter_largest, limiter)
     terms.max_calls = min(count * ROW_CAP, terms.max_calls)
     terms.max_tokens = terms.max_calls * largest
-    return total
+    return total, limiter_total, limiter_largest
 
 
 class Summary(BaseModel):

@@ -102,6 +102,8 @@ class Estimate:
     terms: budget.ReservationTerms
     reserve: Decimal
     count: int
+    limiter_total: int
+    limiter_largest: int
 
 
 async def estimate(
@@ -141,10 +143,10 @@ async def estimate(
         input_bytes=settings.rendered_prompt_max_bytes,
         max_calls=settings.max_calls_per_experiment,
     )
-    reserve = await budget.estimate_rows(
+    reserve, limiter_total, limiter_largest = await budget.estimate_rows(
         db, ctx, dataset.id, dataset.row_count, version.system, version.user_template, terms
     )
-    return Estimate(terms, reserve, dataset.row_count)
+    return Estimate(terms, reserve, dataset.row_count, limiter_total, limiter_largest)
 
 
 async def launch(

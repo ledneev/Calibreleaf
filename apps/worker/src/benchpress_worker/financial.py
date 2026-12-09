@@ -531,11 +531,7 @@ class FinancialExecution(Execution):
             if not isinstance(row, Candidate):
                 await asyncio.sleep(min(row, 0.5))
                 continue
-            limiter_tokens = (
-                (row.input_tokens - row.terms.overhead + 3) // 4
-                + row.terms.limiter_overhead
-                + row.terms.max_output
-            )
+            limiter_tokens = row.terms.limiter_tokens(row.input_tokens)
             permit = runtime.limiter.admit(self.job.org_id, row.terms.model, limiter_tokens)
             if not isinstance(permit, Permit):
                 if permit > 60:

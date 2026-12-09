@@ -380,8 +380,11 @@ async def estimate_experiment(
     model = t.model
     assert model.rpm and model.tpm
     warnings = ["tpd_unconfirmed"] if model.tpd is None else []
-    max_row = t.max_tokens // max(1, t.max_calls)
-    if max_row > model.tpm:
+    if model.tpd is not None and quote.limiter_total > model.tpd:
+        warnings.append("estimate_exceeds_tpd")
+    if quote.limiter_largest > model.context_window:
+        warnings.append("estimate_exceeds_context_window")
+    if quote.limiter_largest > model.tpm:
         warnings.append("estimate_exceeds_tpm")
     return EstimateOut(
         rows=quote.count,
@@ -390,5 +393,7 @@ async def estimate_experiment(
         nominal_reserve_usd=quote.reserve,
         price_table_version=t.version,
         warnings=warnings,
-        estimated_seconds=ceil(60 * quote.count / model.rpm),
+        estimated_seconds=max(
+            ceil(60 * quote.count / model.rpm), ceil(60 * quote.limiter_total / model.tpm)
+        ),
     )

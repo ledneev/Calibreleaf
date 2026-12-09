@@ -1086,3 +1086,21 @@ def test_positive_remaining_header_limits_the_next_admission(
     assert bucket.admit(org, model, 1) == 5
     clock[0] += 5
     assert isinstance(bucket.admit(org, model, 6), limiter.Permit)
+
+
+async def test_estimate_uses_distinct_rate_and_budget_token_counts(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = models_catalog.load_price_snapshot()
+    model = snapshot.models[0].model_copy(update={"tpm": 200, "tpd": 100, "rpm": 99})
+    monkeypatch.setattr(
+        models_catalog,
+        "load_price_snapshot",
+        lambda: snapshot.model_copy(update={"models": (model,)}),
+    )
+    preview = await demo.client.post(demo.url + "/estimate", json=demo.body, headers=demo.headers)
+    assert preview.status_code == 200
+    assert preview.json()["warnings"] == ["estimate_exceeds_tpd"]
+    # Eight input bytes, 128 limiter overhead and 16 output tokens at 200 tokens/min.
+    assert preview.json()["estimated_seconds"] == 44
+    assert [r[0] for r in await demo.ledger()] == ["pool_set"]
