@@ -22,6 +22,15 @@ class Remaining:
     count: int
     until: float
 
+    @classmethod
+    def observe(
+        cls, current: "Remaining | None", count: int, now: float, duration: float
+    ) -> "Remaining":
+        until = now + duration
+        if current and current.until > now:
+            return cls(min(current.count, count), max(current.until, until))
+        return cls(count, until)
+
 
 @dataclass
 class Window:
@@ -109,9 +118,13 @@ class Limiter:
         if limits.remaining_requests is not None:
             duration = min(86400, reset_seconds(limits.reset_requests) or 60)
             outstanding = sum(not p.settled for p in w.day)
-            w.requests = Remaining(limits.remaining_requests - outstanding, now + duration)
+            w.requests = Remaining.observe(
+                w.requests, limits.remaining_requests - outstanding, now, duration
+            )
         if limits.remaining_tokens is not None:
             duration = min(60, reset_seconds(limits.reset_tokens) or 60)
             reserved = sum(p.tokens for p in w.minute if not p.settled)
-            w.tokens = Remaining(limits.remaining_tokens - reserved, now + duration)
+            w.tokens = Remaining.observe(
+                w.tokens, limits.remaining_tokens - reserved, now, duration
+            )
         w.blocked_until = max(w.blocked_until, now + delay)

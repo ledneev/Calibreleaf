@@ -1410,3 +1410,32 @@ async def test_replaced_key_ignores_blocked_get_rejection(
     await w.run_priced(asyncio.Event(), demo.runtime)
     assert (await demo.client.get(demo.experiment)).json()["status"] == "completed"
     assert demo.methods == ["GET", "POST"]
+
+
+@pytest.mark.parametrize("dimension", ["tokens", "requests"])
+def test_late_quota_header_cannot_reopen_exhausted_window(
+    monkeypatch: pytest.MonkeyPatch, dimension: str
+) -> None:
+    from benchpress_api.providers.base import RateLimits
+    from benchpress_worker import limiter
+
+    clock = [10.0]
+    monkeypatch.setattr(limiter, "monotonic", lambda: clock[0])
+    entry = PriceSnapshot.model_validate_json(
+        (Path(__file__).parents[1] / "fixtures/prices-synthetic.json").read_bytes()
+    ).models[0]
+    model = entry.model_copy(update={"rpm": 100, "rpd": 100, "tpm": 1000})
+    org = uuid.uuid4()
+    bucket = limiter.Limiter()
+    a, b = (bucket.admit(org, model, 1) for _ in range(2))
+    assert isinstance(a, limiter.Permit) and isinstance(b, limiter.Permit)
+    for permit, remaining in ((b, 0), (a, 1)):
+        limits = (
+            RateLimits(remaining_tokens=remaining, reset_tokens="3s")
+            if dimension == "tokens"
+            else RateLimits(remaining_requests=remaining, reset_requests="3s")
+        )
+        bucket.settle(org, model.model, permit, None, limits, rate_limited=False)
+    assert bucket.admit(org, model, 1) == 3
+    clock[0] += 3
+    assert isinstance(bucket.admit(org, model, 1), limiter.Permit)
