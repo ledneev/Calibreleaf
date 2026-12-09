@@ -342,7 +342,8 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
 
     await owner.goto(datasetUrl);
     await owner.getByRole("link", { name: "View experiments" }).click();
-    await owner.getByLabel("Status", { exact: true }).selectOption("queued");
+    await expect(owner).toHaveURL(/\?dataset_id=/);
+    await owner.getByRole("combobox", { name: "Status", exact: true }).selectOption("queued");
     const next = owner.getByRole("button", { name: "Next page" });
     await expect(next).toBeEnabled();
     await next.click();

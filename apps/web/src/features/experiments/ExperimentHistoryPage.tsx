@@ -28,6 +28,7 @@ import { Alert } from "@/shared/ui/alert";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
+import { Label } from "@/shared/ui/label";
 import { Select } from "@/shared/ui/select";
 import { Spinner } from "@/shared/ui/spinner";
 import {
@@ -195,27 +196,29 @@ function ExperimentHistory({ projectId }: { projectId: string }) {
       {items !== undefined && items.length > 0 && !pageError && (
         <>
           <HistoryTable items={items} orgId={orgId} projectId={projectId} query={scopeQuery} />
-          <nav aria-label="Experiment pages" className="flex flex-wrap gap-2">
-            {(["prev", "next"] as const).map((direction) => {
-              const cursor =
-                direction === "prev" ? history.data?.prev_cursor : history.data?.next_cursor;
-              return (
-                <Button
-                  key={direction}
-                  size="sm"
-                  variant="secondary"
-                  aria-disabled={!cursor}
-                  onClick={() => {
-                    if (!cursor) return;
-                    change({ ...filters, [direction === "prev" ? "before" : "after"]: cursor });
-                    heading.current?.focus();
-                  }}
-                >
-                  {direction === "prev" ? "Previous page" : "Next page"}
-                </Button>
-              );
-            })}
-          </nav>
+          {(history.data?.prev_cursor || history.data?.next_cursor) && (
+            <nav aria-label="Experiment pages" className="flex flex-wrap gap-2">
+              {(["prev", "next"] as const).map((direction) => {
+                const cursor =
+                  direction === "prev" ? history.data?.prev_cursor : history.data?.next_cursor;
+                return (
+                  <Button
+                    key={direction}
+                    size="sm"
+                    variant="secondary"
+                    disabled={!cursor}
+                    onClick={() => {
+                      if (!cursor) return;
+                      change({ ...filters, [direction === "prev" ? "before" : "after"]: cursor });
+                      heading.current?.focus();
+                    }}
+                  >
+                    {direction === "prev" ? "Previous page" : "Next page"}
+                  </Button>
+                );
+              })}
+            </nav>
+          )}
         </>
       )}
     </section>
@@ -268,9 +271,10 @@ function HistoryFilters({
           Search
         </Button>
       </div>
-      <label className="flex min-w-0 flex-col gap-1 text-label">
-        Status
+      <div className="flex min-w-0 flex-col gap-1">
+        <Label htmlFor="history-status">Status</Label>
         <Select
+          id="history-status"
           value={filters.status ?? ""}
           onChange={(event) => {
             change({
@@ -287,10 +291,11 @@ function HistoryFilters({
             </option>
           ))}
         </Select>
-      </label>
-      <label className="flex min-w-0 max-w-64 flex-col gap-1 text-label">
-        Dataset
+      </div>
+      <div className="flex min-w-0 max-w-64 flex-col gap-1">
+        <Label htmlFor="history-dataset">Dataset</Label>
         <Select
+          id="history-dataset"
           value={filters.dataset_id ?? ""}
           onChange={(event) => {
             change({ ...filters, dataset_id: event.currentTarget.value || undefined });
@@ -306,7 +311,7 @@ function HistoryFilters({
             </option>
           ))}
         </Select>
-      </label>
+      </div>
       {problem && (
         <p id="history-search-problem" className="w-full text-label text-destructive">
           Search text is too long.
