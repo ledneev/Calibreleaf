@@ -11,6 +11,7 @@ import { BudgetPage } from "@/features/budget/BudgetPage";
 import { MembersPage } from "@/features/members/MembersPage";
 import { ProviderKeysPage } from "@/features/provider-keys/ProviderKeysPage";
 import { DatasetPage } from "@/features/projects/DatasetPage";
+import { ExperimentHistoryPage } from "@/features/experiments/ExperimentHistoryPage";
 import { ExperimentPage } from "@/features/experiments/ExperimentPage";
 import { RunForm } from "@/features/experiments/RunForm";
 import { ProjectPage } from "@/features/projects/ProjectPage";
@@ -97,6 +98,11 @@ const signedInPages: RouteObject[] = [
           { index: true, element: <Navigate to="projects" replace /> },
           { path: "projects", Component: ProjectsPage, handle: { title: "Projects" } },
           { path: "projects/:projectId", Component: ProjectPage, handle: { title: "Project" } },
+          {
+            path: "projects/:projectId/experiments",
+            Component: ExperimentHistoryPage,
+            handle: { title: "Experiments" },
+          },
           {
             path: "projects/:projectId/datasets/:datasetId",
             // The run form comes from the experiments feature as a slot (decision Р-2b-5).

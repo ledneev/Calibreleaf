@@ -12,9 +12,10 @@ import {
   useListExperimentResults,
 } from "api-client";
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
 import { useSessionData } from "@/shared/auth/use-session-data";
+import { historyReturn } from "@/shared/lib/experiment-history-path";
 import { cn } from "@/shared/lib/cn";
 import { isCanonicalUuid } from "@/shared/lib/uuid";
 import { NotFoundPage } from "@/shared/layout/NotFoundPage";
@@ -170,6 +171,7 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
     (counts.unknown ?? 0) +
     (counts.cancelled ?? 0) +
     (counts.not_run ?? 0);
+  const historyLocation = historyReturn(useLocation().state, org.id, experiment.project_id);
   const datasetPath = `/orgs/${org.id}/projects/${experiment.project_id}/datasets/${experiment.dataset_id}`;
   const refresh = () =>
     queryClient.invalidateQueries({
@@ -225,12 +227,20 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
     <>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <Link
-            to={datasetPath}
-            className="self-start text-label text-primary-text underline underline-offset-2"
-          >
-            Back to the dataset
-          </Link>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <Link
+              to={historyLocation}
+              className="text-label text-primary-text underline underline-offset-2"
+            >
+              Back to experiments
+            </Link>
+            <Link
+              to={datasetPath}
+              className="text-label text-primary-text underline underline-offset-2"
+            >
+              Back to the dataset
+            </Link>
+          </div>
           <h1
             id="page-heading"
             ref={heading}

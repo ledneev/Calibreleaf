@@ -15,6 +15,7 @@ import {
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { DATASET_MESSAGES, errorMessage } from "@/shared/api/errors";
+import { ProjectSections } from "@/shared/layout/ProjectSections";
 import { NotFoundPage } from "@/shared/layout/NotFoundPage";
 import { isCanonicalUuid } from "@/shared/lib/uuid";
 import { useOrg } from "@/shared/org/org-context";
@@ -84,6 +85,7 @@ function Project({ projectId }: { projectId: string }) {
           <p className="text-muted-foreground">{project.data.description}</p>
         )}
       </div>
+      <ProjectSections orgId={org.id} projectId={projectId} />
       <Datasets orgId={org.id} projectId={projectId} />
     </section>
   );

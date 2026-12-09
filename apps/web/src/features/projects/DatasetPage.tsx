@@ -14,6 +14,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { datasetDeleteErrorMessage, errorMessage } from "@/shared/api/errors";
 import { useSessionData } from "@/shared/auth/use-session-data";
+import { historySearch, projectExperimentsPath } from "@/shared/lib/experiment-history-path";
 import { NotFoundPage } from "@/shared/layout/NotFoundPage";
 import { isCanonicalUuid } from "@/shared/lib/uuid";
 import { useOrg } from "@/shared/org/org-context";
@@ -187,6 +188,12 @@ function Dataset({
         )}
       </div>
 
+      <Link
+        to={projectExperimentsPath(org.id, projectId) + historySearch({ dataset_id: dataset.id })}
+        className="self-start text-label text-primary-text underline underline-offset-2"
+      >
+        View experiments
+      </Link>
       {runPanel?.(dataset)}
 
       {/* Columns are the user's own data and can be many: this table alone scrolls sideways,
