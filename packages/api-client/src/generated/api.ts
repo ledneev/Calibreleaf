@@ -71,9 +71,18 @@ export const CellOutErrorCode = {
   model_unavailable: "model_unavailable",
   provider_limit_wait_too_long: "provider_limit_wait_too_long",
   request_refused_by_provider: "request_refused_by_provider",
+  budget_exhausted: "budget_exhausted",
+  cap_exhausted: "cap_exhausted",
+  provider_key_unavailable: "provider_key_unavailable",
+  rate_limit_daily_exhausted: "rate_limit_daily_exhausted",
 } as const;
 
 export interface CellOut {
+  reserved_usd?: string | null;
+  measured_usd?: string | null;
+  estimated_usd?: string | null;
+  overrun_usd?: string | null;
+  released_usd?: string | null;
   id: string;
   prompt_version_id: string;
   provider: string;
@@ -132,6 +141,30 @@ export interface DatasetOut {
   columns: string[];
   created_by: string | null;
   created_at: string;
+}
+
+export interface EstimateIn {
+  dataset_id: string;
+  prompt_version_id: string;
+  /** @maxLength 100 */
+  provider: string;
+  /** @maxLength 200 */
+  model: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_output_tokens: number;
+}
+
+export interface EstimateOut {
+  rows: number;
+  max_calls: number;
+  max_tokens: number;
+  nominal_reserve_usd: string;
+  price_table_version: number;
+  estimated_seconds: number;
+  warnings: string[];
 }
 
 export interface ExperimentIn {
@@ -325,6 +358,38 @@ export interface PasswordRequest {
   password: string;
 }
 
+export interface PoolSet {
+  operation_id: string;
+  /**
+   * @maxLength 25
+   * @pattern ^(0|[1-9][0-9]{0,11})(\.[0-9]{1,12})?$
+   */
+  amount_usd: string;
+}
+
+export interface Summary {
+  pool_total_usd: string;
+  available_usd: string;
+  open_reserved_usd: string;
+  measured_actual_usd: string;
+  estimated_actual_usd: string;
+  pending_estimated_usd: string;
+  unknown_count: number;
+  failed_estimated_count: number;
+  pool_revision: number;
+}
+
+export interface PoolUpdated {
+  operation_revision: number;
+  summary: Summary;
+}
+
+export interface Prices {
+  input_usd_per_token: string | null;
+  output_usd_per_token: string | null;
+  cached_input_usd_per_token?: string | null;
+}
+
 export interface ProjectIn {
   /**
    * @minLength 1
@@ -413,6 +478,18 @@ export interface ProviderKeyMemberView {
   last_used_at: string | null;
 }
 
+export type ResultOutCostBasis =
+  (typeof ResultOutCostBasis)[keyof typeof ResultOutCostBasis] | null;
+
+export const ResultOutCostBasis = {
+  measured: "measured",
+  estimated: "estimated",
+  zero: "zero",
+  fake: "fake",
+} as const;
+
+export type ResultOutTimings = { [key: string]: number | null } | null;
+
 export type ResultOutStatus = (typeof ResultOutStatus)[keyof typeof ResultOutStatus];
 
 export const ResultOutStatus = {
@@ -432,9 +509,31 @@ export const ResultOutErrorCode = {
   provider_unavailable: "provider_unavailable",
   rate_limited: "rate_limited",
   request_refused_by_provider: "request_refused_by_provider",
+  retry_exhausted: "retry_exhausted",
+  provider_unreachable: "provider_unreachable",
+  outcome_unknown: "outcome_unknown",
+  request_rejected: "request_rejected",
+  provider_response_invalid: "provider_response_invalid",
+  provider_key_rejected: "provider_key_rejected",
+  model_unavailable: "model_unavailable",
+  unexpected_redirect: "unexpected_redirect",
+  invalid_request: "invalid_request",
+  provider_capacity: "provider_capacity",
 } as const;
 
 export interface ResultOut {
+  nominal_cost_usd?: string | null;
+  cost_basis?: ResultOutCostBasis;
+  row_estimate_usd?: string | null;
+  estimated_input_tokens?: number | null;
+  cached_input_tokens?: number | null;
+  reasoning_tokens?: number | null;
+  price_table_version?: number | null;
+  prices?: Prices | null;
+  request_id?: string | null;
+  empty_truncated?: boolean | null;
+  timings?: ResultOutTimings;
+  http_status?: number | null;
   item_idx: number;
   status: ResultOutStatus;
   attempts: number;
@@ -1412,6 +1511,235 @@ export const useRevokeSession = <TError = HTTPValidationError, TContext = unknow
   TContext
 > => {
   return useMutation(getRevokeSessionMutationOptions(options), queryClient);
+};
+
+export const getGetBudgetUrl = (orgId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/budget`;
+};
+
+/**
+ * @summary Get Budget
+ */
+export const getBudget = async (
+  orgId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Summary> => {
+  return apiFetch<Summary>(getGetBudgetUrl(orgId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetBudgetQueryKey = (orgId: string) => {
+  return [`/api/orgs/${orgId}/budget`] as const;
+};
+
+export const getGetBudgetQueryOptions = <
+  TData = Awaited<ReturnType<typeof getBudget>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getBudget>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetBudgetQueryKey(orgId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getBudget>>> = ({ signal }) =>
+    getBudget(orgId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getBudget>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetBudgetQueryResult = NonNullable<Awaited<ReturnType<typeof getBudget>>>;
+export type GetBudgetQueryError = HTTPValidationError;
+
+export function useGetBudget<
+  TData = Awaited<ReturnType<typeof getBudget>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getBudget>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBudget>>,
+          TError,
+          Awaited<ReturnType<typeof getBudget>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetBudget<
+  TData = Awaited<ReturnType<typeof getBudget>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getBudget>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBudget>>,
+          TError,
+          Awaited<ReturnType<typeof getBudget>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetBudget<
+  TData = Awaited<ReturnType<typeof getBudget>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getBudget>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary Get Budget
+ */
+
+export function useGetBudget<
+  TData = Awaited<ReturnType<typeof getBudget>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getBudget>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetBudgetQueryOptions(orgId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getSetBudgetUrl = (orgId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/budget`;
+};
+
+/**
+ * @summary Set Budget
+ */
+export const setBudget = async (
+  orgId: string,
+  poolSet: PoolSet,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<PoolUpdated> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<PoolUpdated>(getSetBudgetUrl(orgId), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(poolSet),
+  });
+};
+
+export const getSetBudgetMutationKey = () => ["setBudget"] as const;
+
+export const getSetBudgetMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof setBudget>>,
+    TError,
+    SetBudgetMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof setBudget>>,
+  TError,
+  SetBudgetMutationVariables,
+  TContext
+> => {
+  const mutationKey = getSetBudgetMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof setBudget>>,
+    SetBudgetMutationVariables
+  > = (props) => {
+    const { orgId, data } = props ?? {};
+
+    return setBudget(orgId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SetBudgetMutationResult = NonNullable<Awaited<ReturnType<typeof setBudget>>>;
+export type SetBudgetMutationBody = PoolSet;
+export type SetBudgetMutationError = HTTPValidationError;
+export type SetBudgetMutationVariables = { orgId: string; data: PoolSet };
+
+/**
+ * @summary Set Budget
+ */
+export const useSetBudget = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof setBudget>>,
+      TError,
+      SetBudgetMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof setBudget>>,
+  TError,
+  SetBudgetMutationVariables,
+  TContext
+> => {
+  return useMutation(getSetBudgetMutationOptions(options), queryClient);
 };
 
 export const getGetLimitsUrl = () => {
@@ -4817,6 +5145,92 @@ export function useGetExperiment<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+export const getDeleteExperimentUrl = (orgId: string, experimentId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/experiments/${encodeURIComponent(String(experimentId))}`;
+};
+
+/**
+ * @summary Delete Experiment
+ */
+export const deleteExperiment = async (
+  orgId: string,
+  experimentId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getDeleteExperimentUrl(orgId, experimentId), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteExperimentMutationKey = () => ["deleteExperiment"] as const;
+
+export const getDeleteExperimentMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteExperiment>>,
+    TError,
+    DeleteExperimentMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteExperiment>>,
+  TError,
+  DeleteExperimentMutationVariables,
+  TContext
+> => {
+  const mutationKey = getDeleteExperimentMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteExperiment>>,
+    DeleteExperimentMutationVariables
+  > = (props) => {
+    const { orgId, experimentId } = props ?? {};
+
+    return deleteExperiment(orgId, experimentId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteExperimentMutationResult = NonNullable<
+  Awaited<ReturnType<typeof deleteExperiment>>
+>;
+
+export type DeleteExperimentMutationError = HTTPValidationError;
+export type DeleteExperimentMutationVariables = { orgId: string; experimentId: string };
+
+/**
+ * @summary Delete Experiment
+ */
+export const useDeleteExperiment = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof deleteExperiment>>,
+      TError,
+      DeleteExperimentMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof deleteExperiment>>,
+  TError,
+  DeleteExperimentMutationVariables,
+  TContext
+> => {
+  return useMutation(getDeleteExperimentMutationOptions(options), queryClient);
+};
+
 export const getListExperimentResultsUrl = (
   orgId: string,
   experimentId: string,
@@ -5076,6 +5490,118 @@ export const useCancelExperiment = <TError = HTTPValidationError, TContext = unk
   TContext
 > => {
   return useMutation(getCancelExperimentMutationOptions(options), queryClient);
+};
+
+export const getEstimateExperimentUrl = (orgId: string, projectId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/experiments/estimate`;
+};
+
+/**
+ * @summary Estimate Experiment
+ */
+export const estimateExperiment = async (
+  orgId: string,
+  projectId: string,
+  estimateIn: EstimateIn,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<EstimateOut> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<EstimateOut>(getEstimateExperimentUrl(orgId, projectId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(estimateIn),
+  });
+};
+
+export const getEstimateExperimentMutationKey = () => ["estimateExperiment"] as const;
+
+export const getEstimateExperimentMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof estimateExperiment>>,
+    TError,
+    EstimateExperimentMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof estimateExperiment>>,
+  TError,
+  EstimateExperimentMutationVariables,
+  TContext
+> => {
+  const mutationKey = getEstimateExperimentMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof estimateExperiment>>,
+    EstimateExperimentMutationVariables
+  > = (props) => {
+    const { orgId, projectId, data } = props ?? {};
+
+    return estimateExperiment(orgId, projectId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type EstimateExperimentMutationResult = NonNullable<
+  Awaited<ReturnType<typeof estimateExperiment>>
+>;
+export type EstimateExperimentMutationBody = EstimateIn;
+export type EstimateExperimentMutationError = HTTPValidationError;
+export type EstimateExperimentMutationVariables = {
+  orgId: string;
+  projectId: string;
+  data: EstimateIn;
+};
+
+/**
+ * @summary Estimate Experiment
+ */
+export const useEstimateExperiment = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof estimateExperiment>>,
+      TError,
+      EstimateExperimentMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof estimateExperiment>>,
+  TError,
+  EstimateExperimentMutationVariables,
+  TContext
+> => {
+  return useMutation(getEstimateExperimentMutationOptions(options), queryClient);
 };
 
 export const getListModelsUrl = () => {

@@ -183,6 +183,30 @@ class ModelUnavailable(InvalidRun):
     code = "model_unavailable"
 
 
+class BudgetInsufficient(Conflict):
+    code = "budget_insufficient"
+
+
+class ExperimentsRunning(Conflict):
+    code = "experiments_running"
+
+
+class StorageQuotaExceeded(Conflict):
+    code = "storage_quota_exceeded"
+
+
+class RequestExceedsTpm(InvalidRun):
+    code = "request_exceeds_tpm"
+
+
+class RunCapExceeded(InvalidRun):
+    code = "run_cap_exceeded"
+
+
+class ProviderKeyUnavailable(InvalidRun):
+    code = "provider_key_unavailable"
+
+
 class WeakPassword(DomainError):
     """The new password violates the policy; `reason` says which rule (safe to show)."""
 

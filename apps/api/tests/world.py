@@ -244,8 +244,11 @@ async def seed_run(
             )
         )
         await s.flush()
-        s.add(
-            ExperimentCell(
+        # Also seeds pre-finance revisions in migration tests. Name only revision 0009 columns.
+        await s.execute(
+            insert(ExperimentCell)
+            .inline()
+            .values(
                 id=run.cell,
                 org_id=org_id,
                 experiment_id=run.experiment,

@@ -97,12 +97,17 @@ async def test_the_app_cannot_write_results_or_other_columns(
         update(Experiment).values(name="x"),
         update(ExperimentCell).values(model="x"),
         update(PromptVersion).values(user_template="x"),
-        delete(Experiment),
     ):
         async with app_sessions() as s, s.begin():
             await s.execute(SET_ORG, {"v": str(a.org_id)})
             with pytest.raises(ProgrammingError, match="permission denied"):
                 await s.execute(statement)
+    async with app_sessions.begin() as s:
+        await s.execute(SET_ORG, {"v": str(a.org_id)})
+        removed = await s.scalar(
+            delete(Experiment).where(Experiment.id == a.experiment).returning(Experiment.id)
+        )
+        assert removed is None
     # What the API does: a cancel writes the statuses.
     async with app_sessions() as s, s.begin():
         await s.execute(SET_ORG, {"v": str(a.org_id)})
@@ -177,6 +182,12 @@ async def test_deleting_a_project_removes_its_runs_and_queued_jobs(
     a, b = runs["a"], runs["b"]
     async with app_sessions() as s, s.begin():
         await s.execute(SET_ORG, {"v": str(a.org_id)})
+        await s.execute(
+            update(Experiment).where(Experiment.id == a.experiment).values(status="cancelled")
+        )
+        await s.execute(
+            update(ExperimentCell).where(ExperimentCell.id == a.cell).values(status="cancelled")
+        )
         await s.execute(delete(Project).where(Project.id == a.project))
 
     async with worker_engine.begin() as conn:

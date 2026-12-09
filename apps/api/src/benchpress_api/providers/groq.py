@@ -120,7 +120,7 @@ async def open_groq(
     try:
         yield GroqAdapter(client, settings)
     finally:
-        with anyio.CancelScope(shield=True):
+        with anyio.move_on_after(settings.worker_shutdown_grace_seconds, shield=True):
             try:
                 await client.aclose()
             except Exception:
@@ -423,6 +423,8 @@ class GroqAdapter(GroqKeyChecker):
             return ProviderFailure("invalid_request")
         secret_forms = _secret_forms(secret)
         started = monotonic()
+        status = None
+        limits = RateLimits()
         try:
             with anyio.fail_after(self._deadline):
                 async with self._client.stream(
@@ -445,9 +447,17 @@ class GroqAdapter(GroqKeyChecker):
                     limits = _rate_limits(response.headers, secret_forms)
                     payload = await _read_json(response) if status in (200, 400) else {}
         except (httpx2.ConnectTimeout, httpx2.ConnectError, httpx2.PoolTimeout):
+            if status is not None:
+                return (
+                    _status_failure(status, {}, limits)
+                    if status != 200
+                    else ProviderFailure("outcome_unknown", status)
+                )
             return ProviderFailure("provider_unreachable")
         except (httpx2.HTTPError, TimeoutError):
             # Never keep the exception, request, response or its traceback in the outcome.
+            if status is not None and status != 200:
+                return _status_failure(status, {}, limits)
             return ProviderFailure("outcome_unknown")
         if status != 200:
             return _status_failure(status, payload, limits)

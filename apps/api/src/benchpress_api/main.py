@@ -16,6 +16,7 @@ from benchpress_api.db import (
 from benchpress_api.errors import ProviderKeyChecksBusy, UploadsBusy
 from benchpress_api.providers.groq import GroqKeyChecker, provider_client
 from benchpress_api.routers import auth as auth_router
+from benchpress_api.routers import budget as budget_router
 from benchpress_api.routers import datasets as datasets_router
 from benchpress_api.routers import experiments as experiments_router
 from benchpress_api.routers import invitations as invitations_router
@@ -107,6 +108,7 @@ def create_app(
         return HealthResponse(status="ok")
 
     app.include_router(auth_router.router)
+    app.include_router(budget_router.router)
     app.include_router(limits_router.router)
     app.include_router(orgs_router.router)
     app.include_router(invitations_router.router)

@@ -94,6 +94,8 @@ class ModelPrice(BaseModel):
     max_completion_tokens: Positive
     output_modalities: tuple[Literal["text", "speech", "audio", "image"], ...]
     reasoning: Literal[True, False]
+    # Status-specific Free-tier evidence belongs to the reviewed catalog entry.
+    confirmed_free_refusals: tuple[Annotated[StrictInt, Field(ge=400, le=599)], ...] = ()
     rpm: Positive | None = None
     rpd: Positive | None = None
     tpm: Positive | None = None

@@ -6,6 +6,8 @@ org_id, and children reference parents through composite foreign keys (ADR-0004)
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -16,12 +18,13 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     Text,
     UniqueConstraint,
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from benchpress_api.db import Base
@@ -53,8 +56,26 @@ CELL_ERROR_CODES = (
     "model_unavailable",
     "provider_limit_wait_too_long",
     "request_refused_by_provider",
+    "budget_exhausted",
+    "cap_exhausted",
+    "provider_key_unavailable",
+    "rate_limit_daily_exhausted",
 )
-RESULT_ERROR_CODES = ("provider_unavailable", "rate_limited", "request_refused_by_provider")
+RESULT_ERROR_CODES = (
+    "provider_unavailable",
+    "rate_limited",
+    "request_refused_by_provider",
+    "retry_exhausted",
+    "provider_unreachable",
+    "outcome_unknown",
+    "request_rejected",
+    "provider_response_invalid",
+    "provider_key_rejected",
+    "model_unavailable",
+    "unexpected_redirect",
+    "invalid_request",
+    "provider_capacity",
+)
 
 
 class Prompt(Base):
@@ -149,6 +170,18 @@ class ExperimentCell(Base):
             ["prompt_versions.org_id", "prompt_versions.id"],
             ondelete="CASCADE",
         ),
+        ForeignKeyConstraint(
+            ["org_id", "reservation_id", "experiment_id", "id"],
+            [
+                "budget_ledger.org_id",
+                "budget_ledger.original_id",
+                "budget_ledger.experiment_id",
+                "budget_ledger.cell_id",
+            ],
+            name="fk_cell_original",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
         Index("ix_experiment_cells_org_id_experiment_id", "org_id", "experiment_id"),
         Index("ix_experiment_cells_org_id_prompt_version_id", "org_id", "prompt_version_id"),
     )
@@ -157,6 +190,9 @@ class ExperimentCell(Base):
     org_id: Mapped[uuid.UUID]
     experiment_id: Mapped[uuid.UUID]
     prompt_version_id: Mapped[uuid.UUID]
+    reservation_id: Mapped[uuid.UUID | None]
+    snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    reserved_usd: Mapped[Decimal | None] = mapped_column(Numeric(24, 12))
     provider: Mapped[str] = mapped_column(Text)
     model: Mapped[str] = mapped_column(Text)
     max_output_tokens: Mapped[int] = mapped_column(Integer)
@@ -186,6 +222,13 @@ class Result(Base):
             ["dataset_items.dataset_id", "dataset_items.idx"],
             ondelete="CASCADE",
         ),
+        Index(
+            "uq_results_one_priced_running",
+            "org_id",
+            "cell_id",
+            unique=True,
+            postgresql_where=text("status='running' AND row_estimate_usd IS NOT NULL"),
+        ),
         Index("ix_results_dataset_id_item_idx", "dataset_id", "item_idx"),
         Index("ix_results_cell_id_status_item_idx", "cell_id", "status", "item_idx"),
     )
@@ -196,6 +239,21 @@ class Result(Base):
     dataset_id: Mapped[uuid.UUID]
     item_idx: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(Text)
+    row_estimate_usd: Mapped[Decimal | None] = mapped_column(Numeric(24, 12))
+    estimated_input_tokens: Mapped[int | None]
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(24, 12))
+    cost_basis: Mapped[str | None]
+    cached_input_tokens: Mapped[int | None]
+    reasoning_tokens: Mapped[int | None]
+    key_id_used: Mapped[uuid.UUID | None]
+    key_revision_used: Mapped[int | None]
+    network_retries: Mapped[int | None]
+    refusal_retries: Mapped[int | None]
+    wait_seconds: Mapped[int | None]
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    http_status: Mapped[int | None]
+    empty_truncated: Mapped[bool | None]
+    timings: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     output_text: Mapped[str | None] = mapped_column(Text)
     output_truncated: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))

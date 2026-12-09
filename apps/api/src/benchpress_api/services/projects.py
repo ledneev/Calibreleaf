@@ -4,11 +4,13 @@
 import uuid
 from datetime import datetime
 
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.db import violated_constraint
 from benchpress_api.errors import (
+    ExperimentsRunning,
     Forbidden,
     NameTaken,
     NotFound,
@@ -106,4 +108,15 @@ async def delete(db: AsyncSession, ctx: OrgContext, project_id: uuid.UUID) -> No
         db, ctx, project_id, ctx.user_id
     ):
         raise ProjectHasForeignRuns
+    active = await db.scalar(
+        text("""SELECT EXISTS(SELECT FROM experiments e JOIN experiment_cells c
+        ON (c.org_id,c.experiment_id)=(e.org_id,e.id) WHERE e.org_id=:org AND e.project_id=:project
+        AND (e.status IN ('queued','running','cancelling') OR (c.reservation_id IS NOT NULL
+            AND NOT EXISTS
+        (SELECT FROM budget_ledger l WHERE l.org_id=c.org_id AND
+            l.reservation_id=c.reservation_id AND l.kind='release'))))"""),
+        {"org": ctx.org_id, "project": project_id},
+    )
+    if active:
+        raise ExperimentsRunning
     await projects.delete_one(db, ctx, project_id)

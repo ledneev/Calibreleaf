@@ -7,8 +7,11 @@ from pydantic import ValidationError
 from sqlalchemy import text
 
 from benchpress_api.db import assert_role_subject_to_rls, create_engine
+from benchpress_api.providers.groq import open_groq
 from benchpress_api.run_settings import RunSettings, load_run_settings
+from benchpress_api.security.key_cipher import load_key_cipher
 from benchpress_worker.fake import Fake
+from benchpress_worker.financial import Runtime
 from benchpress_worker.runner import serve
 from benchpress_worker.settings import WORKER_ROLE, WorkerSettings, load_worker_settings
 
@@ -34,7 +37,15 @@ async def _serve(settings: WorkerSettings, run_settings: RunSettings) -> None:
         async with engine.connect() as conn:
             if await conn.scalar(text("SELECT current_user")) != WORKER_ROLE:
                 raise RuntimeError("Wrong database role for worker")
-        await serve(engine, run_settings, Fake(settings.environment, run_settings), stop)
+        cipher = load_key_cipher(settings.environment)
+        async with open_groq(run_settings) as adapter:
+            await serve(
+                engine,
+                run_settings,
+                Fake(settings.environment, run_settings),
+                stop,
+                Runtime(adapter, cipher),
+            )
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)

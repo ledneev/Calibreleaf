@@ -1,13 +1,11 @@
-"""The models an experiment may run (ADR-0008, sections 1 and 8a).
-
-Stage 2 PR-2a knows one: the fake provider, for development and tests only. Real providers
-and their price table come later; the list is in code, never from the user or the database.
-"""
+"""Locally reviewed model metadata and deployment admission gates."""
 
 from dataclasses import dataclass
 from typing import Literal
 
 from benchpress_api.run_settings import RunSettings
+from benchpress_api.services.pricing import ModelPrice
+from benchpress_api.services.pricing import load_price_snapshot as load_price_snapshot
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,18 +14,40 @@ class ModelSpec:
     model: str
     # The model's own output limit; None means only max_output_tokens_cap applies.
     max_output_tokens: int | None
+    price: ModelPrice | None = None
+    version: int = 0
 
 
 FAKE = ModelSpec(provider="fake", model="fake", max_output_tokens=None)
 
 
-def available_models(environment: Literal["dev", "prod"]) -> list[ModelSpec]:
+def available_models(
+    environment: Literal["dev", "prod"], settings: RunSettings | None = None
+) -> list[ModelSpec]:
     """The fake model exists only in development: production answers with none."""
-    return [FAKE] if environment == "dev" else []
+    models = [FAKE] if environment == "dev" else []
+    if settings and settings.groq_launch_enabled and settings.groq_free_revisions:
+        snapshot = load_price_snapshot()
+        models.extend(
+            ModelSpec("groq", entry.model, entry.max_completion_tokens, entry, snapshot.version)
+            for entry in snapshot.models
+            if entry.active
+            and "text" in entry.output_modalities
+            and entry.prices.input_usd_per_token is not None
+            and entry.rpm
+            and entry.tpm
+            and entry.rpd
+        )
+    return models
 
 
-def find(environment: Literal["dev", "prod"], provider: str, model: str) -> ModelSpec | None:
-    for spec in available_models(environment):
+def find(
+    environment: Literal["dev", "prod"],
+    provider: str,
+    model: str,
+    settings: RunSettings | None = None,
+) -> ModelSpec | None:
+    for spec in available_models(environment, settings):
         if (spec.provider, spec.model) == (provider, model):
             return spec
     return None

@@ -69,6 +69,7 @@ async def cells(
         select(ExperimentCell)
         .where(ExperimentCell.org_id == ctx.org_id, ExperimentCell.experiment_id == experiment_id)
         .order_by(ExperimentCell.created_at, ExperimentCell.id)
+        .execution_options(populate_existing=True)
     )
     return list(rows.all())
 

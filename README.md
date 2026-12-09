@@ -126,3 +126,22 @@ pnpm --filter api-client generate && git status --porcelain -- packages/api-clie
 - `docker/postgres/init` — owner, app and worker database roles
 - `docs/adr` — architecture decision records
 - `docs/journal.md` — AI-assisted development log
+
+### Nominal experiment budgets
+
+Members can preview a priced single-cell run at the project's `experiments/estimate` endpoint
+and read the organization's `budget` endpoint. An owner or admin sets an absolute USD pool
+with a recently authenticated session and a unique operation UUID. Monetary amounts travel
+as decimal strings. The results API distinguishes observed usage, estimated cost for a
+possibly processed call, and a confirmed zero-cost outcome. Deleting a closed project keeps
+its accounting history.
+
+Groq launch defaults to disabled. The packaged price table has no active models. A deployment
+also requires an explicitly approved Free organization, key ID and revision. A key replacement
+requires a new approval. Keep activation off during binary rollback, drain with a compatible
+worker, reconcile outstanding reservations and retain migration 0012 wherever financial data
+exists. The offline demo runs with disposable encrypted credentials and a synthetic tariff:
+
+```sh
+uv run pytest apps/api/tests/worker/test_financial_execution.py
+```

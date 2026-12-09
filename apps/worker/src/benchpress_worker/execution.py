@@ -3,14 +3,15 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import cast
+from decimal import Decimal
+from typing import Any, cast
 
-from sqlalchemy import func, literal, select, update
+from sqlalchemy import func, literal, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from benchpress_api.db import SET_LOCAL
+from benchpress_api.db import SET_LOCAL, lock_org
 from benchpress_api.models import (
     DatasetItem,
     Experiment,
@@ -21,6 +22,7 @@ from benchpress_api.models import (
 )
 from benchpress_api.run_settings import RunSettings
 from benchpress_api.services.experiments import TERMINAL
+from benchpress_worker import settlement
 from benchpress_worker.fake import Answer, Call, Fake
 from benchpress_worker.queue import Claim, database_time, owned
 
@@ -39,6 +41,9 @@ class Target:
     max_output_tokens: int
     system: str
     template: str
+    reservation_id: uuid.UUID | None
+    snapshot: dict[str, Any] | None
+    reserved_usd: Decimal | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,11 +58,20 @@ class Execution:
         self.job = job
         self.settings = settings
         self.fake = fake
+        self.priced = False
 
     @asynccontextmanager
     async def _transaction(self) -> AsyncGenerator[tuple[AsyncConnection, Target | None, datetime]]:
         async with self.engine.begin() as conn:
             await conn.execute(SET_LOCAL, {"name": "app.org_id", "value": str(self.job.org_id)})
+            await lock_org(conn, self.job.org_id)
+            await conn.execute(
+                text(
+                    "SELECT set_config('app.claim_id',:id,true), set_config('app.claim_token',"
+                    ":token,true)"
+                ),
+                {"id": str(self.job.id), "token": str(self.job.token)},
+            )
             # Stop and worker transactions serialize on the experiment. Lock its cell
             # before the queue row, the same direction as a parent-to-child cascade.
             # Claim and heartbeat only lock the queue and never wait for tenant rows.
@@ -71,6 +85,12 @@ class Execution:
             if target is None:
                 await self._set_job(conn, "failed", error_code="target_missing", lease_until=None)
             yield conn, target, now
+            if target and target.reservation_id:
+                expired = await conn.scalar(
+                    select(Job.id).where(owned(self.job), Job.lease_until <= func.clock_timestamp())
+                )
+                if expired:
+                    raise LeaseLost
 
     async def _target(self, conn: AsyncConnection) -> Target | None:
         experiment = (
@@ -95,6 +115,9 @@ class Execution:
                     ExperimentCell.max_output_tokens,
                     PromptVersion.system,
                     PromptVersion.user_template,
+                    ExperimentCell.reservation_id,
+                    ExperimentCell.snapshot,
+                    ExperimentCell.reserved_usd,
                 )
                 .join(
                     PromptVersion,
@@ -121,7 +144,13 @@ class Execution:
     async def _set_job(
         self, conn: AsyncConnection, state: str, **values: str | datetime | None
     ) -> None:
-        await conn.execute(update(Job).where(owned(self.job)).values(state=state, **values))
+        changed = await conn.execute(
+            update(Job)
+            .where(owned(self.job), Job.lease_until > func.clock_timestamp())
+            .values(state=state, **values)
+        )
+        if changed.rowcount != 1:
+            raise LeaseLost
 
     async def _set_run(
         self,
@@ -142,13 +171,21 @@ class Execution:
             .values(status=status, finished_at=finished_at, error_code=error_code)
         )
 
+        if status in TERMINAL and target.reservation_id:
+            await settlement.close(conn, self.job, target.reservation_id)
+
     async def _set_rows(
         self, conn: AsyncConnection, target: Target, before: str, after: str, now: datetime
     ) -> None:
+        values: dict[str, Any] = {"status": after, "finished_at": now}
+        if after == "unknown" and target.reservation_id:
+            values.update(
+                cost_basis="estimated",
+                cost_usd=Result.row_estimate_usd,
+                error_code="outcome_unknown",
+            )
         await conn.execute(
-            update(Result)
-            .where(self._results(target), Result.status == before)
-            .values(status=after, finished_at=now)
+            update(Result).where(self._results(target), Result.status == before).values(**values)
         )
 
     async def _finish_cancel(self, conn: AsyncConnection, target: Target, now: datetime) -> None:
@@ -171,6 +208,7 @@ class Execution:
         async with self._transaction() as (conn, target, now):
             if target is None:
                 return False
+            self.priced = target.reservation_id is not None
             if target.status in TERMINAL:
                 await self._set_job(conn, "done", lease_until=None)
                 return False
@@ -212,6 +250,12 @@ class Execution:
     def _start_error(self, target: Target) -> str | None:
         if self.job.attempts >= self.settings.job_poison_after_lease_expiries:
             return "job_attempts_exhausted"
+        if (
+            target.reservation_id
+            and target.provider == "groq"
+            and self.settings.groq_launch_enabled
+        ):
+            return None
         if not self.fake.supports(target.provider, target.model, target.max_output_tokens):
             return "model_unavailable"
         return None
@@ -221,6 +265,8 @@ class Execution:
         async with self._transaction() as (conn, target, now):
             if target is None:
                 return None
+            if target.reservation_id:
+                raise RuntimeError("Priced job requires financial authorization")
             if target.status == "cancelling":
                 await self._finish_cancel(conn, target, now)
                 return None

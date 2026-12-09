@@ -125,6 +125,12 @@ class _Sensitive:
 
 
 SENSITIVE = {
+    "set_budget": _Sensitive(
+        "PUT",
+        lambda w: f"/api/orgs/{w.org_a}/budget",
+        {"operation_id": "f7298372-ced9-446f-a0de-676d7ecc943b", "amount_usd": "1"},
+        200,
+    ),
     "change_password": _Sensitive(
         "POST", lambda w: "/api/auth/password", {"new_password": NEW_PASSWORD}, 204
     ),
@@ -173,7 +179,9 @@ NOT_SENSITIVE = {
     "upload_dataset": "ordinary work inside the organization",
     "delete_dataset": "ordinary work; the author or an admin (R13)",
     "create_prompt": "ordinary work inside the organization",
-    "create_experiment": "ordinary work inside the organization (no budget yet: PR-4)",
+    "create_experiment": "member uses the approved organization budget",
+    "delete_experiment": "author or manager removes a closed experiment",
+    "estimate_experiment": "read-only estimate",
     "cancel_experiment": "stops work: protective; the author or an admin",
 }
 

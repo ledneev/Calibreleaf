@@ -4,12 +4,12 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from benchpress_api.db import lock_org
 from benchpress_api.models import Job
 from benchpress_api.run_settings import RunSettings
 from benchpress_worker.queue import (
     _claim_for_org,  # pyright: ignore[reportPrivateUsage]
     _heartbeat,  # pyright: ignore[reportPrivateUsage]
-    _lock_org,  # pyright: ignore[reportPrivateUsage]
     claim,
     heartbeat,
 )
@@ -74,7 +74,7 @@ async def test_heartbeat_cannot_extend_a_lease_that_expired_while_waiting(
         holder.begin(),
     ):
         if block_on == "advisory":
-            await _lock_org(holder, run_a.org_id)
+            await lock_org(holder, run_a.org_id)
         else:
             await holder.execute(select(Job.id).where(Job.id == run_a.job).with_for_update())
         async with asyncio.TaskGroup() as tasks:
@@ -96,7 +96,7 @@ async def test_claim_after_wait_uses_fresh_time_for_due_and_lease(
         worker_engine.connect() as holder,
         holder.begin(),
     ):
-        await _lock_org(holder, run_a.org_id)
+        await lock_org(holder, run_a.org_id)
         async with worker_engine.connect() as contender:
             async with contender.begin(), asyncio.TaskGroup() as tasks:
                 waiting = tasks.create_task(_claim_for_org(contender, run_a.org_id, run_settings))
