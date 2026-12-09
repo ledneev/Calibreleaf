@@ -1019,3 +1019,24 @@ def test_remote_reset_times_expire_with_their_quota_windows(
         bucket.settle(org, model.model, permit, None, limits, rate_limited=False)
         clock[0] += horizon
         assert isinstance(bucket.admit(org, model, 20), limiter.Permit)
+
+
+async def test_unapproved_replacement_blocks_new_and_queued_launches(demo: Demo) -> None:
+    await demo.launch()
+    queued_url = demo.experiment
+    manager = await sign_in(demo.client, "alice@example.com")
+    (old,) = (await demo.client.get(demo.budget_url.replace("/budget", "/provider-keys"))).json()
+    new_key = "offline-only-new-revision"
+    demo.keys.add(new_key)
+    url = demo.budget_url.replace("/budget", f"/provider-keys/groq/{old['id']}?expected_revision=1")
+    changed = await demo.client.put(url, headers=manager, json={"api_key": new_key})
+    assert changed.status_code == 200 and changed.json()["revision"] == 2
+    demo.body["id"] = str(uuid.uuid4())
+    rejected = await demo.client.post(demo.url, json=demo.body, headers=manager)
+    assert rejected.json()["error"]["code"] == "provider_key_unavailable"
+    w = await demo.take()
+    await execute(w, asyncio.Event(), w.fake, demo.runtime)
+    result = (await demo.client.get(queued_url + "/results")).json()
+    assert result["experiment"]["cell"]["error_code"] == "provider_key_unavailable"
+    assert result["items"][0]["attempts"] == 0
+    assert demo.methods == ["GET", "GET"]
