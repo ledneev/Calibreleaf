@@ -932,3 +932,16 @@ async def test_app_cannot_remove_an_authorized_dataset_item(
             await conn.execute(
                 text("DELETE FROM dataset_items WHERE org_id=:org"), {"org": demo.org}
             )
+
+
+async def test_priced_unknown_requires_durable_cost(demo: Demo) -> None:
+    await demo.launch()
+    w = await demo.take()
+    assert await w.initialize()
+    send = await next_send(demo, w)
+    with pytest.raises(ProgrammingError, match="row-level security"):
+        async with demo.worker.begin() as conn:
+            await conn.execute(SET_ORG, {"v": str(demo.org)})
+            await conn.execute(
+                text("UPDATE results SET status='unknown' WHERE id=:id"), {"id": send.row.id}
+            )

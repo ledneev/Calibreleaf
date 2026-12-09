@@ -215,9 +215,10 @@ def upgrade() -> None:
     # A priced running row always participates in the single-inflight unique index.
     op.execute("""CREATE POLICY priced_result_update ON results AS RESTRICTIVE
         FOR UPDATE TO benchpress_worker USING(true) WITH CHECK (
-        status<>'running' OR row_estimate_usd IS NOT NULL OR NOT EXISTS (
-            SELECT FROM experiment_cells c WHERE c.org_id=results.org_id
-            AND c.id=results.cell_id AND c.reservation_id IS NOT NULL))""")
+        NOT EXISTS (SELECT FROM experiment_cells c WHERE c.org_id=results.org_id
+            AND c.id=results.cell_id AND c.reservation_id IS NOT NULL)
+        OR ((status<>'running' OR row_estimate_usd IS NOT NULL)
+            AND (status<>'unknown' OR (attempts>0 AND cost_basis IN ('measured','estimated')))))""")
     op.execute("""CREATE POLICY priced_result_insert ON results AS RESTRICTIVE
         FOR INSERT TO benchpress_worker WITH CHECK (
         NOT EXISTS (SELECT FROM experiment_cells c WHERE c.org_id=results.org_id
