@@ -372,6 +372,14 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
         reasoning_tokens: 3,
         cost_basis: "measured",
       });
+    await member.getByRole("link", { name: "Back to experiments" }).click();
+    const entry = member.getByRole("row").filter({ hasText: "Offline MEASURED" });
+    await expect(entry.getByText("$0.00000345", { exact: true })).toBeVisible();
+    await expect(entry.getByText("Measured", { exact: true })).toBeVisible();
+    await screenshotMatrix(member, "history", info);
+    await member.reload();
+    await member.getByRole("link", { name: "Offline MEASURED", exact: true }).click();
+    await expect(member).toHaveURL(measuredRun);
     await screenshotMatrix(member, "results", info);
     await member.getByText("Settlement details", { exact: true }).click();
     const released = member.getByText("Released to budget", { exact: true });

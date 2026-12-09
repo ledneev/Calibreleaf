@@ -10,6 +10,7 @@ from math import ceil
 from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
 
 from benchpress_api.auth import CsrfProtectedSession, CurrentSessionDep, RunSettingsDep, SettingsDep
@@ -19,6 +20,7 @@ from benchpress_api.models import Result
 from benchpress_api.org_access import MemberContext
 from benchpress_api.repositories import experiments as repo
 from benchpress_api.routers.budget import check_session, lock_writer
+from benchpress_api.services import experiment_history as history
 from benchpress_api.services import experiments, models_catalog
 from benchpress_api.services.experiments import ExperimentView, LaunchRequest
 from benchpress_api.services.pricing import Prices
@@ -143,6 +145,40 @@ class ExperimentOut(BaseModel):
     )
 
 
+class ExperimentListAuthor(BaseModel):
+    kind: history.AuthorKind
+    label: str | None
+
+
+class ExperimentListCost(BaseModel):
+    state: history.CostState
+    nominal_usd: Decimal | None
+    measured_usd: Decimal | None
+    estimated_usd: Decimal | None
+    has_unavailable_cost: bool
+
+
+class ExperimentListItem(BaseModel):
+    id: uuid.UUID
+    name: str
+    status: ExperimentStatus
+    created_at: datetime
+    dataset_id: uuid.UUID
+    dataset_name: str
+    author: ExperimentListAuthor
+    provider: str
+    model: str
+    resolved_rows: int
+    total_rows: int
+    cost: ExperimentListCost
+
+
+class ExperimentListPage(BaseModel):
+    items: list[ExperimentListItem]
+    next_cursor: str | None
+    prev_cursor: str | None
+
+
 class ResultOut(BaseModel):
     nominal_cost_usd: Decimal | None = None
     cost_basis: Literal["measured", "estimated", "zero", "fake"] | None = None
@@ -250,6 +286,90 @@ async def list_models(
         )
         for m in models_catalog.available_models(settings.environment, run_settings)
     ]
+
+
+@router.get("/projects/{project_id}/experiments")
+async def list_project_experiments(
+    project_id: uuid.UUID,
+    ctx: MemberContext,
+    db: DbSession,
+    response: Response,
+    limit: Annotated[int, Query(ge=1, le=50)] = 25,
+    after: Annotated[str | None, Query(max_length=256, pattern=r"^[A-Za-z0-9_-]+$")] = None,
+    before: Annotated[str | None, Query(max_length=256, pattern=r"^[A-Za-z0-9_-]+$")] = None,
+    status: ExperimentStatus | None = None,
+    dataset_id: uuid.UUID | None = None,
+    q: DisplayName | None = None,
+) -> ExperimentListPage:
+    """Project history, newest first. Use one cursor at a time with the same filters."""
+    scope = history.cursor_scope(ctx.org_id, project_id, status, dataset_id, q)
+    token = after or before
+    try:
+        if after is not None and before is not None:
+            raise ValueError("Use either after or before.")
+        position = history.decode_cursor(token, scope) if token is not None else None
+    except ValueError as exc:
+        raise RequestValidationError(
+            [
+                {
+                    "loc": ["query", "before" if before is not None else "after"],
+                    "type": "value_error",
+                    "msg": str(exc),
+                }
+            ]
+        ) from None
+
+    rows = await history.list_page(
+        db,
+        ctx,
+        project_id,
+        limit=limit,
+        status=status,
+        dataset_id=dataset_id,
+        search=q,
+        cursor=position,
+        before=before is not None,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    if not rows:
+        return ExperimentListPage(items=[], next_cursor=None, prev_cursor=None)
+    first, last = rows[0], rows[-1]
+    has_next, has_prev = (
+        (first.has_opposite, first.has_more)
+        if before is not None
+        else (first.has_more, first.has_opposite)
+    )
+    items: list[ExperimentListItem] = []
+    for row in rows:
+        kind, label = history.author_of(row, ctx.user_id)
+        cost = history.cost_of(row)
+        items.append(
+            ExperimentListItem(
+                id=row.id,
+                name=row.name,
+                status=cast(ExperimentStatus, row.status),
+                created_at=row.created_at,
+                dataset_id=row.dataset_id,
+                dataset_name=row.dataset_name,
+                author=ExperimentListAuthor(kind=kind, label=label),
+                provider=row.provider,
+                model=row.model,
+                resolved_rows=row.resolved_rows,
+                total_rows=row.total_rows,
+                cost=ExperimentListCost(
+                    state=cost.state,
+                    nominal_usd=cost.nominal_usd,
+                    measured_usd=cost.measured_usd,
+                    estimated_usd=cost.estimated_usd,
+                    has_unavailable_cost=cost.has_unavailable_cost,
+                ),
+            )
+        )
+    return ExperimentListPage(
+        items=items,
+        next_cursor=history.encode_cursor(last.created_at, last.id, scope) if has_next else None,
+        prev_cursor=history.encode_cursor(first.created_at, first.id, scope) if has_prev else None,
+    )
 
 
 @router.post(

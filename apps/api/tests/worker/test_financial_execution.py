@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from test_groq_completion import response_data
 
 from benchpress_api.db import create_engine, lock_org
@@ -61,6 +61,14 @@ class Demo:
         response = await self.client.post(self.url, json=self.body, headers=self.headers)
         assert response.status_code == 201, response.text
         return response.json()
+
+    async def history(self) -> dict[str, Any]:
+        response = await self.client.get(self.url)
+        assert response.status_code == 200, response.text
+        assert CANARY not in response.text
+        (item,) = response.json()["items"]
+        assert item["id"] == self.body["id"]
+        return item
 
     async def take(self) -> FinancialExecution:
         job = await claim(self.worker, self.settings)
@@ -214,6 +222,10 @@ async def test_offline_financial_execution(demo: Demo) -> None:
     assert Decimal(summary["available_usd"]) == Decimal("0.999998275")
     before = await demo.ledger()
     assert sorted(e[0] for e in before) == ["actual", "pool_set", "release", "reserve"]
+    item = await demo.history()
+    assert item["status"] == "completed" and item["resolved_rows"] == item["total_rows"] == 1
+    assert item["cost"]["state"] == "measured"
+    assert Decimal(item["cost"]["nominal_usd"]) == Decimal("0.000001725")
     demo.settings.groq_launch_enabled = False
     replay = await demo.client.post(demo.url, json=demo.body, headers=demo.headers)
     assert replay.status_code == 200 and replay.json()["status"] == "completed"
@@ -284,6 +296,8 @@ async def test_lost_authorization_ack_never_dispatches_replacement(demo: Demo) -
     assert (row["status"], row["attempts"], row["cost_basis"]) == ("unknown", 1, "estimated")
     assert [x[2] for x in entries if x[0] == "actual"] == [send.row.estimate]
     assert demo.methods == ["GET"]
+    cost = (await demo.history())["cost"]
+    assert cost["state"] == "estimated" and Decimal(cost["nominal_usd"]) == send.row.estimate
     # Resume the original sender *after* takeover and deliver its response.
     with pytest.raises(LeaseLost):
         await deliver(demo, worker, send)
@@ -332,7 +346,9 @@ class BrokenBody(httpx2.AsyncByteStream):
 
 
 @pytest.mark.parametrize("demo", [{"rows": 2}], indirect=True)
-async def test_failed_without_usage_survives_close(demo: Demo) -> None:
+async def test_failed_without_usage_survives_close(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
     demo.reply.append(httpx2.Response(400, stream=BrokenBody()))
     await demo.launch()
     worker = await demo.take()
@@ -351,7 +367,43 @@ async def test_failed_without_usage_survives_close(demo: Demo) -> None:
         Decimal((await demo.client.get(demo.budget_url)).json()["pending_estimated_usd"])
         == first.row.estimate
     )
-    await deliver(demo, worker, await next_send(demo, worker))
+    pending = await demo.history()
+    assert pending["status"] == "running" and pending["resolved_rows"] == 1
+    assert pending["cost"] == {
+        "state": "pending",
+        "nominal_usd": None,
+        "estimated_usd": None,
+        "measured_usd": None,
+        "has_unavailable_cost": False,
+    }
+    selected, committed = asyncio.Event(), asyncio.Event()
+    execute_sql = AsyncSession.execute
+
+    async def pause_history(self: AsyncSession, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        result = await execute_sql(self, statement, *args, **kwargs)
+        if "FROM experiments" in str(statement) and not selected.is_set():
+            selected.set()
+            await committed.wait()
+        return result
+
+    monkeypatch.setattr(AsyncSession, "execute", pause_history)
+    async with anyio.create_task_group() as tasks:
+
+        async def read_during_settlement() -> None:
+            assert await demo.history() == pending
+
+        tasks.start_soon(read_during_settlement)
+        with anyio.fail_after(10):
+            await selected.wait()
+            await deliver(demo, worker, await next_send(demo, worker))
+            committed.set()
+    closed = await demo.history()
+    assert closed["status"] == "completed_with_errors" and closed["resolved_rows"] == 2
+    cost = closed["cost"]
+    assert cost["state"] == "mixed" and cost["has_unavailable_cost"] is False
+    assert Decimal(cost["estimated_usd"]) == first.row.estimate
+    assert Decimal(cost["measured_usd"]) == Decimal("0.000001725")
+    assert Decimal(cost["nominal_usd"]) == first.row.estimate + Decimal("0.000001725")
     ledger = await demo.ledger()
     assert demo.methods == ["GET", "POST", "POST"]
     assert [e[2] for e in ledger if e[3] == "estimated"] == [first.row.estimate]
@@ -1538,3 +1590,14 @@ async def test_approved_long_rate_limit_closes_without_another_post(
     assert (await demo.client.get(demo.experiment)).json()["cell"]["error_code"] == code
     assert demo.methods == ["GET", "POST"]
     assert sorted(r[0] for r in await demo.ledger()) == ["pool_set", "release", "reserve"]
+
+
+async def test_history_zero_after_queued_stop(demo: Demo) -> None:
+    await demo.launch()
+    assert (await demo.history())["cost"]["state"] == "pending"
+    response = await demo.client.post(demo.experiment + "/cancel", headers=demo.headers)
+    assert response.status_code == 200 and response.json()["status"] == "cancelled"
+    item = await demo.history()
+    assert item["resolved_rows"] == 0 and item["total_rows"] == 1
+    assert item["cost"]["state"] == "zero" and Decimal(item["cost"]["nominal_usd"]) == 0
+    assert demo.methods == ["GET"]

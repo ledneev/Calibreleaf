@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
+import type { ExperimentOut, SessionOut } from "api-client";
 
 /**
  * Stage 1 from end to end (step е8, decision Р12): the owner signs in and invites a guest, the
@@ -106,6 +107,7 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
 
   const owner = await (await browser.newContext({ viewport: DESKTOP })).newPage();
   let link = "";
+  let completedRun: ExperimentOut | undefined;
 
   await test.step("the owner signs in and lands in the organization", async () => {
     await signIn(owner, ownerEmail, ownerPassword);
@@ -254,6 +256,9 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
       await owner.reload();
       await expect(owner.getByText("Completed", { exact: true })).toBeVisible();
       await expect(answer).toBeVisible();
+      completedRun = (await (
+        await owner.request.get("/api" + new URL(owner.url()).pathname)
+      ).json()) as ExperimentOut;
     } finally {
       await kill();
     }
@@ -287,6 +292,75 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
     } finally {
       await killReplacement();
     }
+  });
+
+  await test.step("find completed and queued experiments again through project history", async () => {
+    const projectUrl = datasetUrl.split("/datasets/")[0] ?? "";
+    await owner.goto(projectUrl);
+    await owner
+      .getByRole("navigation", { name: "Project sections" })
+      .getByRole("link", { name: "Experiments" })
+      .click();
+    const nameSearch = owner.getByRole("searchbox", { name: "Search by name" });
+    await nameSearch.fill("Completed run");
+    await nameSearch.press("Enter");
+    await expect(nameSearch).toBeFocused();
+    const found = owner.getByRole("link", { name: "Completed run", exact: true });
+    await expect(found).toBeVisible();
+    await owner.reload();
+    await found.focus();
+    await owner.keyboard.press("Enter");
+    await expect(owner.getByRole("heading", { name: "Completed run", level: 1 })).toBeVisible();
+    await expect(
+      owner.getByText(`echo: ${ROWS[0]?.question ?? ""}`, { exact: true }),
+    ).toBeVisible();
+    await owner.getByRole("link", { name: "Back to experiments" }).click();
+    await expect(owner.getByRole("searchbox", { name: "Search by name" })).toHaveValue(
+      "Completed run",
+    );
+
+    if (!completedRun) throw new Error("Missing smoke run fixture");
+    const { csrf_token } = (await (
+      await owner.request.get("/api/auth/session")
+    ).json()) as SessionOut;
+    for (let i = 0; i < 26; i++) {
+      const queued = await owner.request.post(
+        "/api" + new URL(projectUrl).pathname + "/experiments",
+        {
+          headers: { origin: new URL(owner.url()).origin, "x-csrf-token": csrf_token },
+          data: {
+            id: crypto.randomUUID(),
+            name: `History queued ${String(i).padStart(2, "0")}`,
+            dataset_id: completedRun.dataset_id,
+            prompt_version_id: completedRun.cell.prompt_version_id,
+            provider: "fake",
+            model: "fake",
+            max_output_tokens: 32,
+          },
+        },
+      );
+      expect(queued.status()).toBe(201);
+    }
+
+    await owner.goto(datasetUrl);
+    await owner.getByRole("link", { name: "View experiments" }).click();
+    await expect(owner).toHaveURL(/\?dataset_id=/);
+    await owner.getByRole("combobox", { name: "Status", exact: true }).selectOption("queued");
+    const next = owner.getByRole("button", { name: "Next page" });
+    await expect(next).toBeEnabled();
+    await next.click();
+    const older = owner.getByRole("link", { name: "History queued 00", exact: true });
+    await expect(older).toBeVisible();
+    const savedPage = owner.url();
+    expect(savedPage).toContain("after=");
+    expect(savedPage).toContain("status=queued");
+    expect(savedPage).toContain("dataset_id=");
+    await older.click();
+    await expect(owner.getByRole("heading", { name: "History queued 00" })).toBeVisible();
+    await owner.getByRole("link", { name: "Back to experiments" }).click();
+    await expect(owner).toHaveURL(savedPage);
+    await owner.reload();
+    await expect(older).toBeVisible();
   });
 
   await owner.context().close();
