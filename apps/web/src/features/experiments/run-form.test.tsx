@@ -496,10 +496,12 @@ test("an empty catalog retires a quote without silently replacing the visible pr
   act(() => {
     queryClient.setQueryData(getListModelsQueryKey(), []);
   });
+  await screen.findByText("This model is no longer available. Choose another model.");
   expect(screen.queryByRole("button", { name: "Run experiment" })).not.toBeInTheDocument();
   act(() => {
     queryClient.setQueryData(getListModelsQueryKey(), [GROQ]);
   });
+  await screen.findByRole("option", { name: "groq / synthetic-model" });
   expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveValue("{{question}}");
   expect(screen.queryByRole("button", { name: "Run experiment" })).not.toBeInTheDocument();
   expect(launches).toHaveLength(0);
