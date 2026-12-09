@@ -343,8 +343,9 @@ class FinancialExecution(Execution):
                     retry_at = now + timedelta(seconds=delay)
                 else:
                     error = "retry_exhausted"
-            elif failure and failure.code == "request_refused_by_provider" and approved:
-                basis, cost = "zero", Decimal(0)
+            elif failure and failure.code == "request_refused_by_provider":
+                if approved:
+                    basis, cost = "zero", Decimal(0)
                 previous = list(
                     await conn.scalars(
                         select(Result.http_status)

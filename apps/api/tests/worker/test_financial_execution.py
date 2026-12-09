@@ -968,3 +968,16 @@ async def test_worker_key_check_preserves_last_post_permit(
     await execute(w, asyncio.Event(), w.fake, demo.runtime)
     assert demo.methods == ["GET", "GET", "POST"]
     assert (await demo.client.get(demo.experiment)).json()["status"] == "completed"
+
+
+@pytest.mark.parametrize("demo", [{"rows": 4}], indirect=True)
+async def test_three_unpriced_refusals_stop_with_three_estimates(demo: Demo) -> None:
+    demo.reply.extend(httpx2.Response(413) for _ in range(4))
+    await demo.launch()
+    w = await demo.take()
+    await execute(w, asyncio.Event(), w.fake, demo.runtime)
+    assert demo.methods == ["GET", "POST", "POST", "POST"]
+    page = (await demo.client.get(demo.experiment + "/results")).json()
+    assert page["experiment"]["cell"]["error_code"] == "request_refused_by_provider"
+    assert [row["status"] for row in page["items"]] == ["failed", "failed", "failed", "not_run"]
+    assert [r[3] for r in await demo.ledger() if r[0] == "actual"] == ["estimated"] * 3
