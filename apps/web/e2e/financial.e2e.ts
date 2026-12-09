@@ -541,8 +541,10 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     const retry = owner.getByRole("button", { name: "Retry original change" });
     await expect(owner.getByText("Checking the current pool…")).toBeVisible();
     await expect(retry).toBeDisabled();
+    await expect(retry).toBeFocused();
     releaseRefresh?.();
     await expect(retry).toBeEnabled();
+    await expect(retry).toBeFocused();
     await retry.click();
     await expect(owner.getByText("Budget pool saved.")).toBeVisible();
     await owner.unroute("**" + apiRoot + "/budget");

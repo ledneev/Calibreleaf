@@ -247,7 +247,11 @@ function Budget() {
                 >
                   {ambiguous ? "Dismiss" : "Cancel"}
                 </Button>
-                <Button type="submit" busy={busy} disabled={checkingPool || poolRefreshFailed}>
+                <Button
+                  type="submit"
+                  busy={busy || checkingPool}
+                  aria-disabled={busy || checkingPool || poolRefreshFailed || undefined}
+                >
                   {ambiguous ? "Retry original change" : "Save budget"}
                 </Button>
               </DialogFooter>
