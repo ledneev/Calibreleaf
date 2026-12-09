@@ -5,6 +5,7 @@ import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { Textarea } from "@/shared/ui/textarea";
 import { SegmentedControl } from "@/shared/ui/segmented-control";
+import { Select } from "@/shared/ui/select";
 import { Slider } from "@/shared/ui/slider";
 import { Example, Section } from "./Section";
 
@@ -92,6 +93,14 @@ export function FormControls() {
   const [hide, setHide] = useState(false);
   return (
     <Section title="Selection controls">
+      <Field label="Model" className="max-w-80">
+        {(props) => (
+          <Select {...props} defaultValue="fake">
+            <option value="fake">Fake</option>
+            <option value="groq">Groq</option>
+          </Select>
+        )}
+      </Field>
       <div className="flex flex-wrap items-center gap-6">
         <SegmentedControl
           label="Prompt"

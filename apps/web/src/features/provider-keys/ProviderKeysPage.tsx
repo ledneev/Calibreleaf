@@ -407,8 +407,15 @@ function ProviderKeys({
                   <Input
                     {...props}
                     ref={apiKeyInput}
-                    type="password"
-                    autoComplete="new-password"
+                    type={
+                      typeof CSS !== "undefined" && CSS.supports("-webkit-text-security", "disc")
+                        ? "text"
+                        : "password"
+                    }
+                    className="[-webkit-text-security:disc]"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     name="api_key"
                     required
                     readOnly={busy}

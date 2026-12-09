@@ -170,6 +170,21 @@ jobs:
       - name: E2E smoke
         run: pnpm --filter web e2e
 
+      - name: Start the dedicated financial E2E database
+        env:
+          POSTGRES_DB: benchpress_financial_e2e
+          POSTGRES_PORT: "55448"
+        run: docker compose -p benchpress-financial-e2e up -d --wait --wait-timeout 120 postgres
+
+      - name: E2E financial execution (offline)
+        env:
+          BENCHPRESS_DATABASE_URL: postgresql+asyncpg://benchpress_app:benchpress_app@127.0.0.1:55448/benchpress_financial_e2e
+          BENCHPRESS_MIGRATIONS_DATABASE_URL: postgresql+asyncpg://benchpress_owner:benchpress_owner@127.0.0.1:55448/benchpress_financial_e2e
+          BENCHPRESS_WORKER_DATABASE_URL: postgresql+asyncpg://benchpress_worker:benchpress_worker@127.0.0.1:55448/benchpress_financial_e2e
+        run: |
+          uv run alembic -c apps/api/alembic.ini upgrade head
+          pnpm --filter web e2e:financial
+
       # Only on failure. The trace holds the generated password and the invitation link in
       # plain text (Playwright cannot mask them): throwaway data of this job's fresh database.
       - name: Upload the Playwright report

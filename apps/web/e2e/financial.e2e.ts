@@ -1,0 +1,625 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
+import type {
+  CreatedInvitationOut,
+  ExperimentIn,
+  PoolSet,
+  PoolUpdated,
+  ResultsPage,
+  SessionOut,
+  Summary,
+} from "api-client";
+
+function env(name: string) {
+  const value = process.env[name];
+  if (!value) throw new Error("Missing browser fixture setting " + name);
+  return value;
+}
+
+function control(name: string, value = "") {
+  const file = join(env("FINANCE_E2E_DIR"), name);
+  writeFileSync(file + ".next", value);
+  renameSync(file + ".next", file);
+}
+
+function calls(caseName: string) {
+  const path = join(env("FINANCE_E2E_DIR"), "completion-events.txt");
+  return existsSync(path)
+    ? readFileSync(path, "utf8")
+        .split(/\r?\n/)
+        .filter((line) => line === caseName).length
+    : 0;
+}
+
+async function session(page: Page): Promise<SessionOut> {
+  const result = await page.request.get("/api/auth/session");
+  expect(result.ok()).toBe(true);
+  return (await result.json()) as SessionOut;
+}
+
+async function unsafe(page: Page, path: string, method: "POST" | "PUT" | "PATCH", data: unknown) {
+  const current = await session(page);
+  const options = {
+    data,
+    headers: {
+      origin: new URL(page.url()).origin,
+      "x-csrf-token": current.csrf_token,
+    },
+  };
+  if (method === "PUT") return page.request.put(path, options);
+  if (method === "PATCH") return page.request.patch(path, options);
+  return page.request.post(path, options);
+}
+
+async function budget(page: Page, org: string): Promise<Summary> {
+  const result = await page.request.get("/api/orgs/" + org + "/budget");
+  expect(result.ok()).toBe(true);
+  return (await result.json()) as Summary;
+}
+
+async function signIn(page: Page, email: string, password: string) {
+  await page.goto("/sign-in");
+  await page.getByLabel("E-mail").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
+}
+
+async function invite(
+  browser: Browser,
+  owner: Page,
+  org: string,
+  password: string,
+  role: "admin" | "member",
+  suffix: string,
+) {
+  const reauth = await unsafe(owner, "/api/auth/reauthenticate", "POST", { password });
+  expect(reauth.status()).toBe(204);
+  const email = "finance-" + suffix + "-" + env("E2E_RUN") + "@example.com";
+  const created = await unsafe(owner, "/api/orgs/" + org + "/invitations", "POST", { email });
+  expect(created.status()).toBe(201);
+  const invitation = (await created.json()) as CreatedInvitationOut;
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(invitation.link);
+  await page.getByRole("radio", { name: "Set a password" }).click();
+  await page.getByLabel("E-mail").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Create account and join" }).click();
+  await expect(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
+  if (role === "admin") {
+    const member = (await session(page)).user.id;
+    expect((await unsafe(owner, "/api/auth/reauthenticate", "POST", { password })).status()).toBe(
+      204,
+    );
+    const changed = await unsafe(owner, "/api/orgs/" + org + "/members/" + member, "PATCH", {
+      role,
+    });
+    expect(changed.status()).toBe(204);
+  }
+  expect((await session(page)).organizations.find((entry) => entry.id === org)?.role).toBe(role);
+  return page;
+}
+
+async function reauthIfNeeded(page: Page, password: string, outcome: string) {
+  const confirmation = page.getByRole("dialog", { name: "Confirm your password" });
+  await expect(confirmation.or(page.getByText(outcome, { exact: true }))).toBeVisible();
+  if (await confirmation.isVisible()) {
+    await confirmation.getByLabel("Password").fill(password);
+    await confirmation.getByRole("button", { name: "Confirm", exact: true }).click();
+  }
+  await expect(page.getByText(outcome, { exact: true })).toBeVisible();
+}
+
+async function savePool(page: Page, amount: string, password: string) {
+  await page.getByRole("button", { name: "Change budget pool" }).click();
+  await page.getByLabel("Total pool in USD").fill(amount);
+  await page.getByRole("button", { name: "Save budget" }).click();
+  await reauthIfNeeded(page, password, "Budget pool saved.");
+}
+
+async function estimate(page: Page, dataset: string, caseName: string) {
+  await page.goto(dataset);
+  await page.getByRole("combobox", { name: "Model" }).selectOption("groq/synthetic-model");
+  await page
+    .getByLabel("Name", { exact: true })
+    .first()
+    .fill("Offline " + caseName);
+  await page.getByLabel("Prompt", { exact: true }).fill(caseName + " {{question}}");
+  await page.getByLabel("Max output tokens").fill("16");
+  await page.getByRole("button", { name: "Get estimate" }).click();
+  await expect(page.getByText("Estimated reserve", { exact: true })).toBeVisible();
+}
+
+async function launch(page: Page) {
+  await page.getByRole("button", { name: "Run experiment" }).click();
+  await expect(page).toHaveURL(/\/experiments\/[a-f0-9-]+$/);
+}
+
+async function screenshotMatrix(page: Page, label: string, info: TestInfo) {
+  for (const width of [1440, 1920, 2560, 1024, 1023, 768, 375, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      const layout = await page.locator("main").evaluate((main) => ({
+        right: Math.round(main.getBoundingClientRect().right),
+        viewport: innerWidth,
+        scroll: document.documentElement.scrollWidth,
+      }));
+      expect(layout.right, label + ": main reaches the viewport edge").toBe(layout.viewport);
+      expect(layout.scroll, label + ": page fits without horizontal scrolling").toBeLessThanOrEqual(
+        layout.viewport,
+      );
+      if ([1440, 1920, 2560, 375, 320].includes(width)) {
+        await page.screenshot({
+          path: info.outputPath(label + "-" + String(width) + "-" + theme + ".png"),
+          fullPage: true,
+        });
+      }
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
+test("internal budget, priced launch, settlement and reload through FastAPI and the worker", async ({
+  browser,
+}, info) => {
+  test.setTimeout(180_000);
+  const password = env("E2E_OWNER_PASSWORD");
+  const owner = await (
+    await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  ).newPage();
+  await signIn(owner, env("E2E_OWNER_EMAIL"), password);
+  const org = (await session(owner)).organizations[0]?.id;
+  if (!org) throw new Error("No dedicated E2E organization");
+  const pageRoot = "/orgs/" + org;
+  const apiRoot = "/api" + pageRoot;
+  const admin = await invite(browser, owner, org, password, "admin", "admin");
+  const member = await invite(browser, owner, org, password, "member", "member");
+  const other = await invite(browser, owner, org, password, "member", "other");
+  const browserErrors: string[] = [];
+  for (const page of [owner, admin, member, other])
+    page.on("pageerror", (error) => browserErrors.push(error.name));
+
+  await test.step("catalog starts off; owner registers a synthetic key", async () => {
+    expect(await (await owner.request.get("/api/models")).json()).toEqual([
+      expect.objectContaining({ provider: "fake" }),
+    ]);
+    await owner.goto(pageRoot + "/provider-keys");
+    await owner.getByRole("button", { name: "Add Groq key" }).click();
+    await owner.getByLabel("Groq API key").fill("offline-only-financial-browser-key");
+    await owner.getByRole("button", { name: "Save key" }).click();
+    await reauthIfNeeded(owner, password, "Groq API key saved.");
+    const keys = (await (await owner.request.get(apiRoot + "/provider-keys")).json()) as {
+      id: string;
+      revision: number;
+    }[];
+    expect(keys).toHaveLength(1);
+    const key = keys[0];
+    if (!key) throw new Error("No test key registered");
+    control("admission.json", JSON.stringify([org, key.id, key.revision]));
+    await expect
+      .poll(async () => (await (await owner.request.get("/api/models")).json()) as unknown)
+      .toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ provider: "groq", model: "synthetic-model" }),
+        ]),
+      );
+  });
+
+  await test.step("reauth owner, set as admin, member can only read", async () => {
+    await owner.goto(pageRoot + "/budget");
+    await expect
+      .poll(async () => (await session(owner)).reauthentication_remaining_seconds, {
+        timeout: 12_000,
+      })
+      .toBe(0);
+    await owner.getByRole("button", { name: "Change budget pool" }).click();
+    await owner.getByLabel("Total pool in USD").fill("1");
+    await owner.getByRole("button", { name: "Save budget" }).click();
+    const confirm = owner.getByRole("dialog", { name: "Confirm your password" });
+    await expect(confirm.getByLabel("Password")).toBeFocused();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(owner.getByRole("button", { name: "Save budget" })).toBeFocused();
+    expect((await budget(owner, org)).pool_revision).toBe(0);
+    await owner.getByRole("button", { name: "Save budget" }).click();
+    await reauthIfNeeded(owner, password, "Budget pool saved.");
+    await admin.goto(pageRoot + "/budget");
+    await savePool(admin, "1", password);
+    await member.goto(pageRoot + "/budget");
+    await expect(member.getByRole("heading", { name: "Organization budget" })).toBeVisible();
+    await expect(member.getByRole("button", { name: "Change budget pool" })).toHaveCount(0);
+    const denied = await unsafe(member, apiRoot + "/budget", "PUT", {
+      operation_id: crypto.randomUUID(),
+      amount_usd: "2",
+    });
+    expect(denied.status()).toBe(403);
+    await screenshotMatrix(owner, "budget", info);
+  });
+
+  await test.step("a new login in a second tab cannot replay a held write under the new cookie", async () => {
+    const before = await budget(owner, org);
+    const newTab = await owner.context().newPage();
+    let writes = 0;
+    const intercept = "**" + apiRoot + "/budget";
+    await owner.route(intercept, async (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      writes += 1;
+      if (writes !== 1) return route.continue();
+      // An already-signed-in tab routes away from the sign-in page. Use its real login API.
+      const login = await newTab.request.post("/api/auth/login", {
+        headers: { origin: new URL(owner.url()).origin },
+        data: { email: env("E2E_OWNER_EMAIL"), password },
+      });
+      expect(login.status()).toBe(200);
+      const cookie = (await owner.context().cookies(owner.url()))
+        .map(({ name, value }) => name + "=" + value)
+        .join("; ");
+      // eslint-disable-next-line no-restricted-syntax -- Delay delivery and keep the original CSRF header.
+      const response = await route.fetch({ headers: { ...route.request().headers(), cookie } });
+      expect(response.status()).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { code: "csrf_invalid" } });
+      await route.fulfill({ response });
+    });
+    await owner.getByRole("button", { name: "Change budget pool" }).click();
+    await owner.getByLabel("Total pool in USD").fill("3");
+    await owner.getByRole("button", { name: "Save budget" }).click();
+    await expect(owner.getByRole("dialog", { name: "Change budget pool" })).toHaveCount(0);
+    expect(writes).toBe(1);
+    expect(await budget(owner, org)).toEqual(before);
+    await owner.unroute(intercept);
+    await newTab.close();
+    await owner.reload();
+  });
+
+  const projectResponse = await unsafe(member, apiRoot + "/projects", "POST", {
+    name: "Answer quality",
+  });
+  expect(projectResponse.status()).toBe(201);
+  const project = (await projectResponse.json()) as { id: string };
+  const launchPath = apiRoot + "/projects/" + project.id + "/experiments";
+  const datasetResponse = await unsafe(
+    member,
+    apiRoot + "/projects/" + project.id + "/datasets",
+    "POST",
+    {
+      name: "Support questions",
+      items: [{ question: "first" }, { question: "second" }],
+    },
+  );
+  expect(datasetResponse.status()).toBe(201);
+  const dataset = (await datasetResponse.json()) as { id: string };
+  const datasetPath = pageRoot + "/projects/" + project.id + "/datasets/" + dataset.id;
+
+  await test.step("estimate saves one prompt and holds nothing; a later budget change yields a real 409", async () => {
+    const promptPosts: string[] = [];
+    member.on("request", (req) => {
+      if (req.method() === "POST" && req.url().endsWith("/prompts")) promptPosts.push(req.method());
+    });
+    const before = await budget(member, org);
+    await estimate(member, datasetPath, "BLOCKED");
+    await member.getByRole("button", { name: "Refresh estimate" }).click();
+    await expect(member.getByRole("button", { name: "Refresh estimate" })).not.toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    expect(promptPosts).toHaveLength(1);
+    expect(await budget(member, org)).toEqual(before);
+    await savePool(owner, "0", password);
+    const denied = member.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === launchPath && response.request().method() === "POST",
+    );
+    await member.getByRole("button", { name: "Run experiment" }).click();
+    const response = await denied;
+    expect(response.status()).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "budget_insufficient" } });
+    const rejected = response.request().postDataJSON() as ExperimentIn;
+    expect((await member.request.get(apiRoot + "/experiments/" + rejected.id)).status()).toBe(404);
+    await expect(member.getByText("Insufficient organization budget")).toBeVisible();
+    await expect(member.getByLabel("Prompt", { exact: true })).toHaveValue("BLOCKED {{question}}");
+    expect(calls("BLOCKED")).toBe(0);
+    await member.setViewportSize({ width: 320, height: 900 });
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320,
+    );
+    await member.screenshot({
+      path: info.outputPath("budget-denied-320-light.png"),
+      fullPage: true,
+    });
+    await member.setViewportSize({ width: 1440, height: 900 });
+    expect(Number((await budget(member, org)).open_reserved_usd)).toBe(0);
+    await savePool(owner, "1", password);
+  });
+
+  let measuredRun = "";
+  await test.step("measure live progress, then settle exact cost and reload", async () => {
+    await estimate(member, datasetPath, "MEASURED");
+    await screenshotMatrix(member, "configure", info);
+    await launch(member);
+    measuredRun = member.url();
+    await expect.poll(() => calls("MEASURED")).toBe(2);
+    await expect(member.getByText("1 of 2 rows finished")).toBeVisible();
+    await expect(member.getByText("Original reserve", { exact: true })).toBeVisible();
+    expect(Number((await budget(member, org)).open_reserved_usd)).toBeGreaterThan(0);
+    await member.reload();
+    await expect(member.getByText("1 of 2 rows finished")).toBeVisible();
+    await screenshotMatrix(member, "running", info);
+    control("release-MEASURED");
+    await expect(member.getByText("Completed", { exact: true })).toBeVisible();
+    await expect(member.getByText("$0.00000345", { exact: true })).toBeVisible();
+    const detail = member.getByRole("button", { name: "Details for row 1" });
+    await detail.focus();
+    await member.keyboard.press("Enter");
+    const dialog = member.getByRole("dialog", { name: "Row 1" });
+    await expect(dialog.getByText("Cached input tokens")).toBeVisible();
+    await expect(dialog.getByText("Reasoning tokens")).toBeVisible();
+    await expect(dialog.getByText("$0.000001725", { exact: true })).toBeVisible();
+    await member.keyboard.press("Escape");
+    await expect(detail).toBeFocused();
+    await member.reload();
+    await expect(member.getByText("Completed", { exact: true })).toBeVisible();
+    const results = (await (
+      await member.request.get("/api" + new URL(measuredRun).pathname + "/results")
+    ).json()) as ResultsPage;
+    expect(results.items).toHaveLength(2);
+    for (const row of results.items)
+      expect(row).toMatchObject({
+        input_tokens: 8,
+        cached_input_tokens: 2,
+        output_tokens: 4,
+        reasoning_tokens: 3,
+        cost_basis: "measured",
+      });
+    await screenshotMatrix(member, "results", info);
+    await member.getByText("Settlement details", { exact: true }).click();
+    const released = member.getByText("Released to budget", { exact: true });
+    const estimated = member.getByText("Estimated", { exact: true });
+    await expect(released).toBeVisible();
+    await expect(estimated).toBeVisible();
+    expect((await released.boundingBox())?.x).toBe((await estimated.boundingBox())?.x);
+    await member.screenshot({ path: info.outputPath("settlement-aligned-desktop.png") });
+
+    await owner.reload();
+    await expect(owner.getByText("$0.99999655", { exact: true })).toBeVisible();
+    const settled = await budget(owner, org);
+    expect(Number(settled.open_reserved_usd)).toBe(0);
+    expect(settled.available_usd.replace(/0+$/, "")).toBe("0.99999655");
+    expect(calls("MEASURED")).toBe(2);
+    await info.attach("financial-proof", {
+      contentType: "application/json",
+      body: JSON.stringify(
+        {
+          pool: settled.pool_total_usd,
+          available: settled.available_usd,
+          measured: settled.measured_actual_usd,
+          estimated: settled.estimated_actual_usd,
+          openReserve: settled.open_reserved_usd,
+          released: results.experiment.cell.released_usd,
+          resultCount: results.items.length,
+          mockCompletions: calls("MEASURED"),
+          usage: [8, 2, 4, 3],
+        },
+        null,
+        2,
+      ),
+    });
+  });
+
+  await test.step("unknown outcome shows estimated cost and unavailable usage", async () => {
+    await estimate(member, datasetPath, "UNKNOWN");
+    await launch(member);
+    await expect.poll(() => calls("UNKNOWN")).toBe(2);
+    expect(Number((await budget(member, org)).pending_estimated_usd)).toBeGreaterThan(0);
+    control("release-UNKNOWN");
+    await expect(member.getByText("Completed with errors", { exact: true })).toBeVisible();
+    await member.getByRole("button", { name: "Details for row 1" }).click();
+    const dialog = member.getByRole("dialog", { name: "Row 1" });
+    await expect(dialog.getByText("Estimated", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Unavailable", { exact: true }).first()).toBeVisible();
+    await member.keyboard.press("Escape");
+    expect(calls("UNKNOWN")).toBe(2);
+    const summary = await budget(member, org);
+    expect(summary.unknown_count).toBe(2);
+    expect(Number(summary.pending_estimated_usd)).toBe(0);
+    expect(Number(summary.estimated_actual_usd)).toBeGreaterThan(0);
+  });
+
+  await test.step("Stop protects prior results; the author or admin may stop", async () => {
+    const prepared = await unsafe(
+      member,
+      apiRoot + "/projects/" + project.id + "/datasets",
+      "POST",
+      {
+        name: "Stop fixture",
+        items: [{ question: "first" }, { question: "second" }, { question: "third" }],
+      },
+    );
+    expect(prepared.status()).toBe(201);
+    const stopDataset = (await prepared.json()) as { id: string };
+    await estimate(
+      member,
+      pageRoot + "/projects/" + project.id + "/datasets/" + stopDataset.id,
+      "STOP",
+    );
+    await launch(member);
+    await expect.poll(() => calls("STOP")).toBe(2);
+    const runUrl = member.url();
+    await other.goto(runUrl);
+    await expect(other.getByText("1 of 3 rows finished")).toBeVisible();
+    await expect(other.getByRole("button", { name: "Stop run…" })).toHaveCount(0);
+    const denied = await unsafe(other, "/api" + new URL(runUrl).pathname + "/cancel", "POST", {});
+    expect(denied.status()).toBe(403);
+    await admin.goto(runUrl);
+    await admin.getByRole("button", { name: "Stop run…" }).click();
+    await admin
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Stop run", exact: true })
+      .click();
+    await expect(admin.getByText("Stopping", { exact: true })).toBeVisible();
+    control("release-STOP");
+    await expect(admin.getByText("Cancelled", { exact: true }).first()).toBeVisible();
+    await expect(admin.getByText("Synthetic answer", { exact: true }).first()).toBeVisible();
+    const stopped = (await (
+      await admin.request.get("/api" + new URL(runUrl).pathname + "/results")
+    ).json()) as ResultsPage;
+    expect(stopped.items).toHaveLength(3);
+    expect(stopped.items[2]).toMatchObject({ status: "cancelled", attempts: 0 });
+    expect(calls("STOP")).toBe(2);
+  });
+
+  await test.step("lost launch response recovers the committed UUID after reload", async () => {
+    await estimate(member, datasetPath, "RECOVERY");
+    let committed: ExperimentIn | undefined;
+    let pendingUrl = "";
+    const intercept = "**" + launchPath;
+    await member.route(
+      intercept,
+      async (route) => {
+        if (route.request().method() !== "POST") return route.continue();
+        const body = route.request().postDataJSON() as ExperimentIn;
+        // eslint-disable-next-line no-restricted-syntax -- The browser fixture forwards to the real API before dropping a response.
+        const response = await route.fetch();
+        expect(response.status()).toBe(201);
+        pendingUrl = member.url();
+        await member.route("**" + apiRoot + "/experiments/" + body.id, (read) => read.abort());
+        committed = body;
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await member.getByRole("button", { name: "Run experiment" }).click();
+    await expect.poll(() => committed?.id).toBeTruthy();
+    if (!committed) throw new Error("No launch POST captured");
+    // Open the bookmarked recovery URL in a fresh document, eliminating any in-memory retry data.
+    expect(new URL(pendingUrl).searchParams.get("pendingRun")).toBe(committed.id);
+    await expect(member.getByText(/Run not confirmed yet/)).toBeVisible();
+    await member.setViewportSize({ width: 320, height: 900 });
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320,
+    );
+    await member.screenshot({
+      path: info.outputPath("run-recovery-320-light.png"),
+      fullPage: true,
+    });
+    await member.setViewportSize({ width: 1440, height: 900 });
+    await member.unroute("**" + apiRoot + "/experiments/" + committed.id);
+    await member.goto(pendingUrl);
+    await expect(member).toHaveURL(new RegExp("/experiments/" + committed.id + "$"));
+    await expect(member.getByText("Completed", { exact: true })).toBeVisible();
+    expect(calls("RECOVERY")).toBe(2);
+  });
+
+  await test.step("lost PUT response keeps the original operation id", async () => {
+    await owner.goto(pageRoot + "/budget");
+    // Refresh auth so the one intercepted PUT is the write, not the reauth challenge.
+    expect((await unsafe(owner, "/api/auth/reauthenticate", "POST", { password })).status()).toBe(
+      204,
+    );
+    const before = await budget(owner, org);
+    let operation: PoolSet | undefined;
+    let releaseRefresh: (() => void) | undefined;
+    const delayedRefresh = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    await owner.route("**" + apiRoot + "/budget", async (route) => {
+      if (route.request().method() !== "PUT") {
+        if (operation !== undefined) await delayedRefresh;
+        return route.continue();
+      }
+      if (operation === undefined) {
+        operation = route.request().postDataJSON() as PoolSet;
+        // eslint-disable-next-line no-restricted-syntax -- The browser fixture forwards to the real API before dropping a response.
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        await route.abort();
+      } else {
+        expect(route.request().postDataJSON()).toEqual(operation);
+        // eslint-disable-next-line no-restricted-syntax -- The browser fixture forwards to the real API before dropping a response.
+        const response = await route.fetch();
+        const body = (await response.json()) as PoolUpdated;
+        expect(body.operation_revision).toBe(before.pool_revision + 1);
+        await route.fulfill({ response });
+      }
+    });
+    await owner.getByRole("button", { name: "Change budget pool" }).click();
+    await owner.getByLabel("Total pool in USD").fill("1.01");
+    await owner.getByRole("button", { name: "Save budget" }).click();
+    const retry = owner.getByRole("button", { name: "Retry original change" });
+    await expect(owner.getByText("Checking the current pool…")).toBeVisible();
+    await expect(retry).toBeDisabled();
+    await expect(retry).toBeFocused();
+    releaseRefresh?.();
+    await expect(retry).toBeEnabled();
+    await expect(retry).toBeFocused();
+    await retry.click();
+    await expect(owner.getByText("Budget pool saved.")).toBeVisible();
+    await owner.unroute("**" + apiRoot + "/budget");
+    expect((await budget(owner, org)).pool_revision).toBe(before.pool_revision + 1);
+  });
+
+  await test.step("a verified replacement still needs launch approval", async () => {
+    await owner.goto(pageRoot + "/provider-keys");
+    await owner.getByRole("button", { name: "Replace", exact: true }).click();
+    await owner.getByLabel("Groq API key").fill("offline-only-financial-browser-key");
+    await owner.getByRole("button", { name: "Save key" }).click();
+    await reauthIfNeeded(owner, password, "Groq API key saved.");
+    const keys = (await (await owner.request.get(apiRoot + "/provider-keys")).json()) as {
+      id: string;
+      revision: number;
+    }[];
+    const key = keys[0];
+    if (!key) throw new Error("Missing replacement key");
+    expect(key.revision).toBe(2);
+    await estimate(member, datasetPath, "BLOCKED");
+    await expect(member.getByText("Key verified", { exact: true })).toBeVisible();
+    await member.getByRole("button", { name: "Run experiment" }).click();
+    await expect(
+      member.getByText("Groq key unavailable for this run", { exact: true }),
+    ).toBeVisible();
+    await expect(member.getByLabel("Prompt", { exact: true })).toHaveValue("BLOCKED {{question}}");
+    expect(calls("BLOCKED")).toBe(0);
+    await member.setViewportSize({ width: 320, height: 900 });
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320,
+    );
+    await member.emulateMedia({ colorScheme: "dark" });
+    await member.screenshot({ path: info.outputPath("key-denied-320-dark.png"), fullPage: true });
+    await member.setViewportSize({ width: 1440, height: 900 });
+    await member.emulateMedia({ colorScheme: "light" });
+    control("admission.json", JSON.stringify([org, key.id, key.revision]));
+  });
+
+  await test.step("overrun creates an internal deficit; a partial increase leaves it negative", async () => {
+    await estimate(member, datasetPath, "OVERRUN");
+    await launch(member);
+    await expect(member.getByText("The result exceeded the reserved estimate.")).toBeVisible();
+    await owner.goto(pageRoot + "/budget");
+    await expect(owner.getByRole("heading", { name: "Budget deficit" })).toBeVisible();
+    expect((await budget(owner, org)).available_usd).toMatch(/^-/);
+    await savePool(owner, "1.1", password);
+    expect((await budget(owner, org)).available_usd).toMatch(/^-/);
+    expect(calls("OVERRUN")).toBe(1);
+    await owner.screenshot({ path: info.outputPath("budget-deficit-1440-light.png") });
+  });
+
+  await test.step("Groq can be disabled again while existing experiments and fake still work", async () => {
+    await estimate(member, datasetPath, "BLOCKED");
+    control("disabled");
+    await expect
+      .poll(async () => (await (await owner.request.get("/api/models")).json()) as unknown)
+      .toEqual([expect.objectContaining({ provider: "fake" })]);
+    await member.getByRole("button", { name: "Refresh estimate" }).click();
+    await expect(member.getByRole("button", { name: "Run experiment" })).toHaveCount(0);
+    await expect(member.getByLabel("Prompt", { exact: true })).toHaveValue("BLOCKED {{question}}");
+    await member.goto(datasetPath);
+    await member.getByLabel("Prompt", { exact: true }).fill("{{question}}");
+    await member.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(member.getByText("Completed", { exact: true })).toBeVisible();
+    await expect(member.getByRole("heading", { name: "Nominal cost", exact: true })).toHaveCount(0);
+    await member.goto(measuredRun);
+    await expect(member.getByText("$0.00000345", { exact: true })).toBeVisible();
+  });
+  expect(browserErrors).toEqual([]);
+});

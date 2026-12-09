@@ -182,6 +182,7 @@ function OrgNavigation() {
       <ShellLink to={`/orgs/${orgId}/projects`}>Projects</ShellLink>
       <ShellLink to={`/orgs/${orgId}/members`}>Members</ShellLink>
       <ShellLink to={`/orgs/${orgId}/provider-keys`}>Provider keys</ShellLink>
+      <ShellLink to={`/orgs/${orgId}/budget`}>Budget</ShellLink>
     </nav>
   );
 }

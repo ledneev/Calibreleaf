@@ -11,6 +11,7 @@
     "format": "prettier --write .",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
+    "e2e:financial": "playwright test --config playwright.financial.config.ts",
     "e2e": "playwright test && playwright test --config playwright.byok.config.ts"
   },
   "dependencies": {

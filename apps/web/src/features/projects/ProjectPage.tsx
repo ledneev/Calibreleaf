@@ -144,6 +144,9 @@ function Datasets({ orgId, projectId }: { orgId: string; projectId: string }) {
               <TableHead className={FROM_MD}>Columns</TableHead>
               <TableHead className={FROM_MD}>Added by</TableHead>
               <TableHead className={FROM_MD}>Created</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -152,7 +155,7 @@ function Datasets({ orgId, projectId }: { orgId: string; projectId: string }) {
                 <TableCell className={cn("font-medium", MAIN_CELL)}>
                   <Link
                     to={`datasets/${dataset.id}`}
-                    className="text-primary-text underline-offset-2 hover:underline"
+                    className="text-primary-text underline underline-offset-2"
                   >
                     {dataset.name}
                   </Link>
@@ -170,6 +173,13 @@ function Datasets({ orgId, projectId }: { orgId: string; projectId: string }) {
                 <TableCell className={FROM_MD}>{author(dataset.created_by)}</TableCell>
                 <TableCell className={cn("font-data", FROM_MD)}>
                   {created.format(new Date(dataset.created_at))}
+                </TableCell>
+                <TableCell className="text-right">
+                  <Button asChild size="sm" variant="secondary">
+                    <Link to={"datasets/" + dataset.id} aria-label={"Open " + dataset.name}>
+                      Open
+                    </Link>
+                  </Button>
                 </TableCell>
               </TableRow>
             ))}

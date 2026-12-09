@@ -19,6 +19,7 @@ export const COVERED_UI = [
   "progress",
   "quality-bar",
   "segmented-control",
+  "select",
   "sheet",
   "skeleton",
   "slider",

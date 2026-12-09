@@ -1,7 +1,10 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { getListModelsQueryKey } from "api-client";
 import type {
   DatasetOut,
+  EstimateOut,
+  Summary,
   ExperimentIn,
   ExperimentOut,
   ItemsPage,
@@ -64,10 +67,12 @@ type Answer = (body: ExperimentIn) => Response | Promise<Response>;
 
 function setup({
   models = [FAKE],
+  startPath = PATH,
   launch = [(body) => HttpResponse.json(experimentOf(body), { status: 201 })],
   lookup = () => HttpResponse.json({ error: { code: "not_found" } }, { status: 404 }),
 }: {
   models?: ModelOut[];
+  startPath?: string;
   launch?: Answer[];
   lookup?: (id: string) => Response;
 } = {}) {
@@ -142,7 +147,7 @@ function setup({
       }),
     ),
   );
-  return { ...renderRoutes(PATH, routes), prompts, launches, lookups };
+  return { ...renderRoutes(startPath, routes), prompts, launches, lookups };
 }
 
 const form = () => screen.findByRole("form", { name: "Run a prompt" });
@@ -347,4 +352,157 @@ describe("the run form on the dataset page", () => {
       timeout.mockRestore();
     }
   });
+});
+
+const GROQ: ModelOut = { provider: "groq", model: "synthetic-model", max_output_tokens: 128 };
+const PROJECT_API = `/api/orgs/${ORG_ID}/projects/${PROJECT_ID}`;
+const QUOTE: EstimateOut = {
+  rows: 2,
+  max_calls: 18,
+  max_tokens: 100,
+  nominal_reserve_usd: "0.000001725",
+  price_table_version: 1,
+  estimated_seconds: 1,
+  warnings: ["tpd_unconfirmed"],
+};
+
+function pricedEndpoints(
+  estimate: () => Response | Promise<Response> = () => HttpResponse.json(QUOTE),
+) {
+  server.use(
+    http.post(PROJECT_API + "/experiments/estimate", estimate),
+    http.get(`/api/orgs/${ORG_ID}/provider-keys`, () =>
+      HttpResponse.json([{ provider: "groq", status: "valid", last_used_at: null }]),
+    ),
+    http.get(`/api/orgs/${ORG_ID}/budget`, () =>
+      HttpResponse.json<Summary>({
+        pool_total_usd: "1",
+        available_usd: "1",
+        measured_actual_usd: "0",
+        estimated_actual_usd: "0",
+        pending_estimated_usd: "0",
+        open_reserved_usd: "0",
+        unknown_count: 0,
+        failed_estimated_count: 0,
+        pool_revision: 1,
+      }),
+    ),
+  );
+}
+
+async function requestEstimate() {
+  const panel = await form();
+  await typeText(within(panel).getByRole("textbox", { name: "Prompt" }), "{{question}}");
+  await userEvent.click(within(panel).getByRole("button", { name: "Get estimate" }));
+}
+
+test("a rejected replay after an ambiguous launch leaves the original UUID recoverable", async () => {
+  let committed: ExperimentOut | undefined;
+  let found = false;
+  pricedEndpoints();
+  const { address, launches, prompts } = setup({
+    models: [GROQ],
+    launch: [
+      (body) => {
+        committed = experimentOf(body);
+        return HttpResponse.error();
+      },
+      () => HttpResponse.json({ error: { code: "forbidden" } }, { status: 403 }),
+    ],
+    lookup: () =>
+      found
+        ? HttpResponse.json(committed)
+        : HttpResponse.json({ error: { code: "not_found" } }, { status: 404 }),
+  });
+  await requestEstimate();
+  expect(await screen.findByText("$0.000001725")).toBeVisible();
+  await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+  await screen.findByText(/Run not confirmed yet/);
+  const marker = address();
+  expect(marker).toBe(PATH + "?pendingRun=" + (launches[0]?.id ?? ""));
+  await userEvent.click(await screen.findByRole("button", { name: "Retry original launch" }));
+  await waitFor(() => {
+    expect(launches).toHaveLength(2);
+  });
+  expect(launches[1]).toEqual(launches[0]);
+  expect(prompts).toHaveLength(1);
+  expect(address()).toBe(marker);
+  found = true;
+  await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+  await waitFor(() => {
+    expect(address()).toBe(`/orgs/${ORG_ID}/experiments/${launches[0]?.id ?? ""}`);
+  });
+});
+
+test("a deferred estimate cannot restore a draft after leaving the dataset", async () => {
+  let complete: ((value: Response) => void) | undefined;
+  const response = new Promise<Response>((resolve) => {
+    complete = resolve;
+  });
+  let calls = 0;
+  pricedEndpoints(() => {
+    calls += 1;
+    return response;
+  });
+  const { router, launches } = setup({ models: [GROQ] });
+  await requestEstimate();
+  await waitFor(() => {
+    expect(calls).toBe(1);
+  });
+  await act(async () => {
+    await router.navigate(`/orgs/${ORG_ID}/budget`);
+  });
+  complete?.(HttpResponse.json(QUOTE));
+  await act(async () => {
+    await router.navigate(PATH);
+  });
+  const current = await form();
+  expect(within(current).getByRole("textbox", { name: "Prompt" })).toHaveValue("");
+  expect(screen.queryByText("Estimated reserve", { exact: true })).not.toBeInTheDocument();
+  expect(launches).toHaveLength(0);
+});
+
+test("a pending URL uses the original run even when the deployment catalog is empty", async () => {
+  const original = experimentOf({
+    id: "00000000-0000-4000-8000-000000000033",
+    name: "Recovered",
+    dataset_id: DATASET_ID,
+    prompt_version_id: VERSION_ID,
+    model: GROQ.model,
+    provider: GROQ.provider,
+    max_output_tokens: 16,
+  });
+  const { address, launches } = setup({
+    models: [],
+    startPath: PATH + "?pendingRun=" + original.id,
+    lookup: () => HttpResponse.json(original),
+  });
+  await waitFor(() => {
+    expect(address()).toBe(`/orgs/${ORG_ID}/experiments/${original.id}`);
+  });
+  expect(launches).toHaveLength(0);
+});
+
+test("an empty catalog retires a quote without silently replacing the visible prompt", async () => {
+  pricedEndpoints();
+  const { queryClient, launches } = setup({ models: [GROQ] });
+  await requestEstimate();
+  expect(await screen.findByRole("button", { name: "Run experiment" })).toBeVisible();
+  expect(screen.getByText("Estimate ready. Review the reserve before launching.")).toHaveAttribute(
+    "role",
+    "status",
+  );
+
+  act(() => {
+    queryClient.setQueryData(getListModelsQueryKey(), []);
+  });
+  await screen.findByText("This model is no longer available. Choose another model.");
+  expect(screen.queryByRole("button", { name: "Run experiment" })).not.toBeInTheDocument();
+  act(() => {
+    queryClient.setQueryData(getListModelsQueryKey(), [GROQ]);
+  });
+  await screen.findByRole("option", { name: "groq / synthetic-model" });
+  expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveValue("{{question}}");
+  expect(screen.queryByRole("button", { name: "Run experiment" })).not.toBeInTheDocument();
+  expect(launches).toHaveLength(0);
 });

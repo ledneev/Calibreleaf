@@ -334,7 +334,7 @@ function after401(error: ApiError, sentGeneration: number): void {
 // --- The wrapper ------------------------------------------------------------------------------
 
 type ApiRequestInit = RequestInit & {
-  /** Secret-bearing writes can decline a CSRF replay after a session refresh. */
+  /** Sensitive writes can keep the starting session’s CSRF token for the entire request. */
   retryCsrf?: false;
 };
 
@@ -352,12 +352,14 @@ export async function apiFetch<T>(url: string, options: ApiRequestInit): Promise
   // A repeat runs only under the identity the request was built for: a sign-in, sign-out or
   // expiry while it waited for a fresh token or for the dialog ends it with the original error.
   const startGeneration = generation;
+  const startToken = csrfToken;
 
   for (;;) {
     const headers = new Headers(options.headers);
     headers.delete("X-CSRF-Token");
-    if (!SAFE_METHODS.has(method) && csrfToken !== null) {
-      headers.set("X-CSRF-Token", csrfToken);
+    const token = retryCsrf === false ? startToken : csrfToken;
+    if (!SAFE_METHODS.has(method) && token !== null) {
+      headers.set("X-CSRF-Token", token);
     }
     const sentGeneration = generation;
     const sentUserId = currentUserId;
