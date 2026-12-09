@@ -917,3 +917,18 @@ async def test_takeover_receipt_discards_late_measured_outcome(demo: Demo) -> No
         await w.receipt(send, result)
     assert demo.methods == ["GET", "POST"]
     assert [r[3] for r in await demo.ledger() if r[0] == "actual"] == ["estimated"]
+
+
+async def test_app_cannot_remove_an_authorized_dataset_item(
+    demo: Demo, app_engine: AsyncEngine
+) -> None:
+    await demo.launch()
+    w = await demo.take()
+    assert await w.initialize()
+    await next_send(demo, w)
+    with pytest.raises(ProgrammingError, match="permission denied"):
+        async with app_engine.begin() as conn:
+            await conn.execute(SET_ORG, {"v": str(demo.org)})
+            await conn.execute(
+                text("DELETE FROM dataset_items WHERE org_id=:org"), {"org": demo.org}
+            )

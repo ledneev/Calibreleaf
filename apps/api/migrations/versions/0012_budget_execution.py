@@ -230,6 +230,8 @@ def upgrade() -> None:
         f"ALTER POLICY provider_key_events_worker_insert ON provider_key_events WITH CHECK "
         f"({TENANT} AND actor_user_id IS NULL AND event IN ('verified','marked_invalid'))"
     )
+    # Removing a single input item would cascade to an authorized result before settlement.
+    op.execute("REVOKE DELETE ON dataset_items FROM benchpress_app")
     op.execute("GRANT DELETE ON experiments TO benchpress_app")
     op.execute(f"""CREATE POLICY terminal_delete ON experiments AS RESTRICTIVE FOR DELETE TO
         benchpress_app
@@ -277,6 +279,7 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION public.guard_cell_delete()")
     op.execute("DROP POLICY terminal_delete ON experiments")
     op.execute("REVOKE DELETE ON experiments FROM benchpress_app")
+    op.execute("GRANT DELETE ON dataset_items TO benchpress_app")
     op.execute(
         f"ALTER POLICY provider_key_events_worker_insert ON provider_key_events WITH CHECK "
         f"({TENANT} AND actor_user_id IS NULL)"
