@@ -1353,3 +1353,22 @@ async def test_terminal_receipt_validates_estimated_failure(demo: Demo) -> None:
     events = await demo.ledger()
     assert [r[2] for r in events if r[3] == "estimated"] == [send.row.estimate]
     assert sum(r[0] == "release" for r in events) == 1
+
+
+@pytest.mark.parametrize("demo", [{"rows": 2}], indirect=True)
+async def test_settled_result_is_immutable_for_worker(demo: Demo) -> None:
+    await demo.launch()
+    w = await demo.take()
+    assert await w.initialize()
+    send = await next_send(demo, w)
+    await deliver(demo, w, send)
+    async with demo.worker.begin() as conn:
+        await conn.execute(SET_ORG, {"v": str(demo.org)})
+        changed = await conn.execute(
+            text("UPDATE results SET cost_basis='zero', cost_usd=0 WHERE id=:id"),
+            {"id": send.row.id},
+        )
+        assert changed.rowcount == 0
+    await deliver(demo, w, await next_send(demo, w))
+    page = (await demo.client.get(demo.experiment + "/results")).json()
+    assert all(r["cost_basis"] == "measured" for r in page["items"])

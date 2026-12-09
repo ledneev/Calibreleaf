@@ -222,7 +222,11 @@ def upgrade() -> None:
                     budget_ledger.amount_usd=c.reserved_usd+adjustment-spent))))))""")
     # A priced running row always participates in the single-inflight unique index.
     op.execute("""CREATE POLICY priced_result_update ON results AS RESTRICTIVE
-        FOR UPDATE TO benchpress_worker USING(true) WITH CHECK (
+        FOR UPDATE TO benchpress_worker USING (NOT EXISTS (
+            SELECT 1 FROM experiment_cells c JOIN budget_ledger a
+              ON a.org_id=c.org_id AND a.reservation_id=c.reservation_id
+            WHERE c.org_id=results.org_id AND c.id=results.cell_id
+              AND a.kind='actual' AND a.result_id=results.id)) WITH CHECK (
         NOT EXISTS (SELECT FROM experiment_cells c WHERE c.org_id=results.org_id
             AND c.id=results.cell_id AND c.reservation_id IS NOT NULL)
         OR ((status<>'running' OR row_estimate_usd IS NOT NULL)
