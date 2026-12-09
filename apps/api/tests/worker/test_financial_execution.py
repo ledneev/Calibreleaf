@@ -981,3 +981,41 @@ async def test_three_unpriced_refusals_stop_with_three_estimates(demo: Demo) -> 
     assert page["experiment"]["cell"]["error_code"] == "request_refused_by_provider"
     assert [row["status"] for row in page["items"]] == ["failed", "failed", "failed", "not_run"]
     assert [r[3] for r in await demo.ledger() if r[0] == "actual"] == ["estimated"] * 3
+
+
+@pytest.mark.parametrize("demo", [{"rows": 2}], indirect=True)
+async def test_successful_response_cannot_impose_retry_after(demo: Demo) -> None:
+    demo.reply.append(httpx2.Response(200, json=response_data(), headers={"retry-after": "999999"}))
+    await demo.launch()
+    w = await demo.take()
+    await execute(w, asyncio.Event(), w.fake, demo.runtime)
+    assert (await demo.client.get(demo.experiment)).json()["status"] == "completed"
+    assert demo.methods == ["GET", "POST", "POST"]
+
+
+def test_remote_reset_times_expire_with_their_quota_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from benchpress_api.providers.base import RateLimits
+    from benchpress_worker import limiter
+
+    clock = [100.0]
+    monkeypatch.setattr(limiter, "monotonic", lambda: clock[0])
+    model = (
+        PriceSnapshot.model_validate_json(
+            (Path(__file__).parents[1] / "fixtures/prices-synthetic.json").read_bytes()
+        )
+        .models[0]
+        .model_copy(update={"rpm": 4, "rpd": 10, "tpm": 200})
+    )
+    for limits, horizon in (
+        (RateLimits(remaining_tokens=0, reset_tokens="999d"), 60),
+        (RateLimits(remaining_requests=0, reset_requests="999d"), 86400),
+    ):
+        bucket = limiter.Limiter()
+        org = uuid.uuid4()
+        permit = bucket.admit(org, model, 20)
+        assert isinstance(permit, limiter.Permit)
+        bucket.settle(org, model.model, permit, None, limits, rate_limited=False)
+        clock[0] += horizon
+        assert isinstance(bucket.admit(org, model, 20), limiter.Permit)

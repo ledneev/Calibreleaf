@@ -561,7 +561,12 @@ class FinancialExecution(Execution):
             start = monotonic()
             outcome = await runtime.adapter.complete(send.row.request, send.secret)
             runtime.limiter.settle(
-                self.job.org_id, row.terms.model.model, permit, outcome.usage, outcome.rate_limits
+                self.job.org_id,
+                row.terms.model.model,
+                permit,
+                outcome.usage,
+                outcome.rate_limits,
+                rate_limited=isinstance(outcome, ProviderFailure) and outcome.status == 429,
             )
             try:
                 await self.record_outcome(send, outcome, round((monotonic() - start) * 1000))

@@ -67,14 +67,21 @@ class Limiter:
                 debits.remove(permit)
 
     def settle(
-        self, org: uuid.UUID, model: str, permit: Permit, usage: Usage | None, limits: RateLimits
+        self,
+        org: uuid.UUID,
+        model: str,
+        permit: Permit,
+        usage: Usage | None,
+        limits: RateLimits,
+        *,
+        rate_limited: bool,
     ) -> None:
         w = self.windows[org, model]
         if usage:
             permit.tokens = usage.input_tokens + usage.output_tokens
-        delays: list[float] = [limits.retry_after_seconds or 0]
+        delays: list[float] = [min(60, limits.retry_after_seconds or 0) if rate_limited else 0]
         if limits.remaining_requests == 0:
-            delays.append(reset_seconds(limits.reset_requests) or 60)
+            delays.append(min(86400, reset_seconds(limits.reset_requests) or 60))
         if limits.remaining_tokens == 0:
-            delays.append(reset_seconds(limits.reset_tokens) or 60)
+            delays.append(min(60, reset_seconds(limits.reset_tokens) or 60))
         w.blocked_until = max(w.blocked_until, monotonic() + max(delays))
