@@ -373,6 +373,14 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
         cost_basis: "measured",
       });
     await screenshotMatrix(member, "results", info);
+    await member.getByText("Settlement details", { exact: true }).click();
+    const released = member.getByText("Released to budget", { exact: true });
+    const estimated = member.getByText("Estimated", { exact: true });
+    await expect(released).toBeVisible();
+    await expect(estimated).toBeVisible();
+    expect((await released.boundingBox())?.x).toBe((await estimated.boundingBox())?.x);
+    await member.screenshot({ path: info.outputPath("settlement-aligned-desktop.png") });
+
     await owner.reload();
     await expect(owner.getByText("$0.99999655", { exact: true })).toBeVisible();
     const settled = await budget(owner, org);
