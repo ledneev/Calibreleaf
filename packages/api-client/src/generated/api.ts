@@ -188,6 +188,77 @@ export interface ExperimentIn {
   max_output_tokens: number;
 }
 
+export type ExperimentListAuthorKind =
+  (typeof ExperimentListAuthorKind)[keyof typeof ExperimentListAuthorKind];
+
+export const ExperimentListAuthorKind = {
+  self: "self",
+  member: "member",
+  former_member: "former_member",
+  unknown: "unknown",
+} as const;
+
+export interface ExperimentListAuthor {
+  kind: ExperimentListAuthorKind;
+  label: string | null;
+}
+
+export type ExperimentListCostState =
+  (typeof ExperimentListCostState)[keyof typeof ExperimentListCostState];
+
+export const ExperimentListCostState = {
+  pending: "pending",
+  unknown: "unknown",
+  zero: "zero",
+  fake: "fake",
+  measured: "measured",
+  estimated: "estimated",
+  mixed: "mixed",
+} as const;
+
+export interface ExperimentListCost {
+  state: ExperimentListCostState;
+  nominal_usd: string | null;
+  measured_usd: string | null;
+  estimated_usd: string | null;
+  has_unavailable_cost: boolean;
+}
+
+export type ExperimentListItemStatus =
+  (typeof ExperimentListItemStatus)[keyof typeof ExperimentListItemStatus];
+
+export const ExperimentListItemStatus = {
+  draft: "draft",
+  queued: "queued",
+  running: "running",
+  cancelling: "cancelling",
+  cancelled: "cancelled",
+  completed: "completed",
+  completed_with_errors: "completed_with_errors",
+  failed: "failed",
+} as const;
+
+export interface ExperimentListItem {
+  id: string;
+  name: string;
+  status: ExperimentListItemStatus;
+  created_at: string;
+  dataset_id: string;
+  dataset_name: string;
+  author: ExperimentListAuthor;
+  provider: string;
+  model: string;
+  resolved_rows: number;
+  total_rows: number;
+  cost: ExperimentListCost;
+}
+
+export interface ExperimentListPage {
+  items: ExperimentListItem[];
+  next_cursor: string | null;
+  prev_cursor: string | null;
+}
+
 export type ExperimentOutStatus = (typeof ExperimentOutStatus)[keyof typeof ExperimentOutStatus];
 
 export const ExperimentOutStatus = {
@@ -657,6 +728,33 @@ export type DeleteProviderKeyParams = {
    */
   expected_revision: number;
 };
+
+export type ListProjectExperimentsParams = {
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+  after?: string | null;
+  before?: string | null;
+  status?: ListProjectExperimentsStatus;
+  dataset_id?: string | null;
+  q?: string | null;
+};
+
+export type ListProjectExperimentsStatus =
+  (typeof ListProjectExperimentsStatus)[keyof typeof ListProjectExperimentsStatus] | null;
+
+export const ListProjectExperimentsStatus = {
+  draft: "draft",
+  queued: "queued",
+  running: "running",
+  cancelling: "cancelling",
+  cancelled: "cancelled",
+  completed: "completed",
+  completed_with_errors: "completed_with_errors",
+  failed: "failed",
+} as const;
 
 export type ListExperimentResultsParams = {
   /**
@@ -4900,6 +4998,179 @@ export const useDeleteProviderKey = <TError = _KeyError, TContext = unknown>(
 > => {
   return useMutation(getDeleteProviderKeyMutationOptions(options), queryClient);
 };
+
+export const getListProjectExperimentsUrl = (
+  orgId: string,
+  projectId: string,
+  params?: ListProjectExperimentsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/experiments?${stringifiedParams}`
+    : `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/experiments`;
+};
+
+/**
+ * Project history, newest first. Use one cursor at a time with the same filters.
+ * @summary List Project Experiments
+ */
+export const listProjectExperiments = async (
+  orgId: string,
+  projectId: string,
+  params?: ListProjectExperimentsParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ExperimentListPage> => {
+  return apiFetch<ExperimentListPage>(getListProjectExperimentsUrl(orgId, projectId, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListProjectExperimentsQueryKey = (
+  orgId: string,
+  projectId: string,
+  params?: ListProjectExperimentsParams,
+) => {
+  return [
+    `/api/orgs/${orgId}/projects/${projectId}/experiments`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getListProjectExperimentsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listProjectExperiments>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  params?: ListProjectExperimentsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listProjectExperiments>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListProjectExperimentsQueryKey(orgId, projectId, params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listProjectExperiments>>> = ({ signal }) =>
+    listProjectExperiments(orgId, projectId, params, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined && projectId !== null && projectId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listProjectExperiments>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type ListProjectExperimentsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listProjectExperiments>>
+>;
+export type ListProjectExperimentsQueryError = HTTPValidationError;
+
+export function useListProjectExperiments<
+  TData = Awaited<ReturnType<typeof listProjectExperiments>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  params: undefined | ListProjectExperimentsParams,
+  options: {
+    query: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listProjectExperiments>>, TError, TData>
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProjectExperiments>>,
+          TError,
+          Awaited<ReturnType<typeof listProjectExperiments>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListProjectExperiments<
+  TData = Awaited<ReturnType<typeof listProjectExperiments>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  params?: ListProjectExperimentsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listProjectExperiments>>, TError, TData>
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProjectExperiments>>,
+          TError,
+          Awaited<ReturnType<typeof listProjectExperiments>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListProjectExperiments<
+  TData = Awaited<ReturnType<typeof listProjectExperiments>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  params?: ListProjectExperimentsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listProjectExperiments>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Project Experiments
+ */
+
+export function useListProjectExperiments<
+  TData = Awaited<ReturnType<typeof listProjectExperiments>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  params?: ListProjectExperimentsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listProjectExperiments>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListProjectExperimentsQueryOptions(orgId, projectId, params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getCreateExperimentUrl = (orgId: string, projectId: string) => {
   return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/experiments`;

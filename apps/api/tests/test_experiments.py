@@ -592,3 +592,134 @@ def test_the_api_statuses_are_the_database_ones() -> None:
     assert get_args(schemas.ResultStatus) == models.RESULT_STATUSES
     assert get_args(schemas.CellErrorCode) == models.CELL_ERROR_CODES
     assert get_args(schemas.ResultErrorCode) == models.RESULT_ERROR_CODES
+
+
+async def test_project_history_keyset_filters_and_access(
+    everyone: World,
+    client: AsyncClient,
+    other_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    owner = await sign_in(client, "alice@example.com")
+    member = await sign_in(other_client, "carol@example.com")
+    setup = await make_setup(client, everyone, owner)
+    sibling = await make_setup(client, everyone, owner)
+    bob = await sign_in(client, "bob@example.com")
+    foreign = await make_setup(client, replace(everyone, org_a=everyone.org_b), bob)
+    assert (await launch(client, foreign, bob)).status_code == 201
+    owner = await sign_in(client, "alice@example.com")
+    monkeypatch.setattr(schemas, "utc_now", lambda: datetime(2026, 12, 10, tzinfo=UTC))
+    assert (await launch(client, sibling, owner, name="Wrong project")).status_code == 201
+
+    expected: list[str] = []
+    for user, headers, name in [
+        (client, owner, "alpha"),
+        (other_client, member, "ALPHA %_!"),
+        (client, owner, "alpha tail"),
+    ]:
+        response = await launch(user, setup, headers, name=name)
+        assert response.status_code == 201, response.text
+        expected.append(response.json()["id"])
+    expected.sort(reverse=True)
+
+    reads: list[str] = []
+    execute = AsyncSession.execute
+
+    async def observe(self: AsyncSession, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        sql = str(statement)
+        if "FROM experiments" in sql or "budget_ledger" in sql or "FROM results" in sql:
+            reads.append(sql)
+        return await execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", observe)
+    first = await other_client.get(setup.experiments_url, params={"limit": 1})
+    assert first.status_code == 200, first.text
+    assert len(reads) == 1
+    assert first.headers["cache-control"] == "no-store"
+    page = first.json()
+    assert page["prev_cursor"] is None
+    ids: list[str] = []
+    while True:
+        (item,) = page["items"]
+        ids.append(item["id"])
+        assert (item["status"], item["resolved_rows"], item["total_rows"]) == ("queued", 0, 3)
+        assert item["cost"]["state"] == "fake"
+        assert set(item) == {
+            "id",
+            "name",
+            "status",
+            "created_at",
+            "dataset_id",
+            "dataset_name",
+            "author",
+            "provider",
+            "model",
+            "resolved_rows",
+            "total_rows",
+            "cost",
+        }
+        if not page["next_cursor"]:
+            break
+        next_page = await other_client.get(
+            setup.experiments_url, params={"limit": 1, "after": page["next_cursor"]}
+        )
+        assert next_page.status_code == 200, next_page.text
+        page = next_page.json()
+    assert ids == expected
+    for run_id in reversed(expected[:-1]):
+        prev_page = await other_client.get(
+            setup.experiments_url, params={"limit": 1, "before": page["prev_cursor"]}
+        )
+        assert prev_page.status_code == 200, prev_page.text
+        page = prev_page.json()
+        assert [x["id"] for x in page["items"]] == [run_id]
+    assert page["prev_cursor"] is None
+
+    listing = await client.get(
+        setup.experiments_url,
+        params={"q": "alpha %_!", "status": "queued", "dataset_id": setup.dataset},
+    )
+    assert listing.status_code == 200, listing.text
+    (item,) = listing.json()["items"]
+    assert item["name"] == "ALPHA %_!"
+    assert item["author"] == {"kind": "member", "label": "carol@example.com"}
+    that_run = item["id"]
+    mine = await other_client.get(setup.experiments_url, params={"q": "%_!"})
+    assert mine.json()["items"][0]["author"] == {"kind": "self", "label": None}
+
+    assert (
+        await client.get(setup.experiments_url, params={"dataset_id": sibling.dataset})
+    ).status_code == 404
+    assert (
+        await client.get(setup.experiments_url, params={"dataset_id": foreign.dataset})
+    ).status_code == 404
+    assert (await client.get(foreign.experiments_url)).status_code == 404
+    assert (
+        await client.get(setup.experiments_url.replace(setup.project, foreign.project))
+    ).status_code == 404
+    for params in [
+        {"q": "tail", "after": first.json()["next_cursor"]},
+        {"after": "broken"},
+        {"after": "broken", "before": "broken"},
+        {"after": "a" * 257},
+        {"limit": 51},
+    ]:
+        assert (await client.get(setup.experiments_url, params=params)).status_code == 422
+    assert (await client.get(setup.experiments_url, params={"status": "failed"})).json()[
+        "items"
+    ] == []
+
+    removed = await client.delete(
+        f"/api/orgs/{everyone.org_a}/members/{everyone.carol}", headers=owner
+    )
+    assert removed.status_code == 204, removed.text
+    assert (await other_client.get(setup.experiments_url)).status_code == 404
+    after = await client.get(setup.experiments_url)
+    assert after.status_code == 200 and "carol@example.com" not in after.text
+    former = next(x for x in after.json()["items"] if x["id"] == that_run)
+    assert former["author"] == {"kind": "former_member", "label": None}
