@@ -1413,7 +1413,7 @@ async def test_replaced_key_ignores_blocked_get_rejection(
         await holder.commit()
         assert await process
     demo.settings.groq_free_revisions |= {(demo.org, send.key.id, send.key.revision + 1)}
-    await w.run_priced(asyncio.Event(), demo.runtime)
+    await execute(w, asyncio.Event(), w.fake, demo.runtime)
     assert (await demo.client.get(demo.experiment)).json()["status"] == "completed"
     assert demo.methods == ["GET", "POST"]
 
@@ -1445,3 +1445,30 @@ def test_late_quota_header_cannot_reopen_exhausted_window(
     assert bucket.admit(org, model, 1) == 3
     clock[0] += 3
     assert isinstance(bucket.admit(org, model, 1), limiter.Permit)
+
+
+async def test_two_terminal_callbacks_leave_one_charge_and_deleted_id(demo: Demo) -> None:
+    await demo.launch()
+    w = await demo.take()
+    assert await w.initialize()
+    send = await next_send(demo, w)
+    outcome = await demo.runtime.adapter.complete(send.row.request, send.secret)
+    writes = await asyncio.gather(
+        w.record_outcome(send, outcome, 1),
+        w.record_outcome(send, outcome, 1),
+        return_exceptions=True,
+    )
+    assert (
+        sum(x is None for x in writes) == 1 and sum(isinstance(x, LeaseLost) for x in writes) == 1
+    )
+    before = await demo.ledger()
+    assert [r[0] for r in before].count("actual") == [r[0] for r in before].count("release") == 1
+    amount = (await demo.client.get(demo.budget_url)).json()
+    assert (await demo.client.delete(demo.experiment, headers=demo.headers)).status_code == 204
+    demo.settings.groq_launch_enabled = False
+    repeat = await demo.client.post(demo.url, json=demo.body, headers=demo.headers)
+    assert repeat.status_code == 409 and repeat.json()["error"]["code"] == "conflict"
+    assert (
+        await demo.client.get(demo.budget_url)
+    ).json() == amount and await demo.ledger() == before
+    assert demo.methods == ["GET", "POST"]

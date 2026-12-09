@@ -279,7 +279,11 @@ async def create_experiment(
         max_output_tokens=body.max_output_tokens,
     )
     quote = None
-    if body.provider == "groq" and not await repo.get(db, ctx, body.id):
+    if (
+        body.provider == "groq"
+        and not await repo.get(db, ctx, body.id)
+        and not await experiments.was_reserved(db, ctx, body.id)
+    ):
         quote = await experiments.estimate(
             db, ctx, project_id, spec, settings.environment, run_settings
         )

@@ -149,6 +149,19 @@ async def estimate(
     return Estimate(terms, reserve, dataset.row_count, limiter_total, limiter_largest)
 
 
+async def was_reserved(db: AsyncSession, ctx: OrgContext, experiment_id: uuid.UUID) -> bool:
+    return (
+        await db.scalar(
+            select(BudgetEntry.id).where(
+                BudgetEntry.org_id == ctx.org_id,
+                BudgetEntry.experiment_id == experiment_id,
+                BudgetEntry.subtype == "original",
+            )
+        )
+        is not None
+    )
+
+
 async def launch(
     db: AsyncSession,
     ctx: OrgContext,
@@ -164,13 +177,7 @@ async def launch(
         raise NotFound
     if await repo.get(db, ctx, request.experiment_id):
         return Launched(await _repeat(db, ctx, project_id, request), False)
-    if await db.scalar(
-        select(BudgetEntry.id).where(
-            BudgetEntry.org_id == ctx.org_id,
-            BudgetEntry.experiment_id == request.experiment_id,
-            BudgetEntry.subtype == "original",
-        )
-    ):
+    if await was_reserved(db, ctx, request.experiment_id):
         raise Conflict
     spec = models_catalog.find(environment, request.provider, request.model, run_settings)
     if spec is None:
