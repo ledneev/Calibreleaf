@@ -114,6 +114,7 @@ class CheckPrice(Protocol):
         *,
         key: str = KEY,
         action: str = "check",
+        snapshot: Path = SNAPSHOT,
     ) -> tuple[int, str, int]: ...
 
 
@@ -127,6 +128,7 @@ def check(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> 
         *,
         key: str = KEY,
         action: str = "check",
+        snapshot: Path = SNAPSHOT,
     ) -> tuple[int, str, int]:
         seen: list[httpx2.Request] = []
 
@@ -148,7 +150,7 @@ def check(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> 
         monkeypatch.setattr(getpass, "getpass", prompt)
         output = io.StringIO()
         exit_code = await price_commands.prices_command(
-            argparse.Namespace(snapshot=str(SNAPSHOT), prices_action=action),
+            argparse.Namespace(snapshot=str(snapshot), prices_action=action),
             stdout=output,
             stderr=output,
         )
@@ -233,6 +235,30 @@ async def test_matching_pricing_and_pull_without_pricing(check: CheckPrice) -> N
     assert (
         json.loads(output.split("\n", 1)[1])["models"][0]["prices"]["input_usd_per_token"] is None
     )
+
+
+async def test_unpriced_snapshot_does_not_pass_check(check: CheckPrice, tmp_path: Path) -> None:
+    payload = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    unpriced = {
+        "input_usd_per_token": None,
+        "output_usd_per_token": None,
+        "cached_input_usd_per_token": None,
+    }
+    payload["models"][0]["prices"] = unpriced
+    snapshot = tmp_path / "unpriced.json"
+    snapshot.write_text(json.dumps(payload), encoding="utf-8")
+
+    def respond(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"data": [{"id": MODEL}]})
+
+    assert await check(respond, snapshot=snapshot) == (
+        1,
+        "error: Groq price lookup failed (pricing_fields_missing, HTTP 200)",
+        1,
+    )
+    code, output, calls = await check(respond, snapshot=snapshot, action="pull")
+    assert (code, calls) == (0, 1)
+    assert json.loads(output)["models"][0]["prices"] == unpriced
 
 
 class FailingStream(httpx2.AsyncByteStream):
