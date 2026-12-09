@@ -56,13 +56,14 @@ def test_estimate_reads_each_value_once_for_repeated_utf8_placeholders(
     data = {"q": "\U0001f40b{{q}}", "n": True}
     system = "\u00e9"
     expected = len((system + render(template, data)).encode())
-    calls = []
+    calls = 0
 
-    def observe(value):
-        calls.append(value)
+    def observe(value: str | int | float | bool | None) -> str:
+        nonlocal calls
+        calls += 1
         return value_text(value)
 
     monkeypatch.setattr(prompt_template, "value_text", observe)
     layout = prompt_template.PromptSize.compile(system, template)
     assert layout.rendered_bytes(data) == expected
-    assert len(calls) == 3
+    assert calls == 3

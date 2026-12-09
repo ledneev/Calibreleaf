@@ -881,14 +881,27 @@ async def test_scheduler_survives_lost_authorization_ack(
             )
         return send
 
+    settled = asyncio.Event()
+    record = FinancialExecution.record_outcome
+
+    async def observe(
+        worker: FinancialExecution,
+        send: Send,
+        outcome: CompletionResult | ProviderFailure,
+        latency: int,
+    ) -> None:
+        await record(worker, send, outcome, latency)
+        settled.set()
+
+    monkeypatch.setattr(FinancialExecution, "record_outcome", observe)
     monkeypatch.setattr(FinancialExecution, "authorize", lose_ack)
     async with asyncio.timeout(15), asyncio.TaskGroup() as tasks:
         tasks.create_task(
             serve(demo.worker, demo.settings, Fake("dev", demo.settings), stop, demo.runtime)
         )
         await lost.wait()
-        while (await demo.client.get(demo.experiment)).json()["status"] != "completed":
-            await asyncio.sleep(0.02)
+        await settled.wait()
+        assert (await demo.client.get(demo.experiment)).json()["status"] == "completed"
         stop.set()
     assert demo.methods == ["GET", "POST"]
     async with demo.worker.begin() as conn:

@@ -19,7 +19,7 @@ class Permit:
 @dataclass
 class Window:
     minute: deque[Permit] = field(default_factory=deque[Permit])
-    day: deque[Permit] = field(default_factory=deque[float])
+    day: deque[Permit] = field(default_factory=deque[Permit])
     blocked_until: float = 0
 
 
