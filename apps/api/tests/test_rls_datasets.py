@@ -80,10 +80,14 @@ async def test_other_org_rows_cannot_be_changed(
             update(Dataset).where(Dataset.id == b_dataset).values(name="x"),
             delete(Dataset).where(Dataset.id == b_dataset),
             update(DatasetItem).where(DatasetItem.dataset_id == b_dataset).values(data={}),
-            delete(DatasetItem).where(DatasetItem.dataset_id == b_dataset),
         ):
             result = await s.execute(statement.execution_options(synchronize_session=False))
             assert result.rowcount == 0  # type: ignore[attr-defined]
+
+    with pytest.raises(DBAPIError, match="permission denied"):
+        async with app_sessions() as s, s.begin():
+            await s.execute(SET_ORG, {"v": str(world.org_a)})
+            await s.execute(delete(DatasetItem).where(DatasetItem.dataset_id == b_dataset))
 
     with pytest.raises(DBAPIError, match="row-level security"):
         async with app_sessions() as s, s.begin():

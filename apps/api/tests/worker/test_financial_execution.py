@@ -509,7 +509,7 @@ async def test_cross_tenant_overlapping_credentials(
     demo: Demo,
     everyone: World,
     other_client: AsyncClient,
-    app_engine: AsyncEngine,
+    superuser_database_url: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     second = "offline-canary-tenant-two"
@@ -601,9 +601,9 @@ async def test_cross_tenant_overlapping_credentials(
             key_value.encode().hex(),
         )
     ]
-    for org, browser, run in (
-        (demo.org, demo.client, demo.experiment),
-        (everyone.org_b, other_client, prefix + "/experiments/" + body["id"]),
+    for browser, run in (
+        (demo.client, demo.experiment),
+        (other_client, prefix + "/experiments/" + body["id"]),
     ):
         response = await browser.get(run + "/results")
         row = response.json()["items"][0]
@@ -613,26 +613,31 @@ async def test_cross_tenant_overlapping_credentials(
             and row["output_text"] is None
         )
         assert all(s not in response.text + str(response.headers) for s in forms)
-        async with app_engine.begin() as conn:
-            await conn.execute(SET_ORG, {"v": str(org)})
-            for table in (
+    # The disposable DBA observes even append-only audit and encrypted columns.
+    # All API and worker operations above run as their normal database roles.
+    audit = create_engine(superuser_database_url)
+    try:
+        async with audit.begin() as conn:
+            await conn.execute(text("SET TRANSACTION READ ONLY"))
+            tables = list(
+                await conn.scalars(
+                    text("SELECT quote_ident(tablename) FROM pg_tables WHERE schemaname='public'")
+                )
+            )
+            assert {
                 "results",
                 "budget_ledger",
                 "provider_keys",
                 "provider_key_events",
-                "experiment_cells",
-                "experiments",
-            ):
-                data = await conn.scalars(
-                    text(f"SELECT row_to_json(t)::text FROM {table} t WHERE org_id=:org"),
-                    {"org": org},
+                "job_queue",
+            } <= set(tables)
+            for table in tables:
+                rows = await conn.scalars(
+                    text(f"SELECT row_to_json(t)::text FROM public.{table} t")
                 )
-                assert all(s not in value for value in data for s in forms)
-        async with demo.worker.connect() as conn:
-            jobs = await conn.scalars(
-                text("SELECT row_to_json(j)::text FROM job_queue j WHERE org_id=:org"), {"org": org}
-            )
-            assert all(s not in value for value in jobs for s in forms)
+                assert all(secret not in value for value in rows for secret in forms), table
+    finally:
+        await audit.dispose()
     assert all(s not in caplog.text for s in forms)
 
 
