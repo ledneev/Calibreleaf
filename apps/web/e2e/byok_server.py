@@ -1,5 +1,7 @@
 """Run the real API against a disposable DB and a network-free Groq transport."""
 
+import os
+
 import httpx2
 import uvicorn
 
@@ -18,6 +20,8 @@ def _groq(request: httpx2.Request) -> httpx2.Response:
 
 
 if __name__ == "__main__":
-    options = uvicorn_options(host="127.0.0.1", port=8000, reload=False)
+    options = uvicorn_options(
+        host="127.0.0.1", port=int(os.environ.get("BENCHPRESS_WEB_API_PORT", "8000")), reload=False
+    )
     options.update(app=create_app(provider_transport=httpx2.MockTransport(_groq)), factory=False)
     uvicorn.run(**options)

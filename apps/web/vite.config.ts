@@ -13,7 +13,9 @@ export default defineConfig({
     // Same origin in dev, as in production behind the reverse proxy (ADR-0006): the session
     // cookie and the CSRF checks rely on it. No changeOrigin: it would only rewrite Host;
     // Set-Cookie passes through unchanged either way.
-    proxy: { "/api": { target: "http://127.0.0.1:8000" } },
+    proxy: {
+      "/api": { target: `http://127.0.0.1:${process.env.BENCHPRESS_WEB_API_PORT ?? "8000"}` },
+    },
   },
   test: {
     environment: "jsdom",

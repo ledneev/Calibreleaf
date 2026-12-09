@@ -170,6 +170,9 @@ jobs:
       - name: E2E smoke
         run: pnpm --filter web e2e
 
+      - name: E2E financial execution (offline)
+        run: pnpm --filter web e2e:financial
+
       # Only on failure. The trace holds the generated password and the invitation link in
       # plain text (Playwright cannot mask them): throwaway data of this job's fresh database.
       - name: Upload the Playwright report
