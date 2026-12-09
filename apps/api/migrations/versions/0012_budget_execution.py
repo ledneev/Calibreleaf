@@ -203,7 +203,15 @@ def upgrade() -> None:
                (r.status IN ('pending','running') OR (r.cost_basis IN ('measured',
                    'estimated') AND NOT EXISTS
                   (SELECT 1 FROM budget_ledger a WHERE a.org_id=c.org_id AND
-                      a.reservation_id=c.reservation_id AND a.result_id=r.id))))
+                      a.reservation_id=c.reservation_id AND a.result_id=r.id
+                      AND (a.generation,a.result_status,a.basis,a.amount_usd) =
+                          (r.attempts,r.status,r.cost_basis,r.cost_usd)
+                      AND (a.input_tokens,a.output_tokens,a.cached_input_tokens,a.reasoning_tokens)
+                          IS NOT DISTINCT FROM
+                          (CASE WHEN r.cost_basis='estimated' THEN r.estimated_input_tokens ELSE
+                               r.input_tokens END, CASE WHEN r.cost_basis='estimated' THEN
+                               c.max_output_tokens ELSE r.output_tokens END,
+                           r.cached_input_tokens,r.reasoning_tokens)))))
             AND EXISTS (SELECT 1 FROM (SELECT coalesce(sum(amount_usd) FILTER(WHERE
                 kind='actual'),0) spent,
                 coalesce(sum(amount_usd) FILTER(WHERE subtype='overrun'),0) adjustment FROM

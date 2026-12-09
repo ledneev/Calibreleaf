@@ -1339,3 +1339,17 @@ async def test_ddl_waits_for_uncommitted_financial_history(
         with pytest.raises(IntegrityError, match="preserve_financial_history"):
             await attempt
     assert (await demo.client.get(demo.budget_url)).json()["pool_revision"] == 2
+
+
+async def test_terminal_receipt_validates_estimated_failure(demo: Demo) -> None:
+    demo.reply.append(httpx2.Response(400, stream=BrokenBody()))
+    await demo.launch()
+    worker = await demo.take()
+    assert await worker.initialize()
+    send = await next_send(demo, worker)
+    failed = await demo.runtime.adapter.complete(send.row.request, send.secret)
+    await worker.record_outcome(send, failed, 1)
+    assert await worker.receipt(send, failed)
+    events = await demo.ledger()
+    assert [r[2] for r in events if r[3] == "estimated"] == [send.row.estimate]
+    assert sum(r[0] == "release" for r in events) == 1

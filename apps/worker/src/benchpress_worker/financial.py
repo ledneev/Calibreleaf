@@ -530,9 +530,16 @@ class FinancialExecution(Execution):
             or row.error_code not in (outcome.code, "retry_exhausted")
         ):
             raise RuntimeError("Financial receipt differs from failed outcome")
-        if row.cell_status not in ("running", "queued", "cancelling") and (
-            row.released is None or row.released != row.expected_release
+        terminal = row.cell_status not in ("running", "queued", "cancelling")
+        actual_due = row.cost_basis == "measured" or (terminal and row.cost_basis == "estimated")
+        if actual_due and (row.amount_usd, row.generation, row.basis, row.result_status) != (
+            row.cost_usd,
+            row.attempts,
+            row.cost_basis,
+            row.status,
         ):
+            raise RuntimeError("Financial entry differs from its result")
+        if terminal and (row.released is None or row.released != row.expected_release):
             raise RuntimeError("Incomplete terminal financial receipt")
         return True
 
