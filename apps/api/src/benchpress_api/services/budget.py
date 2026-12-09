@@ -13,7 +13,7 @@ from benchpress_api.errors import BudgetInsufficient, Conflict, RunCapExceeded
 from benchpress_api.models import BudgetEntry, BudgetPool
 from benchpress_api.repositories import datasets
 from benchpress_api.services.pricing import ModelPrice
-from benchpress_api.services.prompt_template import render_parts
+from benchpress_api.services.prompt_template import PromptSize
 from benchpress_api.tenancy import OrgContext
 
 ROW_CAP = 9
@@ -32,13 +32,9 @@ class ReservationTerms(BaseModel):
 
 
 def row_estimate(
-    terms: ReservationTerms, system: str, template: str, data: Mapping[str, Any]
+    terms: ReservationTerms, layout: PromptSize, data: Mapping[str, Any]
 ) -> tuple[int, Decimal]:
-    size = len(system.encode())
-    for part in render_parts(template, data):
-        size += len(part.encode())
-        if size > terms.input_bytes:
-            raise RunCapExceeded
+    size = layout.rendered_bytes(data)
     tokens = size + terms.overhead
     if size > terms.input_bytes or tokens > 2**31 - 1:
         raise RunCapExceeded
@@ -60,12 +56,13 @@ async def estimate_rows(
         raise RunCapExceeded
     total = Decimal(0)
     largest = 0
+    layout = PromptSize.compile(system, template)
     for offset in range(0, count, 64):
         rows = await datasets.list_items(db, ctx, dataset_id, offset=offset, limit=64)
         if len(rows) != min(64, count - offset):
             raise Conflict
         for row in rows:
-            tokens, price = row_estimate(terms, system, template, row)
+            tokens, price = row_estimate(terms, layout, row)
             largest = max(largest, tokens + terms.max_output)
             total += price
     terms.max_calls = min(count * ROW_CAP, terms.max_calls)

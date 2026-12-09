@@ -8,7 +8,9 @@ plain text. Rendering is one pass over the template: a value that itself contain
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 
 from benchpress_api.services.datasets import Scalar
 
@@ -43,3 +45,21 @@ def render_parts(template: str, item: Mapping[str, Scalar]) -> Iterator[str]:
         yield values[match[1]]
         end = match.end()
     yield template[end:]
+
+
+@dataclass(frozen=True)
+class PromptSize:
+    literal_bytes: int
+    occurrences: Counter[str]
+
+    @classmethod
+    def compile(cls, system: str, template: str) -> "PromptSize":
+        occurrences = Counter(match[1] for match in VARIABLE.finditer(template))
+        placeholders = sum((len(name) + 4) * count for name, count in occurrences.items())
+        return cls(len(system.encode()) + len(template.encode()) - placeholders, occurrences)
+
+    def rendered_bytes(self, data: Mapping[str, Scalar]) -> int:
+        return self.literal_bytes + sum(
+            count * len(value_text(data.get(name)).encode())
+            for name, count in self.occurrences.items()
+        )

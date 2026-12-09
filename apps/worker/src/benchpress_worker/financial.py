@@ -26,7 +26,7 @@ from benchpress_api.repositories.provider_keys import KeySnapshot, read_snapshot
 from benchpress_api.security.key_cipher import KeyCipher, ProviderKeyUnreadable
 from benchpress_api.services import models_catalog
 from benchpress_api.services.budget import ROW_CAP, ReservationTerms, row_estimate
-from benchpress_api.services.prompt_template import render
+from benchpress_api.services.prompt_template import PromptSize, render
 from benchpress_worker import settlement
 from benchpress_worker.execution import Execution, LeaseLost, Target
 from benchpress_worker.limiter import Limiter, Permit, reset_seconds
@@ -120,7 +120,9 @@ class FinancialExecution(Execution):
             if row.next_attempt_at and row.next_attempt_at > now:
                 return (row.next_attempt_at - now).total_seconds()
         terms = ReservationTerms.model_validate(target.snapshot)
-        tokens, estimate = row_estimate(terms, target.system, target.template, row.data)
+        tokens, estimate = row_estimate(
+            terms, PromptSize.compile(target.system, target.template), row.data
+        )
         request = CompletionRequest(
             target.model,
             target.system,
