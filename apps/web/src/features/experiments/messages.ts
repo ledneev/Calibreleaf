@@ -14,8 +14,7 @@ export const RUN_MESSAGES = {
   not_created: "The run was not started. Press Run to try again.",
   unconfirmed:
     "We could not confirm whether the run started. Press Run again: if it started, you will be taken to it.",
-  conflict:
-    "A run with these details already exists with other settings. Change a field and try again.",
+  conflict: "The estimate or run details changed. Review a new estimate before launching.",
 } as const;
 
 export const EXPERIMENT_MESSAGES = {

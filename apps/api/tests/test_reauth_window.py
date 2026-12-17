@@ -178,6 +178,7 @@ NOT_SENSITIVE = {
     "delete_project": "ordinary work; typed confirmation in the UI (step e7)",
     "upload_dataset": "ordinary work inside the organization",
     "delete_dataset": "ordinary work; the author or an admin (R13)",
+    "append_prompt_version": "prompt author or manager saves an immutable version",
     "create_prompt": "ordinary work inside the organization",
     "create_experiment": "member uses the approved organization budget",
     "delete_experiment": "author or manager removes a closed experiment",

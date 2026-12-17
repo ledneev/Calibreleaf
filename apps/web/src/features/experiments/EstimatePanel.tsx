@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
   type EstimateOut,
+  type VersionMetadata,
   getListProviderKeysQueryKey,
   listProviderKeys,
   useGetBudget,
@@ -14,7 +15,10 @@ import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 
+import { versionLabel } from "./use-versions";
+
 const WARNINGS: Record<string, string> = {
+  estimate_exceeds_rpd: "This run may exceed Groq’s daily request limit.",
   tpd_unconfirmed: "Groq’s daily token limit is unconfirmed.",
   estimate_exceeds_tpd: "This run may exceed Groq’s daily token limit. Try a smaller dataset.",
   estimate_exceeds_context_window:
@@ -28,11 +32,13 @@ export function EstimatePanel({
   error,
   busy,
   onLaunch,
+  versions,
 }: {
   quote: EstimateOut | undefined;
   error: unknown;
   busy: boolean;
   onLaunch: () => void;
+  versions: VersionMetadata[];
 }) {
   const org = useOrg();
   const budget = useGetBudget(org.id);
@@ -50,6 +56,9 @@ export function EstimatePanel({
   return (
     <Card className="flex min-w-0 flex-col gap-3 p-4">
       <h3 className="text-title">Launch estimate</h3>
+      <p className="text-label text-muted-foreground">
+        Launching sends the rendered messages for every row and configuration to Groq.
+      </p>
       <p className="sr-only" role="status">
         {quote
           ? "Estimate ready. Review the reserve before launching."
@@ -98,6 +107,34 @@ export function EstimatePanel({
               <dd className="font-data text-title wrap-anywhere">{balance}</dd>
             </div>
           </dl>
+          <p className="font-data text-label wrap-anywhere">
+            {quote.cell_count} cells · {quote.base_calls} base calls · up to {quote.max_calls}{" "}
+            authorizations
+          </p>
+          {quote.cell_count > 1 && (
+            <ul aria-label="Reserve by configuration" className="divide-y border-y">
+              {quote.cells.map((c) => {
+                const v = versions.find((v) => v.id === c.prompt_version_id);
+                return (
+                  <li
+                    key={JSON.stringify([c.provider, c.model, c.prompt_version_id])}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2 text-label"
+                  >
+                    <div className="min-w-0 wrap-anywhere">
+                      <div className="font-medium">{c.model}</div>
+                      <div className="text-muted-foreground">
+                        {v ? versionLabel(v) : c.prompt_version_id}
+                      </div>
+                      <div className="font-data text-caption text-muted-foreground">
+                        Up to {c.max_calls} authorizations · {c.max_tokens} tokens
+                      </div>
+                    </div>
+                    <span className="font-data wrap-anywhere">{usd(c.nominal_reserve_usd)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {budget.isError && (
             <div className="flex flex-wrap items-center gap-2 text-label text-muted-foreground">
               <span>{errorMessage(budget.error)}</span>
@@ -124,8 +161,14 @@ export function EstimatePanel({
               Estimate details
             </summary>
             <p className="font-data text-label wrap-anywhere">
-              {quote.rows} rows · up to {quote.max_calls} calls · up to {quote.max_tokens} tokens ·
-              about {quote.estimated_seconds} s · price snapshot v{quote.price_table_version}
+              {quote.rows} rows per cell · up to {quote.row_authorization_cap} authorizations per
+              row · {quote.max_tokens} estimated tokens across all authorizations · price snapshot v
+              {quote.price_table_version}
+            </p>
+            <p className="mt-1 text-label text-muted-foreground">
+              About {quote.estimated_seconds} s from rate limits alone. Queue time, response time,
+              daily limits and retries can add delays. Retries use the shared limit and may leave
+              rows unprocessed.
             </p>
           </details>
         </>

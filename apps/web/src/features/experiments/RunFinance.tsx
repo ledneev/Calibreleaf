@@ -1,10 +1,38 @@
-import type { CellOut, ResultOut } from "api-client";
+import type { CellOut, ResultOut, ExperimentOut } from "api-client";
 import { cn } from "@/shared/lib/cn";
 import { usd } from "@/shared/lib/format-usd";
 import { Badge } from "@/shared/ui/badge";
 import { Card } from "@/shared/ui/card";
 
 const amountGrid = "grid gap-3 sm:grid-cols-2";
+
+export function TotalFinance({ run }: { run: ExperimentOut }) {
+  const cost = run.cost;
+  return (
+    <section aria-label="Experiment budget" className="rounded-md border bg-card p-4">
+      <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Amount
+          label="Nominal spend"
+          value={cost.state === "pending" ? "Pending" : usd(cost.nominal_usd)}
+        />
+        <Amount label="Original reserves" value={usd(run.reserved_usd)} />
+        <Amount label="Overrun" value={usd(run.overrun_usd)} />
+        <Amount label="Released" value={usd(run.released_usd)} />
+      </dl>
+      <p className="mt-2 text-label text-muted-foreground">
+        {run.open_reservations === 0
+          ? "All reservations closed"
+          : String(run.open_reservations) +
+            " open reservations · " +
+            usd(run.open_reserved_usd) +
+            " reserved"}
+        {cost.measured_usd !== null && " · Measured " + usd(cost.measured_usd)}
+        {cost.estimated_usd !== null && " · Estimated " + usd(cost.estimated_usd)}
+        {cost.has_unavailable_cost && " · Some costs are unavailable"}
+      </p>
+    </section>
+  );
+}
 
 export function RunFinance({ cell, terminal }: { cell: CellOut; terminal: boolean }) {
   return (
@@ -36,11 +64,12 @@ export function RunFinance({ cell, terminal }: { cell: CellOut; terminal: boolea
         </details>
       ) : (
         <p className="text-label text-muted-foreground">
-          Estimated row costs are recorded as spend when the run settles.
+          Estimated row costs are recorded as spend when this configuration settles.
         </p>
       )}
       <p className="text-label text-muted-foreground">
-        These amounts affect the BenchPress budget. Groq billing is separate.
+        {cell.released_usd == null ? "Reservation open." : "Reservation closed."} These amounts
+        affect the BenchPress budget. Groq billing is separate.
       </p>
     </Card>
   );

@@ -6,7 +6,7 @@ from typing import Any, cast
 import anyio
 from fastapi.exceptions import RequestValidationError
 from pydantic import TypeAdapter
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 
 from benchpress_api.errors import BodyTimeout, PayloadTooLarge
 
@@ -69,7 +69,7 @@ async def read_json[T](request: Request, adapter: TypeAdapter[T], *, limit: int 
         return adapter.validate_python(json.loads(raw.decode("utf-8"), object_pairs_hook=_unique))
     except TimeoutError:
         raise BodyTimeout from None
-    except (ValueError, RecursionError):
+    except (ClientDisconnect, ValueError, RecursionError):
         raise RequestValidationError(
             [{"loc": ["body"], "msg": "Invalid request body.", "type": "value_error"}]
         ) from None

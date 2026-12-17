@@ -4,12 +4,14 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.db import violated_constraint
-from benchpress_api.errors import InvalidPrompt, NotFound
+from benchpress_api.errors import Conflict, Forbidden, InvalidPrompt, NotFound
 from benchpress_api.models import Prompt, PromptVersion
+from benchpress_api.repositories import projects as project_repo
 from benchpress_api.run_settings import RunSettings
 from benchpress_api.services import projects
 from benchpress_api.services.prompt_template import variables
@@ -37,6 +39,13 @@ def check_text(text: str, run_settings: RunSettings) -> None:
         raise InvalidPrompt("too_large")
 
 
+def validate(system: str, user_template: str, run_settings: RunSettings) -> None:
+    for value in (system, user_template):
+        check_text(value, run_settings)
+    if not user_template.strip():
+        raise InvalidPrompt("empty_template")
+
+
 async def create(
     db: AsyncSession,
     ctx: OrgContext,
@@ -49,11 +58,9 @@ async def create(
     now: datetime,
 ) -> CreatedPrompt:
     """A prompt with its first version."""
-    for text in (system, user_template):
-        check_text(text, run_settings)
-    if not user_template.strip():
-        raise InvalidPrompt("empty_template")
-    await projects.get(db, ctx, project_id)  # NotFound for another org's or a missing one
+    validate(system, user_template, run_settings)
+    if not await project_repo.get_for_update(db, ctx, project_id):
+        raise NotFound
     prompt = Prompt(
         id=uuid.uuid4(),
         org_id=ctx.org_id,
@@ -83,3 +90,123 @@ async def create(
     db.add(version)
     await db.flush()
     return CreatedPrompt(prompt=prompt, version=version)
+
+
+async def append(
+    db: AsyncSession,
+    ctx: OrgContext,
+    project_id: uuid.UUID,
+    prompt_id: uuid.UUID,
+    *,
+    expected_version: int,
+    system: str,
+    user_template: str,
+    run_settings: RunSettings,
+    now: datetime,
+) -> CreatedPrompt:
+    """Serialize with other appends and project deletion without UPDATE on prompts."""
+    if not await project_repo.get_for_update(db, ctx, project_id):
+        raise NotFound
+    prompt = await db.scalar(
+        select(Prompt).where(
+            Prompt.org_id == ctx.org_id, Prompt.project_id == project_id, Prompt.id == prompt_id
+        )
+    )
+    if not prompt:
+        raise NotFound
+    if not projects.can_modify(ctx, prompt.created_by):
+        raise Forbidden
+    latest = await db.scalar(
+        select(func.max(PromptVersion.version)).where(
+            PromptVersion.org_id == ctx.org_id, PromptVersion.prompt_id == prompt.id
+        )
+    )
+    if latest != expected_version:
+        raise Conflict
+    validate(system, user_template, run_settings)
+    version = PromptVersion(
+        id=uuid.uuid4(),
+        org_id=ctx.org_id,
+        prompt_id=prompt.id,
+        version=expected_version + 1,
+        system=system,
+        user_template=user_template,
+        variables=variables(user_template),
+        created_by=ctx.user_id,
+        created_at=now,
+    )
+    db.add(version)
+    await db.flush()
+    return CreatedPrompt(prompt=prompt, version=version)
+
+
+@dataclass(frozen=True, slots=True)
+class VersionMetadata:
+    id: uuid.UUID
+    prompt_id: uuid.UUID
+    name: str
+    version: int
+    latest_version: int
+    variables: list[str]
+    created_at: datetime
+    can_append: bool
+
+
+async def list_versions(
+    db: AsyncSession, ctx: OrgContext, project_id: uuid.UUID, offset: int, limit: int
+) -> list[VersionMetadata]:
+    await projects.get(db, ctx, project_id)
+    rows = await db.execute(
+        select(
+            PromptVersion.id,
+            Prompt.id.label("prompt_id"),
+            Prompt.name,
+            PromptVersion.version,
+            func.max(PromptVersion.version).over(partition_by=Prompt.id).label("latest"),
+            PromptVersion.variables,
+            PromptVersion.created_at,
+            Prompt.created_by,
+        )
+        .join(
+            Prompt, (Prompt.id == PromptVersion.prompt_id) & (Prompt.org_id == PromptVersion.org_id)
+        )
+        .where(Prompt.org_id == ctx.org_id, Prompt.project_id == project_id)
+        .order_by(PromptVersion.created_at.desc(), PromptVersion.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return [
+        VersionMetadata(
+            row.id,
+            row.prompt_id,
+            row.name,
+            row.version,
+            row.latest,
+            row.variables,
+            row.created_at,
+            projects.can_modify(ctx, row.created_by),
+        )
+        for row in rows
+    ]
+
+
+async def get_version(
+    db: AsyncSession, ctx: OrgContext, project_id: uuid.UUID, version_id: uuid.UUID
+) -> CreatedPrompt:
+    row = (
+        await db.execute(
+            select(Prompt, PromptVersion)
+            .join(
+                PromptVersion,
+                (Prompt.id == PromptVersion.prompt_id) & (Prompt.org_id == PromptVersion.org_id),
+            )
+            .where(
+                Prompt.org_id == ctx.org_id,
+                Prompt.project_id == project_id,
+                PromptVersion.id == version_id,
+            )
+        )
+    ).one_or_none()
+    if not row:
+        raise NotFound
+    return CreatedPrompt(*row)

@@ -22,6 +22,13 @@ const row: ExperimentListItem = {
   author: { kind: "self", label: null },
   provider: "groq",
   model: "synthetic-model",
+  dataset_rows: 3,
+  cell_count: 1,
+  model_count: 1,
+  version_count: 1,
+  models: [{ provider: "groq", model: "synthetic-model" }],
+  unstarted_rows: 0,
+  open_reservations: 1,
   resolved_rows: 1,
   total_rows: 3,
   cost: {
@@ -152,4 +159,40 @@ it("keeps history visible and lets the user retry failed dataset options", async
   await userEvent.click(retry);
   expect(await screen.findByRole("option", { name: "Tickets" })).toBeVisible();
   expect(screen.getByLabelText("Dataset")).toBeEnabled();
+});
+
+it("links a matrix once and preserves its partial amounts and unstarted positions", async () => {
+  const record: ExperimentListItem = {
+    ...row,
+    model: null,
+    provider: null,
+    status: "cancelled",
+    dataset_rows: 50,
+    cell_count: 4,
+    model_count: 2,
+    version_count: 2,
+    models: [...row.models, { provider: "groq", model: "second" }],
+    unstarted_rows: 100,
+    resolved_rows: 100,
+    total_rows: 200,
+    open_reservations: 0,
+    cost: {
+      ...row.cost,
+      state: "mixed",
+      nominal_usd: "0.000000075001",
+      estimated_usd: "0.000000000001",
+      has_unavailable_cost: true,
+    },
+  };
+  projectMocks(() => response([record]));
+  renderRoutes(path, routes);
+  const links = await screen.findAllByRole("link", { name: row.name });
+  expect(links).toHaveLength(1);
+  expect(links[0]).toHaveAttribute("href", "/orgs/" + org + "/experiments/" + experiment);
+  expect(
+    screen.getByText(/2 models × 2 versions .* synthetic-model, second .* 100 never started/),
+  ).toBeVisible();
+  expect(screen.getByText("100 / 200")).toBeVisible();
+  expect(screen.getByText("$0.000000075001")).toBeVisible();
+  expect(screen.getAllByText(/Measured \+ estimated .* Partial cost/).length).toBeGreaterThan(0);
 });

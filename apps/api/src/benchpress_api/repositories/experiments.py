@@ -160,4 +160,16 @@ async def has_runs_not_by(
         )
         if found:
             return True
-    return False
+    return bool(
+        await db.scalar(
+            select(
+                exists().where(
+                    Prompt.org_id == ctx.org_id,
+                    Prompt.project_id == project_id,
+                    PromptVersion.org_id == Prompt.org_id,
+                    PromptVersion.prompt_id == Prompt.id,
+                    PromptVersion.created_by.is_distinct_from(user_id),
+                )
+            )
+        )
+    )
