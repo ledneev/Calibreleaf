@@ -127,6 +127,11 @@ async def test_complete_fake_outcomes_are_immutable_even_under_a_replacement_cla
                 assert (await conn.execute(finish, dict(rid=call.id))).rowcount == 1
                 if n:
                     await conn.execute(INSERT, values)
+    with pytest.raises(IntegrityError, match="incomplete checked success"):
+        async with worker_engine.begin() as conn:
+            await claim_context(conn, worker.job)
+            await conn.execute(text("UPDATE results SET status='succeeded' WHERE id=:rid"), values)
+            await conn.execute(INSERT, [values, values | dict(i=2)])
     async with worker_engine.begin() as conn:
         await claim_context(conn, worker.job)
         assert await conn.scalar(text("SELECT count(*) FROM check_results")) == 0

@@ -307,6 +307,23 @@ async def test_live_priced_claim_cannot_append_after_a_successful_commit(
                 ).rowcount == 1
                 if n:
                     await conn.execute(append, args | dict(i=1))
+    # K verdicts alone cannot turn an authorization into a successful priced response.
+    for values in (
+        "output_text='{}'",
+        "output_text='{}',cost_basis='zero',cost_usd=0",
+        "output_text='{}',cost_basis='estimated',cost_usd=row_estimate_usd",
+        "output_text='{}',cost_basis='measured',cost_usd=0,input_tokens=0,output_tokens=0",
+    ):
+        with pytest.raises(IntegrityError, match="incomplete checked success"):
+            async with demo.worker.begin() as conn:
+                await context(conn, worker.job.token)
+                update = (
+                    f"UPDATE results SET status='succeeded',{values} WHERE org_id=:org AND id=:rid"
+                )
+                assert (await conn.execute(text(update), args)).rowcount == 1
+                await conn.execute(append, [args | dict(i=1), args | dict(i=2)])
+                assert await conn.scalar(text("select count(*) from check_results")) == 2
+
     demo.reply.append(httpx2.Response(200, json=response_data(content="{}")))
     outcome = await demo.runtime.adapter.complete(row.request, send.secret)
     assert isinstance(outcome, CompletionResult)

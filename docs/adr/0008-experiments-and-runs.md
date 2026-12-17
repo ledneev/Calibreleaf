@@ -312,7 +312,10 @@ outweighs this.
   evaluated/planned and pass rate is passed/evaluated. With no evaluated rows pass rate is
   unavailable. With no checks all three metrics are unavailable. Never backfill old runs.
 - Evaluate full answers in the current worker, outside database locks and provider latency.
-  Commit outcomes with their guarded result transition and existing accounting. Retries,
+  Commit outcomes with their guarded result transition and existing accounting. The
+  deferred seal also requires a stored answer (empty string allowed) and, for a checked
+  priced success, the matching measured actual. Missing usage is a provider response
+  error under section 1. Estimated failures and unknowns still settle at close. Retries,
   authorization, Stop and settlement use execution outcomes only. A receipt includes the
   exact evaluation set. Never re-evaluate a committed response or send an extra provider
   request to resolve an uncertain write. Preserve uninitialized positions on Stop.

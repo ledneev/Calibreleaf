@@ -130,9 +130,10 @@ def upgrade() -> None:
     # COMMIT. Check only the final immutable set here, failing closed on a hidden parent.
     op.execute("""CREATE FUNCTION public.seal_check_results() RETURNS trigger
         LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $$
-        DECLARE n integer; experiment uuid; dataset uuid;
+        DECLARE n integer; experiment uuid; dataset uuid; reservation uuid;
         BEGIN
-            SELECT e.check_count,e.id,e.dataset_id INTO n,experiment,dataset
+            SELECT e.check_count,e.id,e.dataset_id,c.reservation_id
+                INTO n,experiment,dataset,reservation
                 FROM public.experiment_cells c
                 JOIN public.experiments e ON (e.org_id,e.id)=(c.org_id,c.experiment_id)
                 WHERE (c.org_id,c.id)=(NEW.org_id,NEW.cell_id);
@@ -141,6 +142,16 @@ def upgrade() -> None:
                 WHERE cr.org_id=NEW.org_id AND cr.experiment_id=experiment AND cr.result_id=NEW.id
                 AND cr.generation=NEW.attempts AND cr.position BETWEEN 1 AND n))) THEN
                 RAISE EXCEPTION 'incomplete check results' USING ERRCODE='23514';
+            END IF;
+            -- CompletionResult includes usage. Failures with estimated cost settle at close.
+            IF n>0 AND (NEW.output_text IS NULL OR (reservation IS NOT NULL AND NOT EXISTS (
+                SELECT FROM public.budget_ledger a
+                WHERE a.kind='actual' AND a.org_id=NEW.org_id AND a.reservation_id=reservation
+                  AND a.result_id=NEW.id AND a.generation=NEW.attempts
+                  AND a.cell_id=NEW.cell_id AND a.experiment_id=experiment
+                  AND a.result_status=NEW.status AND a.basis='measured'
+                  AND a.basis=NEW.cost_basis AND a.amount_usd=NEW.cost_usd))) THEN
+                RAISE EXCEPTION 'incomplete checked success' USING ERRCODE='23514';
             END IF;
             RETURN NULL;
         END $$""")
