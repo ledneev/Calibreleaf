@@ -26,7 +26,7 @@ import { Card } from "@/shared/ui/card";
 import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { Checkbox } from "@/shared/ui/checkbox";
-import { VersionPicker } from "./VersionPicker";
+import { ReplaceDraft, VersionPicker } from "./VersionPicker";
 import { useVersions, versionLabel } from "./use-versions";
 import { Spinner } from "@/shared/ui/spinner";
 import { Textarea } from "@/shared/ui/textarea";
@@ -281,15 +281,9 @@ function Form({
               {versions.dirty && " · Unsaved"}
             </h3>
             {(source || versions.dirty) && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={locked}
-                onClick={versions.reset}
-              >
+              <ReplaceDraft dirty={versions.dirty} disabled={locked} action={versions.reset}>
                 Clear editor
-              </Button>
+              </ReplaceDraft>
             )}
           </div>
           <Field

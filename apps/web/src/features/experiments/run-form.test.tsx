@@ -727,6 +727,7 @@ test("a lost prompt save reloads the list and blocks an accidental second save",
   expect(panel.getByRole("button", { name: "Save prompt" })).toBeDisabled();
   expect(panel.getByRole("button", { name: "Run" })).toBeDisabled();
   await userEvent.click(panel.getByRole("button", { name: "Clear editor" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Discard edits" }));
   expect(panel.queryByText(/save was not confirmed/)).not.toBeInTheDocument();
   expect(writes).toBe(1);
   expect(launches).toEqual([]);
@@ -870,4 +871,32 @@ test("a failed identity preflight can be retried with the original launch after 
   await screen.findByRole("heading", { level: 1, name: "Tickets run" });
   expect(launches).toHaveLength(2);
   expect(launches[1]).toEqual(launches[0]);
+});
+
+test("opening a shared version asks before replacing a draft after an append conflict", async () => {
+  const { reads } = matrixForm();
+  server.use(
+    http.get(PROJECT_API + "/prompt-versions", () =>
+      HttpResponse.json({ items: [{ ...OLD, can_append: true }], has_more: false }),
+    ),
+    http.post(PROJECT_API + "/prompts/" + OLD.prompt_id + "/versions", () =>
+      HttpResponse.json({ error: { code: "conflict" } }, { status: 409 }),
+    ),
+  );
+  const open = () => screen.findByRole("button", { name: /Open Saved · v1/ });
+  await userEvent.click(await open());
+  const template = await screen.findByDisplayValue("Original {{question}}");
+  await userEvent.type(template, "!");
+  await userEvent.click(screen.getByRole("button", { name: "Save v3" }));
+  await screen.findByText(/A newer version exists/);
+  await userEvent.click(await open());
+  expect(await screen.findByRole("alertdialog")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  expect(template).toHaveValue("Original {{question}}!");
+  expect(reads).toEqual([OLD.id]);
+  await userEvent.click(await open());
+  await userEvent.click(screen.getByRole("button", { name: "Discard edits" }));
+  await waitFor(() => {
+    expect(template).toHaveValue("Original {{question}}");
+  });
 });

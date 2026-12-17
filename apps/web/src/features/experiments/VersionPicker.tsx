@@ -1,3 +1,12 @@
+import { type ComponentProps, useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogFooter,
+  AlertDialogDestructive,
+  AlertDialogTrigger,
+} from "@/shared/ui/alert-dialog";
 import { errorMessage } from "@/shared/api/errors";
 import { Alert } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
@@ -65,19 +74,17 @@ export function VersionPicker({
                     </span>
                   }
                 />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
+                <ReplaceDraft
+                  dirty={v.dirty}
                   aria-label={"Open " + versionLabel(item)}
                   busy={v.busy === item.id}
                   disabled={locked && v.busy !== item.id}
-                  onClick={() => {
+                  action={() => {
                     v.open(item);
                   }}
                 >
                   Open
-                </Button>
+                </ReplaceDraft>
               </li>
             );
           })}
@@ -106,5 +113,48 @@ export function VersionPicker({
         </div>
       )}
     </fieldset>
+  );
+}
+
+export function ReplaceDraft({
+  dirty,
+  action,
+  ...props
+}: Pick<ComponentProps<"button">, "aria-label" | "children" | "disabled"> & {
+  busy?: boolean;
+  dirty: boolean;
+  action: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const control = (
+    <Button
+      {...props}
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={dirty ? undefined : action}
+    />
+  );
+  if (!dirty) return control;
+  return (
+    <AlertDialog open={open} onOpenChange={setOpen}>
+      <AlertDialogTrigger asChild>{control}</AlertDialogTrigger>
+      <AlertDialogContent
+        title="Discard unsaved edits?"
+        description="The current draft will be lost. This cannot be undone. Saved versions stay unchanged."
+      >
+        <AlertDialogFooter>
+          <AlertDialogCancel />
+          <AlertDialogDestructive
+            onClick={() => {
+              setOpen(false);
+              action();
+            }}
+          >
+            Discard edits
+          </AlertDialogDestructive>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
