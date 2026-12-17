@@ -8,6 +8,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from benchpress_api.run_settings import RunSettings
 from benchpress_api.security.passwords import MAX_LENGTH, MIN_LENGTH
+from benchpress_api.services import checks
 from benchpress_api.settings import Settings
 from benchpress_api.validation import (
     COLUMN_NAME_MAX_BYTES,
@@ -58,6 +59,16 @@ async def test_limits_come_from_settings_and_validators(
         },
         "password": {"min_length": MIN_LENGTH, "max_length": MAX_LENGTH},
         "run": {
+            "max_checks_per_experiment": RunSettings().max_checks_per_experiment,
+            "experiment_body_max_bytes": 65_536,
+            "check_profile": checks.Profile.from_settings(RunSettings()).model_dump(),
+            "schema_keywords": sorted(checks.KEYWORDS),
+            "json_answer_max_depth": 64,
+            "schema_max_enum_values": 128,
+            "max_weight_product": 100_000,
+            "max_number_chars": 256,
+            "max_abs_exponent": 1_000,
+            "max_combining_run": 256,
             "max_output_tokens_cap": RunSettings().max_output_tokens_cap,
             "prompt_text_max_bytes": RunSettings().prompt_text_max_bytes,
             "max_cells_per_experiment": RunSettings().max_cells_per_experiment,

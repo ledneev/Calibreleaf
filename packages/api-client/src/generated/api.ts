@@ -88,6 +88,20 @@ export const CellOutErrorCode = {
   rate_limit_daily_exhausted: "rate_limit_daily_exhausted",
 } as const;
 
+/**
+ * Quality = passed/planned, coverage = evaluated/planned. Pass rate uses evaluated.
+ */
+export interface QualityOut {
+  planned: number;
+  evaluated: number;
+  passed: number;
+  failed: number;
+  not_evaluated: number;
+  evaluator_error_rows: number;
+  limit_rows: number;
+  incomplete_rows: number;
+}
+
 export type ExperimentListCostState =
   (typeof ExperimentListCostState)[keyof typeof ExperimentListCostState];
 
@@ -110,6 +124,8 @@ export interface ExperimentListCost {
 }
 
 export interface CellOut {
+  /** Null when no checks were requested. */
+  quality: QualityOut | null;
   prompt_name: string;
   version: number;
   total: number;
@@ -139,6 +155,54 @@ export interface CellOut {
 export interface ChangePasswordRequest {
   /** @maxLength 512 */
   new_password: string;
+}
+
+export type ColumnCheckKind = (typeof ColumnCheckKind)[keyof typeof ColumnCheckKind];
+
+export const ColumnCheckKind = {
+  exact: "exact",
+  contains: "contains",
+} as const;
+
+export interface ColumnCheck {
+  kind: ColumnCheckKind;
+  expected_column: string;
+}
+
+export const ValidCheckValue = {
+  kind: "json_valid",
+} as const;
+export type ValidCheck = typeof ValidCheckValue;
+
+export interface SchemaCheck {
+  kind: "json_schema";
+  schema_text: string;
+}
+
+export interface CheckOut {
+  /** One-based position in the experiment's ordered AND. */
+  position: number;
+  spec: ColumnCheck | ValidCheck | SchemaCheck;
+}
+
+export type CheckResultOutDetailCode =
+  (typeof CheckResultOutDetailCode)[keyof typeof CheckResultOutDetailCode] | null;
+
+export const CheckResultOutDetailCode = {
+  exact_mismatch: "exact_mismatch",
+  not_contained: "not_contained",
+  empty_output: "empty_output",
+  json_invalid: "json_invalid",
+  json_too_large: "json_too_large",
+  schema_mismatch: "schema_mismatch",
+  evaluation_limit: "evaluation_limit",
+  evaluator_error: "evaluator_error",
+} as const;
+
+export interface CheckResultOut {
+  position: number;
+  passed: boolean | null;
+  detail_code: CheckResultOutDetailCode;
 }
 
 export type InvitationStatus = (typeof InvitationStatus)[keyof typeof InvitationStatus];
@@ -278,7 +342,31 @@ export const ExperimentOutStatus = {
   failed: "failed",
 } as const;
 
+/**
+ * Persist the three adjustable limits. Other v1 constants are versioned above.
+ */
+export interface Profile {
+  version: 1;
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  json_check_max_bytes: number;
+  /**
+   * @minimum 1
+   * @maximum 16384
+   */
+  schema_max_bytes: number;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  schema_max_depth: number;
+}
+
 export interface ExperimentOut {
+  check_profile: Profile | null;
+  checks: CheckOut[];
   id: string;
   project_id: string;
   dataset_id: string;
@@ -386,6 +474,16 @@ export interface NameLimits {
 }
 
 export interface RunLimits {
+  max_checks_per_experiment: number;
+  experiment_body_max_bytes: number;
+  check_profile: Profile;
+  schema_keywords: string[];
+  json_answer_max_depth: number;
+  schema_max_enum_values: number;
+  max_weight_product: number;
+  max_number_chars: number;
+  max_abs_exponent: number;
+  max_combining_run: number;
   max_cells_per_experiment: number;
   max_calls_per_experiment: number;
   row_authorization_cap: number;
@@ -577,6 +675,15 @@ export interface ProviderKeyMemberView {
   last_used_at: string | null;
 }
 
+export type ResultOutEvaluationState =
+  (typeof ResultOutEvaluationState)[keyof typeof ResultOutEvaluationState] | null;
+
+export const ResultOutEvaluationState = {
+  passed: "passed",
+  failed: "failed",
+  not_evaluated: "not_evaluated",
+} as const;
+
 export type ResultOutCostBasis =
   (typeof ResultOutCostBasis)[keyof typeof ResultOutCostBasis] | null;
 
@@ -621,6 +728,8 @@ export const ResultOutErrorCode = {
 } as const;
 
 export interface ResultOut {
+  evaluation_state: ResultOutEvaluationState;
+  check_results: CheckResultOut[];
   nominal_cost_usd?: string | null;
   cost_basis?: ResultOutCostBasis;
   row_estimate_usd?: string | null;
@@ -864,6 +973,20 @@ export type CreateExperimentBody =
        * @maximum 2147483647
        */
       max_output_tokens: number;
+      /** @maxItems 4 */
+      checks?: (
+        | {
+            kind: "exact" | "contains";
+            expected_column: string;
+          }
+        | {
+            kind: "json_valid";
+          }
+        | {
+            kind: "json_schema";
+            schema_text: string;
+          }
+      )[];
       /** Client UUID. A matching replay returns 200, a change 409. */
       id: string;
       /**
@@ -927,6 +1050,20 @@ export type EstimateExperimentBody =
        * @maximum 2147483647
        */
       max_output_tokens: number;
+      /** @maxItems 4 */
+      checks?: (
+        | {
+            kind: "exact" | "contains";
+            expected_column: string;
+          }
+        | {
+            kind: "json_valid";
+          }
+        | {
+            kind: "json_schema";
+            schema_text: string;
+          }
+      )[];
     };
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];

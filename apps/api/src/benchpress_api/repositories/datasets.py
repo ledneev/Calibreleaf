@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import delete, exists, insert, or_, select
+from sqlalchemy import delete, exists, insert, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.models import Dataset, DatasetItem
@@ -65,6 +65,28 @@ async def list_items(
         .order_by(DatasetItem.idx)
         .offset(offset)
         .limit(limit)
+    )
+    return list(rows.all())
+
+
+async def expected_items(
+    db: AsyncSession,
+    ctx: OrgContext,
+    dataset_id: uuid.UUID,
+    names: list[str],
+    *,
+    offset: int,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Project only requested keys. Preserve absent keys and explicit JSON null separately."""
+    rows = await db.scalars(
+        text("""
+        SELECT (SELECT coalesce(jsonb_object_agg(k, d.data -> k), '{}'::jsonb)
+                FROM unnest(CAST(:names AS text[])) k WHERE d.data ? k)
+        FROM dataset_items d WHERE d.org_id=:org AND d.dataset_id=:dataset
+        ORDER BY d.idx LIMIT :limit OFFSET :offset
+    """),
+        dict(names=names, org=ctx.org_id, dataset=dataset_id, offset=offset, limit=limit),
     )
     return list(rows.all())
 

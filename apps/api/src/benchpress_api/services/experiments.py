@@ -33,13 +33,14 @@ from benchpress_api.models import (
     ProviderKey,
     Result,
 )
+from benchpress_api.repositories import checks as check_repo
 from benchpress_api.repositories import datasets as datasets_repo
 from benchpress_api.repositories import experiment_views
 from benchpress_api.repositories import experiments as repo
 from benchpress_api.repositories import projects as project_repo
 from benchpress_api.repositories.experiment_views import ExperimentView
 from benchpress_api.run_settings import RunSettings
-from benchpress_api.services import budget, matrix, projects
+from benchpress_api.services import budget, checks, matrix, projects
 from benchpress_api.tenancy import OrgContext
 
 TERMINAL = ("cancelled", "completed", "completed_with_errors", "failed")
@@ -74,16 +75,21 @@ async def preview_launch(
     request: LaunchRequest,
     environment: Literal["dev", "prod"],
     settings: RunSettings,
-) -> matrix.Estimate | DomainError | None:
+) -> matrix.Estimate | matrix.CheckedFake | DomainError | None:
     # Do the dataset pass outside the org lock. A concurrent repeat takes precedence
     # over any later catalog/admission failure, even a failed preliminary estimate.
-    if not any(provider == "groq" for provider, _ in request.selection.models):
+    priced = any(provider == "groq" for provider, _ in request.selection.models)
+    if not priced and not request.selection.checks:
         return None
     if await repo.get(db, ctx, request.experiment_id) or await was_reserved(
         db, ctx, request.experiment_id
     ):
         return None
     try:
+        if not priced:
+            return await matrix.preflight_fake(
+                db, ctx, project_id, request.selection, environment, settings
+            )
         return await matrix.estimate(db, ctx, project_id, request.selection, environment, settings)
     except DomainError as exc:
         return exc
@@ -111,7 +117,7 @@ async def launch(
     environment: Literal["dev", "prod"],
     run_settings: RunSettings,
     now: datetime,
-    quote: matrix.Estimate | DomainError | None,
+    quote: matrix.Estimate | matrix.CheckedFake | DomainError | None,
 ) -> Launched:
     if await project_repo.get_for_update(db, ctx, project_id) is None:
         raise NotFound
@@ -129,8 +135,11 @@ async def launch(
         db, ctx, project_id, selection, dataset, environment, run_settings
     )
     priced = catalog[selection.models[0]].price is not None
+    profile = checks.Profile.from_settings(run_settings) if selection.checks else None
     if priced:
-        if not quote or (not request.legacy and request.fingerprint != quote.fingerprint):
+        if not isinstance(quote, matrix.Estimate) or (
+            not request.legacy and request.fingerprint != quote.fingerprint
+        ):
             raise Conflict
         matrix.verify(
             quote, ctx.org_id, project_id, selection, run_settings, dataset.row_count, catalog
@@ -153,8 +162,11 @@ async def launch(
             or (ctx.org_id, key.id, key.revision) not in run_settings.groq_free_revisions
         ):
             raise ProviderKeyUnavailable
-    elif quote is not None or request.fingerprint is not None:
-        raise Conflict
+    else:
+        expected = matrix.CheckedFake(selection, profile, dataset.row_count) if profile else None
+        if quote != expected or request.fingerprint is not None:
+            raise Conflict
+        quote = None
     used = await db.scalar(
         text("""
         SELECT coalesce(sum(CASE WHEN e.status IN ('queued','running','cancelling') THEN
@@ -178,6 +190,8 @@ async def launch(
         project_id=project_id,
         dataset_id=dataset.id,
         name=request.name,
+        check_count=len(selection.checks),
+        check_profile=profile.model_dump(mode="json") if profile else None,
         status="queued",
         created_by=ctx.user_id,
         created_at=now,
@@ -186,6 +200,7 @@ async def launch(
         inserted = await repo.insert_experiment(db, ctx, experiment)
         if not inserted:
             return Launched(view=await _repeat(db, ctx, project_id, request), created=False)
+        await check_repo.create(db, ctx, experiment.id, selection.checks)
         for provider, model, version_id in selection.combinations:
             estimated = quote.cells[provider, model, version_id] if quote else None
             cell = ExperimentCell(
@@ -243,7 +258,11 @@ async def _repeat(
         )
         for item in view.cells
     )
-    if existing.dataset_id != selection.dataset_id or expected != actual:
+    if (
+        existing.dataset_id != selection.dataset_id
+        or expected != actual
+        or view.checks != selection.checks
+    ):
         raise Conflict
     return view
 

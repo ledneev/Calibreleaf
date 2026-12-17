@@ -165,6 +165,38 @@ class InvalidRun(DomainError):
     """An experiment that cannot be launched as asked (422). Subclasses say why."""
 
 
+class CheckProblem(InvalidRun):
+    """Only these machine codes and reasons may cross the admission boundary."""
+
+    def __init__(self, reason: str | None = None) -> None:
+        super().__init__(self.code)
+        self.reason = reason
+
+
+class InvalidCheck(CheckProblem):
+    code = "invalid_check"
+
+
+class InvalidExpectedValue(CheckProblem):
+    code = "invalid_expected_value"
+
+
+class CheckColumnMissing(CheckProblem):
+    code = "check_column_missing"
+
+
+class InvalidSchema(CheckProblem):
+    code = "invalid_schema"
+
+
+class SchemaKeywordNotAllowed(CheckProblem):
+    code = "schema_keyword_not_allowed"
+
+
+class SchemaTooLarge(CheckProblem):
+    code = "schema_too_large"
+
+
 class PromptColumnMissing(InvalidRun):
     """A variable of the prompt is not a column of the dataset."""
 

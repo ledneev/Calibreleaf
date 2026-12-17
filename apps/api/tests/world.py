@@ -181,6 +181,7 @@ async def seed_run(
     *,
     items: int = 2,
     user_template: str = "Q: {{q}}",
+    checks: tuple[dict[str, str], ...] = (),
 ) -> Run:
     """A project, a dataset of `items` items with column q, a prompt version, a queued
     experiment with one cell and its job, all inserted as the app in the org's context."""
@@ -231,8 +232,12 @@ async def seed_run(
                 created_at=now,
             )
         )
-        s.add(
-            Experiment(
+        await s.flush()
+        # Explicit columns without RETURNING for fixtures seeded on pre-0015 revisions.
+        experiment = (
+            insert(Experiment)
+            .inline()
+            .values(
                 id=run.experiment,
                 org_id=org_id,
                 project_id=run.project,
@@ -243,7 +248,34 @@ async def seed_run(
                 created_at=now,
             )
         )
-        await s.flush()
+        if checks:
+            await s.execute(
+                text("select set_config('app.user_id', :v, true)"), {"v": str(created_by)}
+            )
+            experiment = experiment.values(
+                check_count=len(checks),
+                check_profile=dict(
+                    version=1,
+                    json_check_max_bytes=65536,
+                    schema_max_bytes=16384,
+                    schema_max_depth=10,
+                ),
+            )
+        await s.execute(experiment)
+        for i, spec in enumerate(checks, 1):
+            await s.execute(
+                text("""INSERT INTO experiment_checks
+                (org_id,experiment_id,position,kind,expected_column,schema_text)
+                VALUES(:org,:eid,:i,:kind,:col,:raw)"""),
+                dict(
+                    org=org_id,
+                    eid=run.experiment,
+                    i=i,
+                    kind=spec["kind"],
+                    col=spec.get("expected_column"),
+                    raw=spec.get("schema_text"),
+                ),
+            )
         # Also seeds pre-finance revisions in migration tests. Name only revision 0009 columns.
         await s.execute(
             insert(ExperimentCell)

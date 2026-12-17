@@ -166,6 +166,12 @@ Variant 5 in detail:
     `prompts` and `prompt_versions` `SELECT`, `INSERT` (a version is immutable); no `DELETE`
     on any of them, since rows go only by the cascade from `projects`, which runs as the
     table owner (tested);
+  - (revision 2026-12-17, PR-5b) The application can SELECT and INSERT experiment_checks
+    and SELECT check_results. It cannot change or append rules after commit. The worker
+    reads the former and appends the latter only for the matching succeeded generation
+    under its live claim. Deferred constraint triggers check completeness for definitions
+    and successful responses. Keep the existing guarded terminal experiment DELETE from
+    0012, cascading to both tables. There is still just one job per cell.
   - the application inserts with a client-generated UUID and a Core `INSERT` without
     `RETURNING` (`RETURNING` needs `SELECT`); deduplication by a **partial** unique index on
     `cell_id` `WHERE state IN ('queued', 'running')`, so a finished job row does not block a

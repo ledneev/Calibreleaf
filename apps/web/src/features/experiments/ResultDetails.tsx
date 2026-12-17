@@ -1,4 +1,5 @@
-import type { ResultOut } from "api-client";
+import { EvaluationDetails } from "./Quality";
+import type { CheckOut, ResultOut } from "api-client";
 import { usd } from "@/shared/lib/format-usd";
 import { Button } from "@/shared/ui/button";
 import {
@@ -12,7 +13,15 @@ import { RESULT_STATUS } from "./status";
 import { RowCost } from "./RunFinance";
 import { usage } from "./usage";
 
-export function ResultDetails({ row }: { row: ResultOut }) {
+export function ResultDetails({
+  row,
+  checks,
+  priced,
+}: {
+  row: ResultOut;
+  checks: CheckOut[];
+  priced: boolean;
+}) {
   const title = "Row " + String(row.item_idx + 1);
   const fields = [
     ["Input tokens", usage(row.input_tokens)],
@@ -64,13 +73,16 @@ export function ResultDetails({ row }: { row: ResultOut }) {
       </DialogTrigger>
       <DialogContent title={title} description={RESULT_STATUS[row.status].label}>
         <div className="flex min-w-0 flex-col gap-3">
+          <EvaluationDetails row={row} checks={checks} />
           {row.output_text !== null && (
             <p className="wrap-anywhere whitespace-pre-wrap">{row.output_text}</p>
           )}
-          <div className="flex flex-wrap items-start gap-2">
-            <span>Nominal cost</span>
-            <RowCost row={row} />
-          </div>
+          {priced && (
+            <div className="flex flex-wrap items-start gap-2">
+              <span>Nominal cost</span>
+              <RowCost row={row} />
+            </div>
+          )}
           <dl className="grid grid-cols-2 gap-3">
             {fields.map(([label, value]) => (
               <div key={label}>
@@ -79,19 +91,21 @@ export function ResultDetails({ row }: { row: ResultOut }) {
               </div>
             ))}
           </dl>
-          <details>
-            <summary className="min-h-11 w-fit cursor-pointer content-center text-primary-text lg:min-h-7">
-              Diagnostics
-            </summary>
-            <dl className="grid grid-cols-2 gap-3 pt-2">
-              {diagnostics.map(([label, value]) => (
-                <div key={label}>
-                  <dt className="text-label text-muted-foreground">{label}</dt>
-                  <dd className="font-data wrap-anywhere">{value ?? "Unavailable"}</dd>
-                </div>
-              ))}
-            </dl>
-          </details>
+          {priced && (
+            <details>
+              <summary className="min-h-11 w-fit cursor-pointer content-center text-primary-text lg:min-h-7">
+                Diagnostics
+              </summary>
+              <dl className="grid grid-cols-2 gap-3 pt-2">
+                {diagnostics.map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-label text-muted-foreground">{label}</dt>
+                    <dd className="font-data wrap-anywhere">{value ?? "Unavailable"}</dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          )}
         </div>
         <DialogFooter>
           <DialogClose asChild>

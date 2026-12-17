@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 import createFixtureOwner from "./global-setup";
+import { RULES, units, verifyEvaluation, verifyJobs } from "./evaluation-oracle";
 import type {
   EstimateOut,
   PromptOut,
@@ -481,7 +482,7 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     expect(calls("STOP")).toBe(2);
   });
 
-  await test.step("lost launch response recovers the committed UUID after reload", async () => {
+  await test.step("a reload can open the saved run without confirming the lost request body", async () => {
     await estimate(member, datasetPath, "RECOVERY");
     let committed: CreateExperimentBody | undefined;
     let pendingUrl = "";
@@ -518,6 +519,11 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     await member.setViewportSize({ width: 1440, height: 900 });
     await member.unroute("**" + apiRoot + "/experiments/" + committed.id);
     await member.goto(pendingUrl);
+    await expect(member.getByText(/original settings could not be verified/)).toBeVisible();
+    await expect(member).toHaveURL(pendingUrl);
+    await expect(member.getByRole("button", { name: "Retry original launch" })).toHaveCount(0);
+    await member.screenshot({ path: info.outputPath("checks-recovery.png") });
+    await member.getByRole("link", { name: "Open saved run" }).click();
     await expect(member).toHaveURL(new RegExp("/experiments/" + committed.id + "$"));
     await expect(member.getByText("Completed", { exact: true })).toBeVisible();
     expect(calls("RECOVERY")).toBe(2);
@@ -1070,4 +1076,439 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
     );
   });
   expect(problems).toEqual([]);
+});
+
+function keyGets() {
+  const path = join(env("FINANCE_E2E_DIR"), "key-checks.txt");
+  return existsSync(path) ? readFileSync(path, "ascii").trim().split(/\r?\n/).length : 0;
+}
+
+async function checkedScreens(page: Page, info: TestInfo, step: string) {
+  const form = page.getByRole("form", { name: "Run a prompt" });
+  for (const [width, theme] of [
+    [1440, "light"],
+    [1440, "dark"],
+    [390, "dark"],
+    [360, "light"],
+  ] as const) {
+    const mobile = width < 768;
+    const dialog = step === "details";
+    const top = step === "complete" || step === "cancelled";
+    await page.setViewportSize({
+      width,
+      height: mobile ? (dialog ? 844 : top ? 2320 : 1220) : 1120,
+    });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    const path = info.outputPath("checks-" + step + "-" + String(width) + "-" + theme + ".png");
+    if (top)
+      await page.evaluate(() => {
+        window.scrollTo(0, 0);
+      });
+    if (step === "quality")
+      await page.getByRole("region", { name: "Quality summary" }).evaluate((el) => {
+        el.scrollIntoView();
+        window.scrollBy(0, -95);
+      });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    if (step === "estimate") {
+      // Keep the sticky mobile navigation outside the captured run form.
+      await page.setViewportSize({
+        width,
+        height: (await form.evaluate((el) => Math.ceil(el.getBoundingClientRect().height))) + 130,
+      });
+      await form.evaluate((el) => {
+        el.scrollIntoView();
+        window.scrollBy(0, -90);
+      });
+      await form.screenshot({ path, animations: "disabled" });
+    } else {
+      await page.screenshot({ path, animations: "disabled" });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 1120 });
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
+test("deterministic checks on real 2x2x50 launches, cancellation and unchecked control", async ({
+  browser,
+}, info) => {
+  test.setTimeout(180_000);
+  createFixtureOwner();
+  const password = env("E2E_OWNER_PASSWORD");
+  const owner = await (await browser.newContext()).newPage();
+  await signIn(owner, env("E2E_OWNER_EMAIL"), password);
+  const org = (await session(owner)).organizations[0]?.id;
+  if (!org) throw new Error("Missing test organization");
+  const member = await invite(browser, owner, org, password, "member", "checks");
+  const problems: string[] = [];
+  member.on("pageerror", (error) => problems.push(error.name));
+  member.on("console", (message) => {
+    if (["warning", "error"].includes(message.type()))
+      problems.push(message.type() + " at " + String(message.location().lineNumber));
+  });
+  const api = "/api/orgs/" + org;
+  const before = keyGets();
+  const key = await unsafe(owner, api + "/provider-keys", "POST", {
+    provider: "groq",
+    api_key: "offline-only-financial-browser-key",
+  });
+  expect(key.status()).toBe(201);
+  const saved = (await key.json()) as { id: string; revision: number };
+  control("admission.json", JSON.stringify([org, saved.id, saved.revision]));
+  control("matrix-ready");
+  await expect
+    .poll(async () => (await (await member.request.get("/api/models")).json()) as unknown)
+    .toEqual(expect.arrayContaining([expect.objectContaining({ model: "offline-2" })]));
+  expect(
+    (
+      await unsafe(owner, api + "/budget", "PUT", {
+        operation_id: crypto.randomUUID(),
+        amount_usd: "1",
+      })
+    ).status(),
+  ).toBe(200);
+  expect(keyGets() - before).toBe(1);
+  const project = await unsafe(member, api + "/projects", "POST", { name: "Answer quality" });
+  expect(project.status()).toBe(201);
+  const base = api + "/projects/" + ((await project.json()) as { id: string }).id;
+  const launchPath = base + "/experiments";
+  const name = member.getByLabel("Name", { exact: true }).first();
+  const template = member.getByLabel("Prompt", { exact: true });
+  const summary = member.getByRole("region", { name: "Quality summary" });
+  const form = member.getByRole("form", { name: "Run a prompt" });
+  const title = "Structured answers";
+  const versions: PromptOut[] = [];
+  const path =
+    await test.step("upload a JSONL file with text references through the dataset dialog", async () => {
+      await member.goto(base.slice(4));
+      await member.getByRole("button", { name: "Upload dataset…" }).click();
+      const upload = member.getByRole("dialog", { name: "Upload a dataset" });
+      await upload.getByLabel("File").setInputFiles({
+        name: "answers.jsonl",
+        mimeType: "application/x-ndjson",
+        buffer: Buffer.from(
+          Array.from({ length: 50 }, (_, i) =>
+            JSON.stringify({
+              q: String(i).padStart(2, "0"),
+              expected: '{"a":"YES"}',
+              needle: "YES",
+              private: "withheld-" + String(i),
+            }),
+          ).join("\n"),
+        ),
+      });
+      await upload.getByLabel("Name").fill("Fifty examples");
+      await upload.getByRole("button", { name: "Upload" }).click();
+      await expect(upload).toBeHidden();
+      await member.getByRole("link", { name: "Open Fifty examples", exact: true }).click();
+      await expect(form).toBeVisible();
+      return member.url();
+    });
+  const model = (n: number) =>
+    member.getByRole("checkbox", { name: "groq / offline-" + String(n) });
+  const version = (n: number) =>
+    member.getByRole("checkbox", { name: new RegExp(title + " · v" + String(n)) });
+  await test.step("create and select two immutable versions", async () => {
+    await member.setViewportSize({ width: 1440, height: 1120 });
+    await name.fill(title);
+    for (const n of [1, 2]) {
+      await model(n).check();
+      await template.fill(n === 1 ? "CHECKS {{q}}" : "CHECKS B {{q}}");
+      const saved = member.waitForResponse(
+        (r) =>
+          r.request().method() === "POST" &&
+          new URL(r.url()).pathname ===
+            base + (n === 1 ? "/prompts" : "/prompts/" + String(versions[0]?.id) + "/versions"),
+      );
+      await member
+        .getByRole("button", { name: n === 1 ? "Save prompt" : "Save v2", exact: true })
+        .click();
+      const response = await saved;
+      expect(response.status()).toBe(201);
+      const record = (await response.json()) as PromptOut;
+      expect(record.version.version).toBe(n);
+      expect(record.version.variables).toEqual(["q"]);
+      versions.push(record);
+      await expect(version(n)).toBeChecked();
+    }
+    await member.getByLabel("Max output tokens").fill("16");
+    expect(versions[0]?.id).toBe(versions[1]?.id);
+    expect(versions[0]?.version.id).not.toBe(versions[1]?.version.id);
+    await form.screenshot({ path: info.outputPath("checks-versions.png") });
+  });
+
+  async function rules() {
+    const add = form.getByRole("button", { name: "Add check" });
+    for (const [i, spec] of RULES.entries()) {
+      await add.focus();
+      await member.keyboard.press("Enter");
+      const n = String(i + 1);
+      const kind = form.getByRole("combobox", { name: "Check " + n, exact: true });
+      await expect(kind).toBeFocused();
+      if (i === 1) await form.screenshot({ path: info.outputPath("checks-keyboard.png") });
+      await kind.selectOption(spec.kind);
+      if ("expected_column" in spec)
+        await form
+          .getByRole("combobox", { name: "Expected column for check " + n })
+          .selectOption(spec.expected_column);
+      if ("schema_text" in spec)
+        await form.getByRole("textbox", { name: "Schema for check " + n }).fill(spec.schema_text);
+    }
+    await expect(add).toBeDisabled();
+  }
+  async function quote(checked = true) {
+    const answer = member.waitForResponse(
+      (r) => new URL(r.url()).pathname === launchPath + "/estimate",
+    );
+    await member.getByRole("button", { name: "Get estimate" }).click();
+    const response = await answer;
+    expect(response.status()).toBe(200);
+    const selection = response.request().postDataJSON() as { checks?: unknown[] };
+    expect(selection.checks ?? []).toEqual(checked ? RULES : []);
+    const estimate = (await response.json()) as EstimateOut;
+    expect(estimate).toMatchObject({
+      cell_count: 4,
+      rows: 50,
+      base_calls: 200,
+      row_authorization_cap: 9,
+      max_calls: 1800,
+      max_tokens: 968400,
+    });
+    expect(units(estimate.nominal_reserve_usd)).toBe(units("0.16620"));
+    for (const c of estimate.cells) {
+      const version = versions.find((v) => v.version.id === c.prompt_version_id)?.version.version;
+      expect([1, 2]).toContain(version);
+      expect(c.max_calls).toBe(450);
+      expect(c.max_tokens).toBe(version === 1 ? 241650 : 242550);
+    }
+    await expect(member.getByRole("button", { name: "Run experiment" })).toBeEnabled();
+    return estimate;
+  }
+  async function start(price: EstimateOut, checked = true) {
+    const answer = member.waitForResponse(
+      (r) => new URL(r.url()).pathname === launchPath && r.request().method() === "POST",
+    );
+    await launch(member);
+    const response = await answer;
+    expect(response.status()).toBe(201);
+    const body = response.request().postDataJSON() as {
+      checks?: unknown[];
+      estimate_fingerprint: string;
+    };
+    expect(body.checks ?? []).toEqual(checked ? RULES : []);
+    expect(body.estimate_fingerprint).toBe(price.fingerprint);
+    const run = (await response.json()) as ExperimentOut;
+    expect(run).toMatchObject({
+      total: 200,
+      dataset_rows: 50,
+      cell_count: 4,
+      open_reservations: 4,
+      resolved_rows: 0,
+      status: "queued",
+    });
+    return run.id;
+  }
+  async function read(id: string, cell?: string) {
+    const response = await member.request.get(
+      api + "/experiments/" + id + "/results" + (cell ? "?cell_id=" + cell : ""),
+    );
+    expect(response.status()).toBe(200);
+    return (await response.json()) as ResultsPage;
+  }
+  async function again(nameText: string, checked = true) {
+    await member.goto(path);
+    await name.fill(nameText);
+    for (const i of [1, 2]) {
+      await model(i).check();
+      await version(i).check();
+    }
+    await member.getByLabel("Max output tokens").fill("16");
+    if (checked) await rules();
+    return quote(checked);
+  }
+  const estimate = await test.step("review four checks, the quote and shared limits", async () => {
+    await rules();
+    const price = await quote();
+    await expect(
+      member.getByRole("list", { name: "Quality checks" }).getByRole("listitem"),
+    ).toHaveCount(4);
+    await checkedScreens(member, info, "estimate");
+    return price;
+  });
+  const id = await start(estimate);
+  const observedJobs =
+    await test.step("observe two committed rows and two in flight, then finish the matrix", async () => {
+      await expect.poll(() => positions("CHECKS").length).toBe(4);
+      await expect(member.getByText(/2 of 200 rows resolved/)).toBeVisible();
+      const partial = (await read(id)).experiment;
+      expect(partial.counts).toMatchObject({ succeeded: 2, running: 2 });
+      expect(partial.cells.map((c) => c.quality?.evaluated).sort()).toEqual([0, 0, 1, 1]);
+      expect(partial.open_reservations).toBe(4);
+      await expect(summary.getByText(/Provisional/)).toBeVisible();
+      await member.screenshot({ path: info.outputPath("checks-progress.png") });
+      const jobs = verifyJobs(org, id);
+      control("release-CHECKS");
+      await expect(member.getByText(/200 of 200 rows resolved/)).toBeVisible({ timeout: 90_000 });
+      await expect(member.getByText(/All reservations closed/)).toBeVisible();
+      return jobs;
+    });
+  const end = (await read(id)).experiment;
+  const completed = await verifyEvaluation(
+    org,
+    end,
+    "CHECKS",
+    observedJobs,
+    positions("CHECKS"),
+    read,
+  );
+  expect(calls("CHECKS")).toBe(200);
+  const settled = await budget(member, org);
+  expect(units(settled.available_usd)).toBe(units("0.99520"));
+  await test.step("review every configuration and failed checks after reloading", async () => {
+    await member.reload();
+    await expect(summary).toBeVisible();
+    await checkedScreens(member, info, "complete");
+    for (const [index, cell] of end.cells.entries()) {
+      const button = member.getByRole("button", {
+        name: new RegExp("Show configuration " + String(index + 1)),
+      });
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      const p = cell.quality?.passed;
+      if (p === undefined) throw new Error("Missing quality");
+      await expect(summary.getByText(String(p * 2) + "%", { exact: true })).toHaveCount(2);
+      await expect(summary.getByText("100%", { exact: true })).toBeVisible();
+      const rows = member.getByRole("table", { name: "Rows" });
+      await expect(rows.getByRole("button", { name: /Details for row/ })).toHaveCount(50);
+      await expect(
+        rows.getByText("Checks passed", { exact: true }).filter({ visible: true }),
+      ).toHaveCount(p);
+      await expect(
+        rows.getByText("Checks failed", { exact: true }).filter({ visible: true }),
+      ).toHaveCount(50 - p);
+      await summary.screenshot({
+        path: info.outputPath("checks-" + cell.model + "-v" + String(cell.version) + ".png"),
+      });
+    }
+    await checkedScreens(member, info, "quality");
+    const detail = member.getByRole("dialog");
+    for (const [index, text] of [
+      [1, "Checks passed"],
+      [35, "normalized answer differs"],
+      [36, "does not match the saved schema"],
+      [41, "single valid JSON"],
+      [50, "without returning text"],
+    ] as const) {
+      const button = member.getByRole("button", {
+        name: "Details for row " + String(index),
+        exact: true,
+      });
+      await button.click();
+      await expect(detail).toContainText(text);
+      await expect(detail.getByRole("listitem")).toHaveCount(4);
+      if (index === 36) await checkedScreens(member, info, "details");
+      if (index === 50) await detail.screenshot({ path: info.outputPath("checks-empty.png") });
+      await member.keyboard.press("Escape");
+      await expect(button).toBeFocused();
+    }
+    await member.getByRole("link", { name: "Back to experiments" }).click();
+    await member.getByRole("link", { name: title, exact: true }).click();
+    await expect(member).toHaveURL(new RegExp("/experiments/" + id + "$"));
+    await expect(summary).toContainText("100%");
+    expect((await read(id)).experiment).toEqual(end);
+  });
+  const cancelled =
+    await test.step("stop two active jobs before two siblings initialize", async () => {
+      control("checks-stop");
+      const stopPrice = await again("Stopped evaluation");
+      expect(stopPrice.fingerprint).toBe(estimate.fingerprint);
+      const stopped = await start(stopPrice);
+      await expect.poll(() => positions("CHECKS-STOP").length).toBe(4);
+      await expect(member.getByText(/2 of 200 rows resolved/)).toBeVisible();
+      await member.getByRole("button", { name: "Stop run…" }).click();
+      await member
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Stop run", exact: true })
+        .click();
+      await expect(member.getByText("Stopping", { exact: true })).toBeVisible();
+      const jobs = verifyJobs(org, stopped);
+      control("release-CHECKS-STOP");
+      await expect(member.getByText(/100 of 200 rows resolved/)).toBeVisible();
+      await expect(member.getByText(/All reservations closed/)).toBeVisible();
+      const run = (await read(stopped)).experiment;
+      const evidence = await verifyEvaluation(
+        org,
+        run,
+        "CHECKS-STOP",
+        jobs,
+        positions("CHECKS-STOP"),
+        read,
+      );
+      expect(calls("CHECKS-STOP")).toBe(4);
+      await checkedScreens(member, info, "cancelled");
+      for (const [index, cell] of run.cells.entries()) {
+        await member
+          .getByRole("button", { name: new RegExp("Show configuration " + String(index + 1)) })
+          .click();
+        await expect(summary).toContainText(cell.unstarted_rows ? "N/A" : "100%");
+        await expect(
+          summary.getByText(cell.unstarted_rows ? "0%" : "4%", { exact: true }),
+        ).toHaveCount(2);
+      }
+      await member.getByRole("link", { name: "Back to experiments" }).click();
+      await expect(member.getByRole("link", { name: "Stopped evaluation" })).toBeVisible();
+      await expect(member.getByText(/100 never started/)).toBeVisible();
+      await member.screenshot({ path: info.outputPath("checks-history.png") });
+      return evidence;
+    });
+  const baseline =
+    await test.step("repeat identical cells and answers with no checks", async () => {
+      control("checks-control");
+      const controlPrice = await again("Unchecked control", false);
+      expect(controlPrice.fingerprint).not.toBe(estimate.fingerprint);
+      expect({ ...controlPrice, fingerprint: estimate.fingerprint }).toEqual(estimate);
+      const unchecked = await start(controlPrice, false);
+      await expect.poll(() => positions("CHECKS-BASE").length).toBe(4);
+      const jobs = verifyJobs(org, unchecked);
+      control("release-CHECKS-BASE");
+      await expect(member.getByText(/200 of 200 rows resolved/)).toBeVisible({ timeout: 90_000 });
+      await expect(member.getByText(/coverage and pass rate are N\/A/)).toBeVisible();
+      const evidence = await verifyEvaluation(
+        org,
+        (await read(unchecked)).experiment,
+        "CHECKS-BASE",
+        jobs,
+        positions("CHECKS-BASE"),
+        read,
+      );
+      expect(calls("CHECKS-BASE")).toBe(200);
+      await member.screenshot({ path: info.outputPath("checks-unchecked.png") });
+      return evidence;
+    });
+  expect(problems).toEqual([]);
+  expect(keyGets() - before).toBe(1);
+  writeFileSync(
+    info.outputPath("checks-evidence.json"),
+    JSON.stringify(
+      {
+        versions: versions.map((v) => v.version.version),
+        baseCalls: estimate.base_calls,
+        maxCalls: estimate.max_calls,
+        maxTokens: estimate.max_tokens,
+        keyGets: keyGets() - before,
+        unexpectedBrowserMessages: problems.length,
+        afterMainAvailable: settled.available_usd,
+        completed,
+        cancelled,
+        baseline,
+      },
+      null,
+      2,
+    ),
+  );
 });

@@ -127,9 +127,35 @@ pnpm --filter api-client generate && git status --porcelain -- packages/api-clie
 - `docs/adr` — architecture decision records
 - `docs/journal.md` — AI-assisted development log
 
+### Deterministic answer checks
+
+On a dataset, select saved prompt versions and models. The same optional checks apply to
+every configuration. For a local example upload these two JSONL rows, use `{{question}}`
+with the fake echo model and add **Exact match** on `expected`.
+
+```jsonl
+{"question":"Blue","expected":"echo: blue"}
+{"question":"Red","expected":"echo: green"}
+```
+
+With the output limit set to 16 both calls succeed. One row passes, so quality is 50%,
+coverage is 100% and pass rate is 50%. Open **Details** for the second row to see the
+mismatch. Without checks these metrics show N/A. A missing, blank or non-string reference
+blocks the run. Keep expected columns out of every selected template. **Contains** checks
+a literal, case-sensitive substring. JSON checks use the complete response, subject to the
+[profile limits](docs/adr/0008-experiments-and-runs.md#3-checks-deterministic).
+
+Deploy the 0015 migration with compatible API, worker and web builds after draining the
+old processes. Disable new launches while switching versions. Downgrade refuses to discard
+checked runs. Keep 0015 and roll forward if any exist. The offline Chromium scenario uses
+a dedicated loopback `benchpress_financial_e2e` database and synthetic credentials only.
+Use the isolated setup in [CI](.github/workflows/ci.yml) and run
+`pnpm --filter web e2e:financial`. It checks every position and ledger entry against
+fixed expectations, including a partial Stop and a control without checks.
+
 ### Nominal experiment budgets
 
-Members can preview a priced single-cell run at the project's `experiments/estimate` endpoint
+Members can preview the entire priced matrix at the project's `experiments/estimate` endpoint
 and read the organization's `budget` endpoint. An owner or admin sets an absolute USD pool
 with a recently authenticated session and a unique operation UUID. Monetary amounts travel
 as decimal strings. The results API distinguishes observed usage, estimated cost for a

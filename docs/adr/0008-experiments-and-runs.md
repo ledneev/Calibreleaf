@@ -1,6 +1,6 @@
 # ADR-0008: Experiments, runs, provider adapter and budget
 
-Status: accepted 2026-11-23, revision 7
+Status: accepted 2026-11-23, revision 8
 Date: 2026-11-19 (facts checked on this date, sources in brackets)
 
 ## Context
@@ -271,6 +271,58 @@ outweighs this.
 - Results in `check_results` (result x check: `passed`, `detail_code`), so the stage 3 judge
   adds rows of another kind.
 
+#### Evaluation profile v1 (revision 2026-12-17, PR-5b)
+
+- Run accepts zero to four ordered rules shared by the experiment. Keep all outcomes,
+  even after a failure. Exact duplicates are refused. A column rule uses a nonblank string
+  present on every row. Reject missing, null, numeric and boolean values before launch.
+  Reject any expected column used by any selected template variable. Do not copy answers
+  into provider calls. `contains` is a case-sensitive contiguous substring with no
+  normalization. For `exact` collapse whitespace runs to one space in the trimmed strings,
+  then apply NFC and casefold in that order. Empty output is an evaluated failure.
+- Use the existing matrix request for checked runs, including 1×1. The ordered list, including
+  exact schema text, participates in the estimate fingerprint and launch identity. The
+  fingerprint also binds the profile. Empty lists retain the original fingerprint. Each
+  serialized POST must still fit 65,536 bytes, including JSON escaping. A matching UUID
+  alone does not confirm the original request after an ambiguous response. Compare the
+  full cell identities and ordered criteria with the in-memory request. If that request was
+  lost on reload, allow explicit inspection of the saved run with an unverified notice.
+- Parse one complete JSON value, with no trailing text, duplicate keys, lone surrogates or
+  non-finite numbers. Parse decimals exactly and represent mathematically integral values
+  as integers. Count raw object and array levels outside strings, starting at one. Check
+  UTF-8 bytes first (`json_too_large` for an oversized answer), then depth and syntax
+  (`json_invalid`). Use a root schema object, with boolean schemas allowed in nested schema
+  positions. Distinguish property names and literal values from schema keywords. Use
+  explicit empty registries for both the bundled Draft 2020-12 metaschema and the instance,
+  with no format checker. Repeat the keyword gate when reading stored schemas.
+- Fixed v1 guards are 64 answer levels, 256 characters per number token, absolute exponent
+  at most 1,000 and at most 128 entries per schema enum. Count one unit per value, including
+  containers, and one per object key, including annotations. Skip instance validation if
+  the product of schema and response weights exceeds 100,000. For exact, limit the run of
+  consecutive characters with nonzero combining class to 256 before NFC. Refuse an
+  over-limit reference value at launch. For an answer, a weight or combining limit gives
+  `evaluation_limit` with null `passed`. These guards bound inputs, without promising a
+  CPU deadline. Snapshot the profile version and configured JSON and schema bounds for
+  every checked run. Changing execution semantics requires a new profile.
+- Persist the immutable rule positions in `experiment_checks` and exactly one
+  `check_results` entry per position and succeeded result. Store only generation, nullable
+  pass and a bounded detail code with their identities. An evaluator fault gives
+  `evaluator_error` and null pass. A row is evaluated if all rule outcomes are present and
+  non-null. Passing requires every outcome true. Quality is passed/planned, coverage is
+  evaluated/planned and pass rate is passed/evaluated. With no evaluated rows pass rate is
+  unavailable. With no checks all three metrics are unavailable. Never backfill old runs.
+- Evaluate full answers in the current worker, outside database locks and provider latency.
+  Commit outcomes with their guarded result transition and existing accounting. The
+  deferred seal also requires a stored answer (empty string allowed) and, for a checked
+  priced success, the matching measured actual. Missing usage is a provider response
+  error under section 1. Estimated failures and unknowns still settle at close. Retries,
+  authorization, Stop and settlement use execution outcomes only. A receipt includes the
+  exact evaluation set. Never re-evaluate a committed response or send an extra provider
+  request to resolve an uncertain write. Preserve uninitialized positions on Stop.
+- Ship revision 0015 with compatible API, worker and web after draining older processes.
+  A downgrade must refuse to discard any checked experiment, even before initialization.
+  Authorized deletion cascades to both tables without deleting financial history.
+
 ### 4. Entities, statuses and job granularity
 - `experiments`: project, dataset, status (`draft`, `queued`, `running`, `cancelling`,
   `cancelled`, `completed`, `completed_with_errors`, `failed`), caps (section 8), the estimate
@@ -288,7 +340,7 @@ outweighs this.
 #### Matrix runs (revision 2026-12-17, PR-5a)
 
 These rules apply to the current launch and take precedence over earlier stage projections
-in sections 2, 4, 8–12 and 14. Checks and ranking remain separate work.
+in sections 2, 4, 8–12 and 14. Checks are specified in section 3. Ranking remains separate work.
 
 - Members can list prompt version metadata, explicitly open a version, copy it into a new
   prompt and run it inside its project. Only the prompt author, an admin or the owner can
@@ -693,6 +745,7 @@ reasoned, not yet confirmed where it matters.
 | `max_calls_per_experiment` | 20,000 | [chosen] | the human, 2026-11-19 | 0008 s.8 |
 | `stored_output_max_bytes` | 16,384 (16 KiB) | [chosen] | the human, 2026-11-19 | 0008 s.3, s.11 |
 | `org_storage_quota_bytes` | 524,288,000 (500 MiB) | [chosen] | the human, 2026-11-19 | 0008 s.11 |
+| `max_checks_per_experiment` | 4 | [chosen] | 0 disables new checks | PR-5b |
 | `json_check_max_bytes` | 65,536 (64 KiB) | [chosen] | | 0008 s.3 |
 | `schema_max_bytes` | 16,384 (16 KiB) | [chosen] | | 0008 s.3 |
 | `schema_max_depth` | 10 | [chosen] | | 0008 s.3 |
@@ -736,7 +789,8 @@ key and noted in this ADR when seen:
 
 ## Consequences
 - New dependencies (approved by the human): `cryptography==50.0.2` (2026-09-30, ADR-0007),
-  `jsonschema==4.26.0` (2026-01-07), and `httpx2` by a rule rather than a pin here: **the newest
+  `jsonschema==4.26.0` (2026-01-07), `referencing>=0.28.4` (direct import for explicit
+  registries [30], revision 2026-12-17, PR-5b), and `httpx2` by a rule rather than a pin here: **the newest
   version older than 7 days, with PEP 740 provenance when one exists** (`httpcore2` comes
   transitively at the version `httpx2` pins; the lock's hashes are checked in the PR). The
   pin is set in the implementation PR: 2.16.1 and 2.16.2 (2026-11-16, the first signed ones

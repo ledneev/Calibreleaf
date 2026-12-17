@@ -341,6 +341,8 @@ async def test_rows_and_counts_as_the_worker_writes_them(
     assert page["experiment"]["counts"]["pending"] == 2
     assert [r["item_idx"] for r in page["items"]] == [0, 1]
     assert page["items"][0] | {"started_at": None, "finished_at": None} == {
+        "evaluation_state": None,
+        "check_results": [],
         "nominal_cost_usd": "0",
         "cost_basis": "fake",
         "row_estimate_usd": None,

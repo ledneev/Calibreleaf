@@ -1,5 +1,7 @@
 import {
   type CellOut,
+  type CheckResultOutDetailCode,
+  type ResultOutEvaluationState,
   CellOutErrorCode,
   ExperimentOutStatus,
   ResultOutErrorCode,
@@ -41,6 +43,23 @@ export const EXPERIMENT_STATUS: Record<
   completed_with_errors: { label: "Completed with errors", variant: "failed" },
   failed: { label: "Failed", variant: "failed" },
 };
+
+export const EVALUATION = {
+  passed: "Checks passed",
+  failed: "Checks failed",
+  not_evaluated: "Not evaluated",
+} satisfies Record<NonNullable<ResultOutEvaluationState>, string>;
+
+export const CHECK_DETAIL = {
+  exact_mismatch: "The normalized answer differs from the expected text.",
+  not_contained: "The expected text was missing or had different case or spacing.",
+  empty_output: "The provider returned an empty answer.",
+  json_invalid: "The entire answer must be a single valid JSON value within the parser limits.",
+  json_too_large: "The answer exceeds the JSON byte limit.",
+  schema_mismatch: "The JSON value does not match the saved schema.",
+  evaluation_limit: "The answer reached an evaluation limit. This row is excluded from coverage.",
+  evaluator_error: "The evaluator could not finish this check. This row is excluded from coverage.",
+} satisfies Record<NonNullable<CheckResultOutDetailCode>, string>;
 
 export const RESULT_STATUS: Record<ResultOutStatus, { label: string; variant: BadgeVariant }> = {
   pending: { label: "Pending", variant: "neutral" },

@@ -323,23 +323,29 @@ the section nor the list request exists.
   (see "Runs").
 
 ### Runs
-`src/features/experiments` (stage 2, PR-2a).
-- The run form sits on the dataset page as a slot the router passes (`runPanel`), so
-  `features/projects` does not import `features/experiments` (decision Р-2b-5). Its models
-  come from `GET /api/models`; with none (production today) it says so and offers no form.
-  The prompt is checked as the server checks it (`{{column}}` names that the dataset lacks,
-  sizes in UTF-8 bytes as sent, not trimmed: whitespace in a prompt is content).
-- Run creates the prompt, then the experiment with an id the page chose once per launch.
-  The server answers a repeat of the same launch with the first one, so a Run without an
-  answer is safe to repeat by hand. Run and Stop use their own `useMutation` with
-  `AbortSignal.timeout(REQUEST_TIMEOUT_MS)` instead of a timeout in the fetch wrapper: with
-  no answer (network or timeout) the page says the outcome is unknown and reads the run by
-  its id; nothing is sent again on its own. A Run again repeats the same launch (same id,
-  the prompt version reused); any edit is another launch with a new id.
-- The run page polls one request, the run with a page of its rows, every `POLL_MS` (2 s)
-  until the status is terminal: status and rows never disagree, and a finished run is not
-  asked again. Statuses and row codes come from the generated constants (the API's Literal
-  types, pinned to the database's CHECK sets), and a test fails when one has no text.
+`src/features/experiments` (updated 2026-12-17 for PR-5b).
+- The dataset page receives a `runPanel` slot from the router. This keeps the projects
+  feature independent of experiments. The catalog and run limits come from the API.
+  Select saved prompt versions, models and a shared output limit. A quick save can supply
+  the first version. Use the matrix contract even for a single checked configuration.
+- Add optional ordered checks inside Run. Show expected column names and the schema
+  as text. Check the selected template variables and serialized UTF-8 request sizes in
+  the browser. The server validates every expected value and the allowed schema subset.
+  Editing the selection invalidates the quote. The priced launch carries its fingerprint.
+- The original body stays in memory. An ambiguous launch can be confirmed only by a fresh
+  read under the current identity matching the author, project, dataset, UUID, complete
+  model/version product, output limit and ordered checks, including the exact schema text.
+  Use a separate recovery query and bypass HTTP caches. A definitive first refusal
+  clears its own pending URL without a recovery GET. Never resend automatically.
+- A priced retry needs the original request, the same pending UUID and a fresh session
+  check. If a reload loses the body, offer an explicit link to inspect the user's saved
+  run in context and say its settings are unverified. A fake run can be retried with the
+  same id while the input is unchanged. Editing it starts another launch.
+- Poll the run and its selected page of rows in one snapshot every `POLL_MS` (2 s) until
+  terminal. Configuration cards and the selected summary show quality and coverage from
+  integer counts. Show the separate pass rate among evaluated rows and mark partial runs.
+  Display a reason for each failed or unavailable check in row details. Runs without
+  checks show N/A. History opens the same run page. See ADR-0008 sections 3 and 4.
 - Model output is untrusted text (ADR-0008 section 2): rendered as text only.
 - Stop goes through an AlertDialog with `closeUnlessBusy`, offered to the author and admins
   (mirrors `services/experiments.py` `cancel`, tested row by row). Below md the rows are list

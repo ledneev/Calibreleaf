@@ -9,6 +9,8 @@ export const RUN_MESSAGES = {
   columns_missing: (names: string[]) =>
     `Not columns of this dataset: ${names.map((n) => `{{${n}}}`).join(", ")}.`,
   no_models: "No models available. Running prompts is not set up on this server yet.",
+  different_launch:
+    "This run ID belongs to a different launch. Check history or change the configuration to start a new run.",
   session_unavailable:
     "Could not verify the session. Check your connection and retry the original launch.",
   unreached: "Could not reach the server. Check your connection and press Run again.",

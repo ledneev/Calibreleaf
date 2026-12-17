@@ -31,6 +31,8 @@ async def insert_experiment(db: AsyncSession, ctx: OrgContext, experiment: Exper
             project_id=experiment.project_id,
             dataset_id=experiment.dataset_id,
             name=experiment.name,
+            check_count=experiment.check_count or 0,
+            check_profile=experiment.check_profile,
             status=experiment.status,
             created_by=experiment.created_by,
             created_at=experiment.created_at,

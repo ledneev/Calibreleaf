@@ -3,6 +3,7 @@ import {
   ApiError,
   cancelExperiment,
   type CellOut,
+  type CheckOut,
   type ExperimentOut,
   getListProjectExperimentsQueryKey,
   getGetBudgetQueryKey,
@@ -13,7 +14,7 @@ import {
   type ResultsPage,
   useListExperimentResults,
 } from "api-client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
 import { useSessionData } from "@/shared/auth/use-session-data";
@@ -50,6 +51,7 @@ import {
   TableRow,
 } from "@/shared/ui/table";
 import { ResultDetails } from "./ResultDetails";
+import { QualitySummary, QualityBadge } from "./Quality";
 import { Configurations } from "./Configurations";
 import { RowCost, RunFinance, TotalFinance } from "./RunFinance";
 import { usage } from "./usage";
@@ -195,16 +197,18 @@ function Experiment({ experimentId }: { experimentId: string }) {
         />
       )}
       {multi && <h2 className="text-title wrap-anywhere">{cellLabel(cell)}</h2>}
+      <QualitySummary cell={cell} experiment={experiment} />
       {priced && <RunFinance cell={cell} terminal={isTerminal(cell.status)} />}
       {switching ? (
         <Loading />
       ) : (
         <Rows
           key={cell.id}
+          checks={experiment.checks}
           cell={cell}
           items={items}
           offset={page.data.offset}
-          loadingMore={page.isFetching && page.isPlaceholderData}
+          requestedOffset={offset}
           onPage={(at) => {
             show(requested, at);
           }}
@@ -410,19 +414,28 @@ function stopErrorMessage(error: unknown): string {
 }
 
 function Rows({
+  checks,
   cell,
   items,
   offset,
-  loadingMore,
+  requestedOffset,
   onPage,
 }: {
+  checks: CheckOut[];
   cell: CellOut;
   items: ResultOut[];
   offset: number;
-  loadingMore: boolean;
+  requestedOffset: number;
   onPage: (offset: number) => void;
 }) {
   const priced = cell.provider !== "fake";
+  const pages = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    // The table can grow by 50 rows above this control when a page arrives.
+    if (pages.current?.contains(document.activeElement)) {
+      pages.current.scrollIntoView({ block: "center" });
+    }
+  }, [offset, requestedOffset]);
   const shown = Object.values(cell.counts).reduce((sum, n) => sum + n, 0);
   if (shown === 0) {
     const text =
@@ -444,6 +457,8 @@ function Rows({
         Show first rows
       </Button>
     );
+  // Keep the focused page controls mounted while hiding the previous answers.
+  const loadingMore = offset !== requestedOffset;
   const last = offset + items.length;
   return (
     <>
@@ -459,33 +474,37 @@ function Rows({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {items.map((row) => (
-            <Row key={row.item_idx} row={row} priced={priced} />
-          ))}
+          {!loadingMore &&
+            items.map((row) => (
+              <Row key={row.item_idx} row={row} priced={priced} checks={checks} />
+            ))}
         </TableBody>
       </Table>
       {shown > PAGE_SIZE && (
-        <nav aria-label="Pages" className="flex flex-wrap items-center gap-3">
+        <nav ref={pages} aria-label="Pages" className="flex flex-wrap items-center gap-3">
           <Button
             variant="secondary"
             size="sm"
-            aria-disabled={offset === 0 || undefined}
+            aria-disabled={loadingMore || offset === 0 || undefined}
+            busy={requestedOffset < offset}
             onClick={() => {
-              if (offset > 0) onPage(Math.max(0, offset - PAGE_SIZE));
+              if (!loadingMore && offset > 0) onPage(Math.max(0, offset - PAGE_SIZE));
             }}
           >
             Previous
           </Button>
-          <p className="text-label text-muted-foreground">
-            {`Rows ${String(offset + 1)}–${String(last)} of ${String(shown)}`}
+          <p role="status" className="text-label text-muted-foreground">
+            {loadingMore
+              ? "Loading rows…"
+              : `Rows ${String(offset + 1)}–${String(last)} of ${String(shown)}`}
           </p>
           <Button
             variant="secondary"
             size="sm"
-            aria-disabled={last >= shown || undefined}
-            busy={loadingMore}
+            aria-disabled={loadingMore || last >= shown || undefined}
+            busy={requestedOffset > offset}
             onClick={() => {
-              if (last < shown) onPage(offset + PAGE_SIZE);
+              if (!loadingMore && last < shown) onPage(offset + PAGE_SIZE);
             }}
           >
             Next
@@ -496,7 +515,7 @@ function Rows({
   );
 }
 
-function Row({ row, priced }: { row: ResultOut; priced: boolean }) {
+function Row({ row, priced, checks }: { row: ResultOut; priced: boolean; checks: CheckOut[] }) {
   const status = RESULT_STATUS[row.status];
   const tokens =
     row.input_tokens === null && row.output_tokens === null
@@ -517,28 +536,39 @@ function Row({ row, priced }: { row: ResultOut; priced: boolean }) {
         {row.item_idx + 1}
       </TableCell>
       <TableCell className={cn("align-top", priced && FROM_MD)}>
-        <Badge variant={status.variant}>{status.label}</Badge>
+        <div className="flex flex-wrap gap-1">
+          <Badge variant={status.variant}>{status.label}</Badge>
+          <QualityBadge row={row} />
+        </div>
       </TableCell>
       <TableCell className={cn(MAIN_CELL, "align-top")}>
         {priced && (
-          <div className="mb-1 md:hidden">
+          <div className="mb-1 flex flex-wrap gap-1 md:hidden">
             <Badge variant={status.variant}>{status.label}</Badge>
+            <QualityBadge row={row} />
           </div>
         )}
         {row.output_text !== null && (
           <span className="line-clamp-3 whitespace-pre-wrap">{row.output_text}</span>
+        )}
+        {row.empty_truncated && (
+          <span className="block text-caption text-muted-foreground">
+            Empty answer at the output limit.
+          </span>
         )}
         {row.output_truncated && (
           <span className="block text-caption text-muted-foreground">Answer cut for storage.</span>
         )}
         {problem !== null && <span className="block text-caption text-destructive">{problem}</span>}
         <TableMeta values={[`Tokens ${tokens}`, latency]} />
-        {priced && (
+        {(priced || checks.length > 0) && (
           <div className="flex flex-col items-start gap-1">
-            <div className="text-caption md:hidden">
-              <RowCost row={row} />
-            </div>
-            <ResultDetails row={row} />
+            {priced && (
+              <div className="text-caption md:hidden">
+                <RowCost row={row} />
+              </div>
+            )}
+            <ResultDetails row={row} checks={checks} priced={priced} />
           </div>
         )}
       </TableCell>

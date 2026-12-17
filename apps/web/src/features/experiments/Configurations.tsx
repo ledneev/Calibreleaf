@@ -3,6 +3,7 @@ import { usd } from "@/shared/lib/format-usd";
 import { cn } from "@/shared/lib/cn";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import { QualityLine } from "./Quality";
 import { cellLabel, CELL_ERROR, EXPERIMENT_STATUS } from "./status";
 
 export function Configurations({
@@ -52,6 +53,7 @@ export function Configurations({
                 {cell.unstarted_rows > 0 && " · " + String(cell.unstarted_rows) + " never started"}
                 {!!c.not_run && " · " + String(c.not_run) + " not run"}
               </p>
+              <QualityLine cell={cell} />
               {cell.error_code && (
                 <p className="text-label text-destructive">{CELL_ERROR[cell.error_code]}</p>
               )}

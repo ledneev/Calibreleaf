@@ -2547,6 +2547,62 @@
                         "title": "Max Output Tokens",
                         "type": "integer"
                       },
+                      "checks": {
+                        "items": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": ["exact", "contains"],
+                                  "title": "Kind",
+                                  "type": "string"
+                                },
+                                "expected_column": {
+                                  "title": "Expected Column",
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["kind", "expected_column"],
+                              "title": "ColumnCheck",
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "json_valid",
+                                  "title": "Kind",
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["kind"],
+                              "title": "ValidCheck",
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "json_schema",
+                                  "title": "Kind",
+                                  "type": "string"
+                                },
+                                "schema_text": {
+                                  "title": "Schema Text",
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["kind", "schema_text"],
+                              "title": "SchemaCheck",
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "maxItems": 4,
+                        "title": "Checks",
+                        "type": "array"
+                      },
                       "id": {
                         "description": "Client UUID. A matching replay returns 200, a change 409.",
                         "format": "uuid",
@@ -2996,6 +3052,62 @@
                         "minimum": 1,
                         "title": "Max Output Tokens",
                         "type": "integer"
+                      },
+                      "checks": {
+                        "items": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": ["exact", "contains"],
+                                  "title": "Kind",
+                                  "type": "string"
+                                },
+                                "expected_column": {
+                                  "title": "Expected Column",
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["kind", "expected_column"],
+                              "title": "ColumnCheck",
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "json_valid",
+                                  "title": "Kind",
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["kind"],
+                              "title": "ValidCheck",
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "json_schema",
+                                  "title": "Kind",
+                                  "type": "string"
+                                },
+                                "schema_text": {
+                                  "title": "Schema Text",
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["kind", "schema_text"],
+                              "title": "SchemaCheck",
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "maxItems": 4,
+                        "title": "Checks",
+                        "type": "array"
                       }
                     },
                     "required": ["dataset_id", "models", "prompt_version_ids", "max_output_tokens"],
@@ -3124,6 +3236,17 @@
       },
       "CellOut": {
         "properties": {
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QualityOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when no checks were requested."
+          },
           "prompt_name": {
             "type": "string",
             "title": "Prompt Name"
@@ -3286,6 +3409,7 @@
         },
         "type": "object",
         "required": [
+          "quality",
           "prompt_name",
           "version",
           "total",
@@ -3314,6 +3438,92 @@
         "type": "object",
         "required": ["new_password"],
         "title": "ChangePasswordRequest"
+      },
+      "CheckOut": {
+        "properties": {
+          "position": {
+            "type": "integer",
+            "title": "Position",
+            "description": "One-based position in the experiment's ordered AND."
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ColumnCheck"
+              },
+              {
+                "$ref": "#/components/schemas/ValidCheck"
+              },
+              {
+                "$ref": "#/components/schemas/SchemaCheck"
+              }
+            ],
+            "title": "Spec"
+          }
+        },
+        "type": "object",
+        "required": ["position", "spec"],
+        "title": "CheckOut"
+      },
+      "CheckResultOut": {
+        "properties": {
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "detail_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "exact_mismatch",
+                  "not_contained",
+                  "empty_output",
+                  "json_invalid",
+                  "json_too_large",
+                  "schema_mismatch",
+                  "evaluation_limit",
+                  "evaluator_error"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Code"
+          }
+        },
+        "type": "object",
+        "required": ["position", "passed", "detail_code"],
+        "title": "CheckResultOut"
+      },
+      "ColumnCheck": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["exact", "contains"],
+            "title": "Kind"
+          },
+          "expected_column": {
+            "type": "string",
+            "title": "Expected Column"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["kind", "expected_column"],
+        "title": "ColumnCheck"
       },
       "CreatedInvitationOut": {
         "properties": {
@@ -3734,6 +3944,23 @@
       },
       "ExperimentOut": {
         "properties": {
+          "check_profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Profile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/CheckOut"
+            },
+            "type": "array",
+            "title": "Checks"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -3908,6 +4135,8 @@
         },
         "type": "object",
         "required": [
+          "check_profile",
+          "checks",
           "id",
           "project_id",
           "dataset_id",
@@ -4360,6 +4589,42 @@
         "required": ["input_usd_per_token", "output_usd_per_token"],
         "title": "Prices"
       },
+      "Profile": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "json_check_max_bytes": {
+            "type": "integer",
+            "maximum": 65536.0,
+            "minimum": 1.0,
+            "title": "Json Check Max Bytes",
+            "default": 65536
+          },
+          "schema_max_bytes": {
+            "type": "integer",
+            "maximum": 16384.0,
+            "minimum": 1.0,
+            "title": "Schema Max Bytes",
+            "default": 16384
+          },
+          "schema_max_depth": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Schema Max Depth",
+            "default": 10
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["version", "json_check_max_bytes", "schema_max_bytes", "schema_max_depth"],
+        "title": "Profile",
+        "description": "Persist the three adjustable limits. Other v1 constants are versioned above."
+      },
       "ProjectIn": {
         "properties": {
           "name": {
@@ -4620,8 +4885,76 @@
         "required": ["provider", "status", "last_used_at"],
         "title": "ProviderKeyMemberView"
       },
+      "QualityOut": {
+        "properties": {
+          "planned": {
+            "type": "integer",
+            "title": "Planned"
+          },
+          "evaluated": {
+            "type": "integer",
+            "title": "Evaluated"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "not_evaluated": {
+            "type": "integer",
+            "title": "Not Evaluated"
+          },
+          "evaluator_error_rows": {
+            "type": "integer",
+            "title": "Evaluator Error Rows"
+          },
+          "limit_rows": {
+            "type": "integer",
+            "title": "Limit Rows"
+          },
+          "incomplete_rows": {
+            "type": "integer",
+            "title": "Incomplete Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "planned",
+          "evaluated",
+          "passed",
+          "failed",
+          "not_evaluated",
+          "evaluator_error_rows",
+          "limit_rows",
+          "incomplete_rows"
+        ],
+        "title": "QualityOut",
+        "description": "Quality = passed/planned, coverage = evaluated/planned. Pass rate uses evaluated."
+      },
       "ResultOut": {
         "properties": {
+          "evaluation_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["passed", "failed", "not_evaluated"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluation State"
+          },
+          "check_results": {
+            "items": {
+              "$ref": "#/components/schemas/CheckResultOut"
+            },
+            "type": "array",
+            "title": "Check Results"
+          },
           "nominal_cost_usd": {
             "anyOf": [
               {
@@ -4898,6 +5231,8 @@
         },
         "type": "object",
         "required": [
+          "evaluation_state",
+          "check_results",
           "item_idx",
           "status",
           "attempts",
@@ -4956,6 +5291,48 @@
       },
       "RunLimits": {
         "properties": {
+          "max_checks_per_experiment": {
+            "type": "integer",
+            "title": "Max Checks Per Experiment"
+          },
+          "experiment_body_max_bytes": {
+            "type": "integer",
+            "title": "Experiment Body Max Bytes"
+          },
+          "check_profile": {
+            "$ref": "#/components/schemas/Profile"
+          },
+          "schema_keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Schema Keywords"
+          },
+          "json_answer_max_depth": {
+            "type": "integer",
+            "title": "Json Answer Max Depth"
+          },
+          "schema_max_enum_values": {
+            "type": "integer",
+            "title": "Schema Max Enum Values"
+          },
+          "max_weight_product": {
+            "type": "integer",
+            "title": "Max Weight Product"
+          },
+          "max_number_chars": {
+            "type": "integer",
+            "title": "Max Number Chars"
+          },
+          "max_abs_exponent": {
+            "type": "integer",
+            "title": "Max Abs Exponent"
+          },
+          "max_combining_run": {
+            "type": "integer",
+            "title": "Max Combining Run"
+          },
           "max_cells_per_experiment": {
             "type": "integer",
             "title": "Max Cells Per Experiment"
@@ -4993,6 +5370,16 @@
         },
         "type": "object",
         "required": [
+          "max_checks_per_experiment",
+          "experiment_body_max_bytes",
+          "check_profile",
+          "schema_keywords",
+          "json_answer_max_depth",
+          "schema_max_enum_values",
+          "max_weight_product",
+          "max_number_chars",
+          "max_abs_exponent",
+          "max_combining_run",
           "max_cells_per_experiment",
           "max_calls_per_experiment",
           "row_authorization_cap",
@@ -5003,6 +5390,23 @@
           "prompt_text_max_bytes"
         ],
         "title": "RunLimits"
+      },
+      "SchemaCheck": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "json_schema",
+            "title": "Kind"
+          },
+          "schema_text": {
+            "type": "string",
+            "title": "Schema Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["kind", "schema_text"],
+        "title": "SchemaCheck"
       },
       "SessionInfo": {
         "properties": {
@@ -5177,6 +5581,19 @@
         "type": "object",
         "required": ["id", "email"],
         "title": "UserOut"
+      },
+      "ValidCheck": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "json_valid",
+            "title": "Kind"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["kind"],
+        "title": "ValidCheck"
       },
       "ValidationError": {
         "properties": {

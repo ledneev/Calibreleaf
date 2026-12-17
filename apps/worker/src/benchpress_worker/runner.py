@@ -79,11 +79,15 @@ async def execute(
                     if answer is None and stop.is_set():
                         await execution.requeue()
                         return
-                    await execution.record(call, answer, round((monotonic() - started) * 1000))
+                    await execution.finish_fake(call, answer, round((monotonic() - started) * 1000))
             if stop.is_set():
                 await execution.requeue()
         except LeaseLost:
             return
+        except DBAPIError as exc:
+            # An ambiguous fake receipt or authorization ends this claim and its heartbeat.
+            if not exc.connection_invalidated:
+                raise
         finally:
             stopping.cancel()
 

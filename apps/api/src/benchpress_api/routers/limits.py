@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from benchpress_api import validation
 from benchpress_api.auth import CurrentSessionDep, RunSettingsDep, SettingsDep
 from benchpress_api.security import passwords
+from benchpress_api.services import checks
 from benchpress_api.services.budget import ROW_CAP
 
 router = APIRouter(prefix="/api/limits", tags=["limits"])
@@ -62,6 +63,16 @@ def password_policy() -> PasswordPolicy:
 
 
 class RunLimits(BaseModel):
+    max_checks_per_experiment: int
+    experiment_body_max_bytes: int
+    check_profile: checks.Profile
+    schema_keywords: list[str]
+    json_answer_max_depth: int
+    schema_max_enum_values: int
+    max_weight_product: int
+    max_number_chars: int
+    max_abs_exponent: int
+    max_combining_run: int
     max_cells_per_experiment: int
     max_calls_per_experiment: int
     row_authorization_cap: int
@@ -116,6 +127,16 @@ async def get_limits(
         ),
         password=password_policy(),
         run=RunLimits(
+            max_checks_per_experiment=run_settings.max_checks_per_experiment,
+            experiment_body_max_bytes=checks.BODY_BYTES,
+            check_profile=checks.Profile.from_settings(run_settings),
+            schema_keywords=sorted(checks.KEYWORDS),
+            json_answer_max_depth=checks.ANSWER_DEPTH,
+            schema_max_enum_values=checks.ENUM_VALUES,
+            max_weight_product=checks.WEIGHT_PRODUCT,
+            max_number_chars=checks.NUMBER_CHARS,
+            max_abs_exponent=checks.ABS_EXPONENT,
+            max_combining_run=checks.COMBINING_RUN,
             max_cells_per_experiment=run_settings.max_cells_per_experiment,
             max_calls_per_experiment=run_settings.max_calls_per_experiment,
             row_authorization_cap=ROW_CAP,
