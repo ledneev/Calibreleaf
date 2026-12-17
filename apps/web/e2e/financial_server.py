@@ -115,15 +115,17 @@ def transport(root: Path, *, worker: bool) -> httpx2.MockTransport:
         if request.headers.get("Authorization") != "Bearer " + CANARY:
             raise RuntimeError("Unexpected provider credential in fixture")
         if request.method == "GET" and request.url.path == MODELS:
+            with (root / "key-checks.txt").open("a", encoding="ascii") as output:
+                output.write("worker\n" if worker else "api\n")
             return httpx2.Response(200, json={"data": []})
         if not worker or request.method != "POST" or request.url.path != COMPLETION:
             raise RuntimeError("Unexpected provider request")
         payload = json.loads(request.content)
-        user = payload["messages"][-1]["content"]
+        user: str = payload["messages"][-1]["content"]
         case = user.split()[0]
         answer = "Synthetic answer"
-        if case == "MATRIX" and (root / "matrix-ready").exists():
-            match = re.fullmatch(r"MATRIX (B )?([0-4][0-9])", user)
+        if case in {"MATRIX", "CHECKS"} and (root / "matrix-ready").exists():
+            match = re.fullmatch(case + r" (B )?([0-4][0-9])", user)
             if (
                 not match
                 or payload["model"] not in {"offline-1", "offline-2"}
@@ -132,13 +134,53 @@ def transport(root: Path, *, worker: bool) -> httpx2.MockTransport:
                 or payload["messages"][0] != {"role": "system", "content": ""}
             ):
                 raise RuntimeError("Unexpected synthetic matrix request")
-            case = "MATRIX-STOP" if (root / "matrix-stop").exists() else "MATRIX"
             model = int(payload["model"][-1])
             variant = 2 if match[1] else 1
             index = int(match[2])
+            if case == "CHECKS":
+                expected = {
+                    "messages": [
+                        {"role": "system", "content": ""},
+                        {
+                            "role": "user",
+                            "content": ("CHECKS " if variant == 1 else "CHECKS B ") + f"{index:02}",
+                        },
+                    ],
+                    "model": f"offline-{model}",
+                    "temperature": 0,
+                    "max_completion_tokens": 16,
+                    "stream": False,
+                }
+                if (
+                    payload != expected
+                    or payload["stream"] is not False
+                    or isinstance(payload["temperature"], bool)
+                    or any(
+                        key in request.content
+                        for key in (b"YES", b"expected", b"needle", b"schema", b"withheld")
+                    )
+                ):
+                    raise RuntimeError("Unexpected synthetic evaluation payload")
+                if (root / "checks-control").exists():
+                    case = "CHECKS-BASE"
+                elif (root / "checks-stop").exists():
+                    case = "CHECKS-STOP"
+            elif (root / "matrix-stop").exists():
+                case = "MATRIX-STOP"
             with (root / (case + "-positions.txt")).open("a", encoding="ascii") as output:
                 output.write(f"{model} {variant} {index}\n")
             answer = f"Model {model} · version {variant} · row {index + 1}"
+            if case.startswith("CHECKS"):
+                if index < 30 - 10 * (model - 1) - 5 * (variant - 1):
+                    answer = '{"a":"YES"}'
+                elif index < 35:
+                    answer = '{"a": "YES"}'
+                elif index < 40:
+                    answer = '{"a":"NO"}'
+                elif index < 45:
+                    answer = "YES"
+                else:
+                    answer = ""
             if index == 1:
                 async with asyncio.timeout(25):
                     while not (root / ("release-" + case)).exists():  # noqa: ASYNC110
@@ -173,7 +215,7 @@ def transport(root: Path, *, worker: bool) -> httpx2.MockTransport:
                 "choices": [
                     {
                         "message": {"content": answer, "role": "assistant"},
-                        "finish_reason": "stop",
+                        "finish_reason": "stop" if answer else "length",
                     }
                 ],
                 "usage": usage,
