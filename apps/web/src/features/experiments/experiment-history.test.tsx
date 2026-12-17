@@ -143,22 +143,29 @@ it("hides previous project data during a context switch and on access loss durin
 
 it("keeps history visible and lets the user retry failed dataset options", async () => {
   projectMocks(() => response([row]));
+  let attempts = 0;
   let failed = true;
-  server.use(
-    http.get(`/api/orgs/${org}/projects/${project}/datasets`, () =>
-      failed
-        ? new HttpResponse(null, { status: 500 })
-        : HttpResponse.json([{ id: dataset, name: "Tickets" }]),
-    ),
-  );
+  // Wait for the query client's real retry before looking for the manual action.
+  const retried = new Promise<void>((resolve) => {
+    server.use(
+      http.get(`/api/orgs/${org}/projects/${project}/datasets`, () => {
+        if (++attempts === 2) resolve();
+        return failed
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json([{ id: dataset, name: "Tickets" }]);
+      }),
+    );
+  });
   renderRoutes(path, routes);
   await screen.findByRole("link", { name: row.name });
+  await act(async () => retried);
   const retry = await screen.findByRole("button", { name: "Retry datasets" });
   expect(screen.getByLabelText("Dataset")).toBeDisabled();
   failed = false;
   await userEvent.click(retry);
   expect(await screen.findByRole("option", { name: "Tickets" })).toBeVisible();
   expect(screen.getByLabelText("Dataset")).toBeEnabled();
+  expect(attempts).toBe(3);
 });
 
 it("links a matrix once and preserves its partial amounts and unstarted positions", async () => {
