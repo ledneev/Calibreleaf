@@ -14,7 +14,7 @@ import {
   type ResultsPage,
   useListExperimentResults,
 } from "api-client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
 import { useSessionData } from "@/shared/auth/use-session-data";
@@ -177,9 +177,7 @@ function Experiment({ experimentId }: { experimentId: string }) {
   )
     return <NotFoundPage kind="experiment" />;
   const multi = experiment.cell_count > 1;
-  const switching =
-    page.isPlaceholderData &&
-    (cell.id !== page.data.selected_cell_id || offset !== page.data.offset);
+  const switching = page.isPlaceholderData && cell.id !== page.data.selected_cell_id;
 
   return (
     <section
@@ -205,12 +203,12 @@ function Experiment({ experimentId }: { experimentId: string }) {
         <Loading />
       ) : (
         <Rows
-          key={cell.id + ":" + String(page.data.offset)}
+          key={cell.id}
           checks={experiment.checks}
           cell={cell}
           items={items}
           offset={page.data.offset}
-          loadingMore={page.isFetching && page.isPlaceholderData}
+          requestedOffset={offset}
           onPage={(at) => {
             show(requested, at);
           }}
@@ -420,17 +418,24 @@ function Rows({
   cell,
   items,
   offset,
-  loadingMore,
+  requestedOffset,
   onPage,
 }: {
   checks: CheckOut[];
   cell: CellOut;
   items: ResultOut[];
   offset: number;
-  loadingMore: boolean;
+  requestedOffset: number;
   onPage: (offset: number) => void;
 }) {
   const priced = cell.provider !== "fake";
+  const pages = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    // The table can grow by 50 rows above this control when a page arrives.
+    if (pages.current?.contains(document.activeElement)) {
+      pages.current.scrollIntoView({ block: "center" });
+    }
+  }, [offset, requestedOffset]);
   const shown = Object.values(cell.counts).reduce((sum, n) => sum + n, 0);
   if (shown === 0) {
     const text =
@@ -452,6 +457,8 @@ function Rows({
         Show first rows
       </Button>
     );
+  // Keep the focused page controls mounted while hiding the previous answers.
+  const loadingMore = offset !== requestedOffset;
   const last = offset + items.length;
   return (
     <>
@@ -467,33 +474,37 @@ function Rows({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {items.map((row) => (
-            <Row key={row.item_idx} row={row} priced={priced} checks={checks} />
-          ))}
+          {!loadingMore &&
+            items.map((row) => (
+              <Row key={row.item_idx} row={row} priced={priced} checks={checks} />
+            ))}
         </TableBody>
       </Table>
       {shown > PAGE_SIZE && (
-        <nav aria-label="Pages" className="flex flex-wrap items-center gap-3">
+        <nav ref={pages} aria-label="Pages" className="flex flex-wrap items-center gap-3">
           <Button
             variant="secondary"
             size="sm"
-            aria-disabled={offset === 0 || undefined}
+            aria-disabled={loadingMore || offset === 0 || undefined}
+            busy={requestedOffset < offset}
             onClick={() => {
-              if (offset > 0) onPage(Math.max(0, offset - PAGE_SIZE));
+              if (!loadingMore && offset > 0) onPage(Math.max(0, offset - PAGE_SIZE));
             }}
           >
             Previous
           </Button>
-          <p className="text-label text-muted-foreground">
-            {`Rows ${String(offset + 1)}–${String(last)} of ${String(shown)}`}
+          <p role="status" className="text-label text-muted-foreground">
+            {loadingMore
+              ? "Loading rows…"
+              : `Rows ${String(offset + 1)}–${String(last)} of ${String(shown)}`}
           </p>
           <Button
             variant="secondary"
             size="sm"
-            aria-disabled={last >= shown || undefined}
-            busy={loadingMore}
+            aria-disabled={loadingMore || last >= shown || undefined}
+            busy={requestedOffset > offset}
             onClick={() => {
-              if (last < shown) onPage(offset + PAGE_SIZE);
+              if (!loadingMore && last < shown) onPage(offset + PAGE_SIZE);
             }}
           >
             Next

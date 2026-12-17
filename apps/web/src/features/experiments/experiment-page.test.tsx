@@ -424,11 +424,16 @@ test("cell navigation resets the page and never labels the old outputs as new on
   const delayed = new Promise<void>((ready) => {
     resolve = ready;
   });
+  let completePage: (() => void) | undefined;
+  const waiting = new Promise<void>((ready) => {
+    completePage = ready;
+  });
   let selected: URLSearchParams | undefined;
   server.use(
     http.get("/api/orgs/" + ORG_ID + "/experiments/:id/results", async ({ request }) => {
       const params = new URL(request.url).searchParams;
       const offset = Number(params.get("offset"));
+      if (offset > 0) await waiting;
       const cell = params.get("cell_id") === second.id ? second : first;
       if (cell === second) {
         selected = params;
@@ -449,7 +454,30 @@ test("cell navigation resets the page and never labels the old outputs as new on
     }),
   );
   await screen.findByText("v1 row 1");
-  await userEvent.click(screen.getByRole("button", { name: "Next" }));
+  const scroll = vi.fn();
+  screen.getByRole("navigation", { name: "Pages" }).scrollIntoView = scroll;
+  const next = screen.getByRole("button", { name: "Next" });
+  next.focus();
+  await userEvent.keyboard("{Enter}");
+  try {
+    await waitFor(() => {
+      expect(address()).toBe(PATH + "?offset=50");
+    });
+    expect(next).toHaveFocus();
+    expect(next).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText("v1 row 1")).not.toBeInTheDocument();
+  } finally {
+    completePage?.();
+  }
+  await screen.findByText("v1 row 51");
+  expect(next).toHaveFocus();
+  const previous = screen.getByRole("button", { name: "Previous" });
+  previous.focus();
+  await userEvent.keyboard("{Enter}");
+  await screen.findByText("v1 row 1");
+  expect(previous).toHaveFocus();
+  expect(scroll).toHaveBeenCalledWith({ block: "center" });
+  await userEvent.click(next);
   await screen.findByText("v1 row 51");
   expect(address()).toBe(PATH + "?offset=50");
   await userEvent.click(screen.getByRole("button", { name: /Show configuration 2/ }));
