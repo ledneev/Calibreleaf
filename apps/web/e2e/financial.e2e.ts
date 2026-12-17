@@ -685,13 +685,35 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
   const member = await invite(browser, owner, org, password, "member", "matrix");
   const problems: string[] = [];
   let conflicts = 0;
+  let phase = "setup";
   member.on("console", (message) => {
     if (message.type() !== "error" && message.type() !== "warning") return;
-    if (message.text().startsWith("Failed to load resource") && message.text().includes("409")) {
+    // Keep diagnostic categories only. URLs, console text and form contents may contain secrets.
+    const text = message.text();
+    const resource = text.startsWith("Failed to load resource");
+    const code = resource ? /\b(?:[45]\d\d|net::ERR_[A-Z_]+)\b/.exec(text)?.[0] : undefined;
+    const source = message.location().url;
+    if (
+      phase === "reprice" &&
+      code === "409" &&
+      source.endsWith("/experiments") &&
+      conflicts === 0
+    ) {
       conflicts++;
       return;
     }
-    problems.push(message.type());
+    const area =
+      [
+        "/api/auth/",
+        "/results",
+        "/experiments",
+        "/prompts",
+        "/api/",
+        "/assets/",
+        "/favicon.ico",
+      ].find((path) => source.includes(path)) ?? "other";
+    const reason = code ?? (resource ? "resource" : "console");
+    problems.push([phase, message.type(), area, reason, message.location().lineNumber].join(" "));
   });
   member.on("pageerror", (error) => problems.push(error.name));
   const api = "/api/orgs/" + org;
@@ -793,6 +815,7 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
     return (await response.json()) as ResultsPage;
   }
   await test.step("save immutable v1, reject a stale 1x1 price, then save v2", async () => {
+    phase = "versions";
     await member.goto(path);
     await name.fill(title);
     await model(1).check();
@@ -800,6 +823,7 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
     const v1 = await save("MATRIX {{q}}", "Save prompt", "/prompts");
     const first = await quote();
     expect(first.cell_count).toBe(1);
+    phase = "reprice";
     control("repriced");
     const rejection = member.waitForResponse((r) => new URL(r.url()).pathname === launchPath);
     await runButton.click();
@@ -818,6 +842,7 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
     const changed = await quote();
     expect(changed.fingerprint).not.toBe(first.fingerprint);
     expect(changed.nominal_reserve_usd).not.toBe(first.nominal_reserve_usd);
+    phase = "append";
     control("restored");
     const v2 = await save("MATRIX B {{q}}", "Save v2", "/prompts/" + v1.id + "/versions");
     expect(v2.id).toBe(v1.id);
@@ -833,6 +858,7 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
       .screenshot({ path: info.outputPath("matrix-versions.png") });
   });
   const price = await test.step("estimate four cells and 200 base calls", async () => {
+    phase = "estimate";
     await model(1).focus();
     await member.keyboard.press("Tab");
     await expect(model(2)).toBeFocused();
@@ -873,6 +899,7 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
     await matrixScreenshot(member, info, "estimate");
     return result;
   });
+  phase = "run";
   const id = await start(price);
   await test.step("observe live committed calls and continue all four jobs", async () => {
     await expect.poll(() => positions("MATRIX").length).toBe(4);
@@ -900,6 +927,7 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
     .sort();
   expect(positions("MATRIX")).toEqual(expected);
   await test.step("inspect each configuration and return from project history", async () => {
+    phase = "results";
     await member.reload();
     for (const [index, cell] of end.cells.entries()) {
       await member
@@ -942,6 +970,7 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
     await expect(entry).toHaveCount(1);
     await expect(entry.getByText(/2 models × 2 versions/)).toBeVisible();
     await expect(entry.getByText("$0.0048", { exact: true })).toBeVisible();
+    phase = "history";
     await matrixScreenshot(member, info, "history");
     await member.getByRole("link", { name: title, exact: true }).click();
     await expect(member).toHaveURL(new RegExp("/experiments/" + id + "$"));
@@ -949,6 +978,7 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
   });
 
   await test.step("stop two authorized and two uninitialized configurations", async () => {
+    phase = "stop";
     control("matrix-stop");
     await member.goto(path);
     await name.fill("Early stop");
