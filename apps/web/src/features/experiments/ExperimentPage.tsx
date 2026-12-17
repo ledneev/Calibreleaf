@@ -220,6 +220,10 @@ function Experiment({ experimentId }: { experimentId: string }) {
     );
   }
   const multi = experiment.cell_count > 1;
+  const incompletePage =
+    current &&
+    cell.status === "completed" &&
+    items.length !== Math.max(0, Math.min(PAGE_SIZE, cell.total - offset));
   const switching = page.isPlaceholderData && cell.id !== page.data.selected_cell_id;
 
   return (
@@ -229,11 +233,14 @@ function Experiment({ experimentId }: { experimentId: string }) {
     >
       <Header experiment={experiment} onStopped={() => void page.refetch()} />
       {page.isRefetchError && <Alert role="status">{EXPERIMENT_MESSAGES.status_stale}</Alert>}
+      {incompletePage && (
+        <Alert role="status">Incomplete response page. Reload to verify these results.</Alert>
+      )}
       {multi && (
         <ComparisonTable
           page={page.data}
           selected={cell}
-          current={current}
+          current={current && !incompletePage}
           view={readView(params, experiment.cells)}
           change={(view) => {
             setParams(viewParams(params, view), { replace: true, preventScrollReset: true, state });

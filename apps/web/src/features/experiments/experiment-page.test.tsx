@@ -666,8 +666,10 @@ function privateRun() {
     ...cell,
     provider: "groq",
     model: "Private model",
+    total: 3,
+    counts: { succeeded: 3 },
     reserved_usd: "1",
-    released_usd: "0.1",
+    released_usd: "0.087654321099",
     cost: {
       state: "measured",
       nominal_usd: "0.912345678901",
@@ -676,20 +678,55 @@ function privateRun() {
       has_unavailable_cost: false,
     },
     quality: {
-      planned: 51,
-      passed: i === 0 ? 50 : 20,
-      failed: i === 0 ? 1 : 31,
-      evaluated: 51,
+      planned: 3,
+      passed: i === 0 ? 3 : 1,
+      failed: i === 0 ? 0 : 2,
+      evaluated: 3,
       not_evaluated: 0,
       evaluator_error_rows: 0,
       limit_rows: 0,
       incomplete_rows: 0,
     },
   }));
-  return page({ ...matrix(), cells, checks: [{ position: 1, spec: { kind: "json_valid" } }] }, [
-    row({ item_idx: 0, status: "succeeded", output_text: "Private answer" }),
-  ]);
+  return page(
+    {
+      ...matrix(),
+      cells,
+      dataset_rows: 3,
+      total: 6,
+      resolved_rows: 6,
+      counts: { succeeded: 6 },
+      reserved_usd: "2",
+      released_usd: "0.175308642198",
+      cost: {
+        state: "measured",
+        nominal_usd: "1.824691357802",
+        measured_usd: "1.824691357802",
+        estimated_usd: null,
+        has_unavailable_cost: false,
+      },
+      checks: [{ position: 1, spec: { kind: "json_valid" } }],
+    },
+    [0, 1, 2].map((i) =>
+      row({ item_idx: i, status: "succeeded", output_text: i === 0 ? "Private answer" : "OK" }),
+    ),
+  );
 }
+
+test.each(["missing cost flag", "wrong total", "short page"])(
+  "withholds Best value on a contradictory snapshot (%s)",
+  async (problem) => {
+    const data = privateRun();
+    const [cell] = data.experiment.cells;
+    if (!cell) throw Error();
+    if (problem === "missing cost flag") Reflect.deleteProperty(cell.cost, "has_unavailable_cost");
+    if (problem === "wrong total") data.experiment.total += 1;
+    if (problem === "short page") data.items.pop();
+    setup({ answers: [() => HttpResponse.json(data)] });
+    await screen.findByText("Private answer");
+    expect(screen.queryByText("Best value", { exact: true })).toBeNull();
+  },
+);
 
 test.each([true, false])(
   "warm terminal results never cross a real session change (late A first %s)",
@@ -844,8 +881,6 @@ test("incomplete coverage and latency stay distinct on a completed configuration
   const cell = data.experiment.cells[0];
   const sibling = data.experiment.cells[1];
   if (!cell || !sibling) throw Error();
-  cell.counts = { succeeded: 3 };
-  cell.total = 3;
   cell.model = "model".repeat(40);
   cell.quality = {
     planned: 3,
@@ -857,9 +892,6 @@ test("incomplete coverage and latency stay distinct on a completed configuration
     limit_rows: 0,
     incomplete_rows: 0,
   };
-  data.experiment.dataset_rows = 3;
-  sibling.total = 3;
-  sibling.counts = { succeeded: 3 };
   sibling.quality = {
     ...cell.quality,
     evaluated: 3,

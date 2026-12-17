@@ -50,7 +50,7 @@ function exclusion(cell: CellOut, rows: number, amount: bigint | null) {
   )
     return "Incomplete coverage";
   const cost = cell.cost;
-  if (cost.has_unavailable_cost) return "Incomplete cost";
+  if (cost.has_unavailable_cost !== false) return "Incomplete cost";
   if (cost.state !== "measured") return "Measured cost required";
   if (amount === null || amount !== usdUnits(cost.measured_usd) || cost.estimated_usd !== null)
     return "Incomplete cost";
@@ -66,6 +66,9 @@ function blocked(run: ExperimentOut, current: boolean) {
   if (status === "cancelled" || status === "failed") return "Run " + status;
   if (!isTerminal(status) || cells.some((c) => !isTerminal(c.status))) return "Run in progress";
   if (
+    run.total !== cell_count * run.dataset_rows ||
+    run.cost.state === "fake" ||
+    cells.some((c) => c.total !== run.dataset_rows) ||
     cells.length !== cell_count ||
     new Set(cells.map((c) => c.id)).size !== cell_count ||
     run.dataset_rows <= 0
