@@ -71,7 +71,7 @@ class FinancialExecution(Execution):
         await self._set_job(conn, "failed", lease_until=None)
 
     async def finish(self, conn: AsyncConnection, target: Target, now: datetime) -> None:
-        if target.status == "cancelling":
+        if target.experiment_status == "cancelling":
             await self._finish_cancel(conn, target, now)
             return
         errors = await conn.scalar(
@@ -84,7 +84,7 @@ class FinancialExecution(Execution):
         async with self._transaction() as (conn, target, now):
             if not target:
                 return None
-            if target.status == "cancelling":
+            if target.experiment_status == "cancelling":
                 await self._finish_cancel(conn, target, now)
                 return None
             row = (
@@ -163,7 +163,7 @@ class FinancialExecution(Execution):
         async with self._transaction() as (conn, target, now):
             if not target:
                 return None
-            if target.status == "cancelling":
+            if target.experiment_status == "cancelling":
                 await self._finish_cancel(conn, target, now)
                 return None
             eligible = await conn.scalar(
@@ -178,24 +178,56 @@ class FinancialExecution(Execution):
             )
             if not eligible:
                 return None
-            totals = (
+            # Count committed authorizations, including safe retries, terminal cells and
+            # generations whose ACK was lost. The org and experiment locks cover the
+            # read and the pending -> running increment below.
+            cells = (
                 await conn.execute(
-                    text("""SELECT coalesce(sum(attempts),0) calls,
-                coalesce(sum(attempts::numeric*(estimated_input_tokens::bigint+:output)),0) tokens,
-                coalesce(sum(cost_usd),0) spent, count(*) FILTER(WHERE status='running') running
-                FROM results WHERE org_id=:org AND cell_id=:cell AND attempts>0"""),
-                    {
-                        "org": self.job.org_id,
-                        "cell": self.job.cell_id,
-                        "output": row.terms.max_output,
-                    },
+                    text("""
+                SELECT c.id, c.snapshot->>'cell_count' cell_count,
+                    c.snapshot->>'experiment_max_calls' max_calls,
+                    c.snapshot->>'experiment_max_tokens' max_tokens, usage.*
+                FROM experiment_cells c CROSS JOIN LATERAL (
+                    SELECT coalesce(sum(attempts),0) calls,
+                        coalesce(sum(attempts::numeric *
+                            (estimated_input_tokens::bigint + c.max_output_tokens)),0) tokens,
+                        coalesce(sum(cost_usd),0) spent,
+                        count(*) FILTER(WHERE status='running') running
+                    FROM results WHERE org_id=c.org_id AND cell_id=c.id AND attempts>0
+                ) usage WHERE c.org_id=:org AND c.experiment_id=:experiment
+            """),
+                    {"org": self.job.org_id, "experiment": target.experiment_id},
                 )
-            ).one()
+            ).all()
+            totals = next(c for c in cells if c.id == self.job.cell_id)
             if totals.running:
                 return None
+            terms = row.terms
+            tokens = row.input_tokens + terms.max_output
+            legacy = (
+                len(cells) == terms.cell_count == 1
+                and terms.experiment_max_calls is None
+                and terms.experiment_max_tokens is None
+            )
             if (
-                totals.calls >= row.terms.max_calls
-                or totals.tokens + row.input_tokens + row.terms.max_output > row.terms.max_tokens
+                totals.calls >= terms.max_calls
+                or totals.tokens + tokens > terms.max_tokens
+                or (
+                    not legacy
+                    and (
+                        len(cells) != terms.cell_count
+                        or terms.experiment_max_calls is None
+                        or terms.experiment_max_tokens is None
+                        or any(
+                            c.cell_count != str(terms.cell_count)
+                            or c.max_calls != str(terms.experiment_max_calls)
+                            or c.max_tokens != str(terms.experiment_max_tokens)
+                            for c in cells
+                        )
+                        or sum(c.calls for c in cells) >= terms.experiment_max_calls
+                        or sum(c.tokens for c in cells) + tokens > terms.experiment_max_tokens
+                    )
+                )
             ):
                 await self.stop_cell(conn, target, now, "cap_exhausted")
                 return None
@@ -299,7 +331,7 @@ class FinancialExecution(Execution):
         async with self._transaction() as (conn, target, now):
             if not target:
                 return False
-            if target.status == "cancelling":
+            if target.experiment_status == "cancelling":
                 await self._finish_cancel(conn, target, now)
                 return False
             if check.outcome in ("valid", "rejected"):
@@ -466,7 +498,7 @@ class FinancialExecution(Execution):
             )
             if cell_error:
                 await self.stop_cell(conn, target, now, cell_error)
-            elif target.status == "cancelling" or not await conn.scalar(
+            elif target.experiment_status == "cancelling" or not await conn.scalar(
                 select(Result.id).where(self._results(target), Result.status == "pending").limit(1)
             ):
                 await self.finish(conn, target, now)
@@ -556,7 +588,9 @@ class FinancialExecution(Execution):
             if not isinstance(permit, Permit):
                 if permit > 60:
                     async with self._transaction() as (conn, target, now):
-                        if target:
+                        if target and target.experiment_status == "cancelling":
+                            await self._finish_cancel(conn, target, now)
+                        elif target:
                             await self.stop_cell(conn, target, now, "provider_limit_wait_too_long")
                     return
                 await asyncio.sleep(min(permit, 0.5))

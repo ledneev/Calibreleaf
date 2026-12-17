@@ -35,7 +35,8 @@ class LeaseLost(Exception):
 class Target:
     experiment_id: uuid.UUID
     dataset_id: uuid.UUID
-    status: str
+    experiment_status: str
+    cell_status: str
     provider: str
     model: str
     max_output_tokens: int
@@ -110,6 +111,7 @@ class Execution:
         cell = (
             await conn.execute(
                 select(
+                    ExperimentCell.status,
                     ExperimentCell.provider,
                     ExperimentCell.model,
                     ExperimentCell.max_output_tokens,
@@ -160,17 +162,53 @@ class Execution:
         finished_at: datetime | None = None,
         error_code: str | None = None,
     ) -> None:
-        await conn.execute(
-            update(Experiment)
-            .where(Experiment.org_id == self.job.org_id, Experiment.id == target.experiment_id)
-            .values(status=status, finished_at=finished_at)
-        )
-        await conn.execute(
+        if target.cell_status in TERMINAL or target.experiment_status in TERMINAL:
+            raise LeaseLost
+        changed = await conn.execute(
             update(ExperimentCell)
-            .where(ExperimentCell.org_id == self.job.org_id, ExperimentCell.id == self.job.cell_id)
+            .where(
+                ExperimentCell.org_id == self.job.org_id,
+                ExperimentCell.experiment_id == target.experiment_id,
+                ExperimentCell.id == self.job.cell_id,
+                ExperimentCell.status == target.cell_status,
+            )
             .values(status=status, finished_at=finished_at, error_code=error_code)
         )
+        if changed.rowcount != 1:
+            raise LeaseLost
 
+        # The parent is locked before any sibling can transition or Stop can commit.
+        states = set(
+            await conn.scalars(
+                select(ExperimentCell.status).where(
+                    ExperimentCell.org_id == self.job.org_id,
+                    ExperimentCell.experiment_id == target.experiment_id,
+                )
+            )
+        )
+        if states.difference(TERMINAL):
+            parent = "cancelling" if target.experiment_status == "cancelling" else "running"
+        elif states == {"completed"}:
+            parent = "completed"
+        elif states == {"failed"}:
+            parent = "failed"
+        elif "cancelled" in states:
+            parent = "cancelled"
+        else:
+            parent = "completed_with_errors"
+
+        if parent != target.experiment_status:
+            changed = await conn.execute(
+                update(Experiment)
+                .where(
+                    Experiment.org_id == self.job.org_id,
+                    Experiment.id == target.experiment_id,
+                    Experiment.status == target.experiment_status,
+                )
+                .values(status=parent, finished_at=finished_at if parent in TERMINAL else None)
+            )
+            if changed.rowcount != 1:
+                raise LeaseLost
         if status in TERMINAL and target.reservation_id:
             await settlement.close(conn, self.job, target.reservation_id)
 
@@ -209,12 +247,12 @@ class Execution:
             if target is None:
                 return False
             self.priced = target.reservation_id is not None
-            if target.status in TERMINAL:
+            if target.experiment_status in TERMINAL or target.cell_status in TERMINAL:
                 await self._set_job(conn, "done", lease_until=None)
                 return False
             if self.job.takeover:
                 await self._set_rows(conn, target, "running", "unknown", now)
-            if target.status == "cancelling":
+            if target.experiment_status == "cancelling":
                 await self._finish_cancel(conn, target, now)
                 return False
 
@@ -243,7 +281,7 @@ class Execution:
                 await self._set_run(conn, target, "failed", now, error)
                 await self._set_job(conn, "failed", lease_until=None)
                 return False
-            if target.status == "queued":
+            if target.cell_status == "queued":
                 await self._set_run(conn, target, "running")
             return True
 
@@ -267,7 +305,7 @@ class Execution:
                 return None
             if target.reservation_id:
                 raise RuntimeError("Priced job requires financial authorization")
-            if target.status == "cancelling":
+            if target.experiment_status == "cancelling":
                 await self._finish_cancel(conn, target, now)
                 return None
             row = (
@@ -345,9 +383,9 @@ class Execution:
             if target is None:
                 return
             await self._set_rows(conn, target, "running", "unknown", now)
-            if target.status == "cancelling":
+            if target.experiment_status == "cancelling":
                 await self._finish_cancel(conn, target, now)
-            elif target.status in TERMINAL:
+            elif target.experiment_status in TERMINAL or target.cell_status in TERMINAL:
                 await self._set_job(conn, "done", lease_until=None)
             else:
                 await self._set_job(conn, "queued", lease_until=None, run_after=now)

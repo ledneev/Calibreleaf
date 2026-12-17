@@ -256,3 +256,40 @@ async def estimate_matrix(demo: Demo, selection: dict[str, Any]) -> dict[str, An
         "estimate_fingerprint": quote["fingerprint"],
     }
     return quote
+
+
+async def last_slot(demo: Demo) -> tuple[FinancialExecution, FinancialExecution]:
+    """Two closed siblings, one pending safe retry and one untouched final position."""
+    a = None
+    for index in range(4):
+        w = await demo.take()
+        assert await w.initialize()
+        first = await w.candidate()
+        assert isinstance(first, Candidate)
+        async with demo.worker.begin() as conn:
+            await conn.execute(SET_ORG, {"v": str(demo.org)})
+            await conn.execute(
+                text("""
+                UPDATE results SET attempts=1, estimated_input_tokens=:tokens,
+                row_estimate_usd=:amount, cost_basis='zero', cost_usd=0,
+                status=CASE WHEN item_idx=4999 AND :retry THEN 'pending' ELSE 'failed' END,
+                network_retries=CASE WHEN item_idx=4999 AND :retry THEN 1 ELSE 0 END
+                WHERE org_id=:org AND cell_id=:cell AND item_idx<:stop
+            """),
+                dict(
+                    org=demo.org,
+                    cell=w.job.cell_id,
+                    tokens=first.input_tokens,
+                    amount=first.estimate,
+                    retry=index == 2,
+                    stop=4999 if index == 3 else 5000,
+                ),
+            )
+        if index < 2:
+            assert await w.candidate() is None
+        elif index == 2:
+            a = w
+        else:
+            assert a
+            return a, w
+    raise AssertionError

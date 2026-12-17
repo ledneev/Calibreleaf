@@ -15,7 +15,15 @@ import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
-from financial_support import CANARY, Demo, deliver, expire, next_send
+from financial_support import (
+    CANARY,
+    Demo,
+    configure_matrix,
+    deliver,
+    estimate_matrix,
+    expire,
+    next_send,
+)
 from financial_support import demo as demo
 from httpx import AsyncClient
 from sqlalchemy import text
@@ -635,11 +643,27 @@ def _crash_worker(url: str, settings_json: str, prices_json: str, phase: str, ma
 
 
 @pytest.mark.parametrize(
-    "phase", ["before_authorize", "before_post", "after_post", "before_commit", "after_close"]
+    "phase",
+    [
+        "before_authorize",
+        "before_post",
+        "after_post",
+        "before_commit",
+        "after_close",
+        "matrix_before_post",
+    ],
 )
 async def test_financial_worker_process_kill(
-    demo: Demo, worker_database_url: str, tmp_path: Path, phase: str
+    demo: Demo,
+    worker_database_url: str,
+    tmp_path: Path,
+    phase: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    matrix = phase.startswith("matrix_")
+    if matrix:
+        phase = phase.removeprefix("matrix_")
+        await estimate_matrix(demo, await configure_matrix(demo, monkeypatch))
     await demo.launch()
     marker = tmp_path / "reached"
     process = multiprocessing.get_context("spawn").Process(
@@ -680,7 +704,18 @@ async def test_financial_worker_process_kill(
     assert observed == (0 if phase == "before_post" else 1)
     events = await demo.ledger()
     assert sum(e[0] == "actual" for e in events) == sum(e[0] == "release" for e in events) == 1
-    row = (await demo.client.get(demo.experiment + "/results")).json()["items"][0]
+    path = demo.experiment + "/results"
+    if matrix:
+        view = (await demo.client.get(demo.experiment)).json()
+        assert view["status"] == "running" and view["open_reservations"] == 3
+        (cell,) = [c for c in view["cells"] if c["status"] == "completed_with_errors"]
+        path += "?cell_id=" + cell["id"]
+        for _ in range(3):
+            sibling = await demo.take()
+            await execute(sibling, asyncio.Event(), sibling.fake, demo.runtime)
+        assert demo.methods == ["GET", "POST", "POST", "POST"]
+        assert sum(e[0] == "release" for e in await demo.ledger()) == 4
+    row = (await demo.client.get(path)).json()["items"][0]
     assert row["attempts"] == 1
     assert row["cost_basis"] == (
         "estimated" if phase in ("before_post", "after_post", "before_commit") else "measured"
