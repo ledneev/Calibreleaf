@@ -21,6 +21,8 @@ pytestmark = pytest.mark.anyio
 Sessions = async_sessionmaker[AsyncSession]
 
 NEW_TABLES = (
+    "check_results",
+    "experiment_checks",
     "budget_ledger",
     "budget_pools",
     "experiment_cells",
@@ -35,6 +37,9 @@ NEW_TABLES = (
 
 # ADR-0003, "Grants": table-level privileges ...
 WORKER_TABLE_GRANTS = {
+    ("check_results", "SELECT"),
+    ("check_results", "INSERT"),
+    ("experiment_checks", "SELECT"),
     ("budget_ledger", "SELECT"),
     ("dataset_items", "SELECT"),
     ("experiment_cells", "SELECT"),
@@ -132,6 +137,9 @@ WORKER_COLUMN_GRANTS = {
 }
 # The app on the new tables: create, read and cancel only; deletes come by cascade.
 APP_TABLE_GRANTS_ON_NEW_TABLES = {
+    ("check_results", "SELECT"),
+    ("experiment_checks", "SELECT"),
+    ("experiment_checks", "INSERT"),
     ("budget_pools", "SELECT"),
     ("budget_ledger", "SELECT"),
     ("experiments", "DELETE"),
