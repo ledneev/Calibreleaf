@@ -3,17 +3,21 @@
 World in org A: alice owner, carol member. bob is the owner of B only.
 """
 
+import asyncio
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.main import create_app
 from benchpress_api.run_settings import RunSettings
 from benchpress_api.settings import Settings
 
-from world import World, sign_in
+from world import SET_ORG, World, set_role, sign_in
 
 pytestmark = pytest.mark.anyio
 
@@ -22,7 +26,7 @@ TWO_BYTE = chr(0x451)  # a letter of two UTF-8 bytes
 
 async def _project(client: AsyncClient, world: World, headers: dict[str, str]) -> str:
     response = await client.post(
-        f"/api/orgs/{world.org_a}/projects", json={"name": "P"}, headers=headers
+        f"/api/orgs/{world.org_a}/projects", json={"name": str(uuid.uuid4())}, headers=headers
     )
     assert response.status_code == 201
     return response.json()["id"]
@@ -167,3 +171,200 @@ async def test_each_text_is_limited_in_utf8_bytes_as_sent(
     assert at_limit.status_code == 201, at_limit.text
     assert over.status_code == 422
     assert over.json() == {"error": {"code": "invalid_prompt", "reason": "too_large"}}
+
+
+async def test_version_race_and_project_scope(everyone: World, client: AsyncClient) -> None:
+    author = await sign_in(client, "carol@example.com")
+    project_id = await _project(client, everyone, author)
+    base = _url(everyone, project_id)
+    first = (
+        await client.post(base, json={"name": "Test", "user_template": "v1 {{a}}"}, headers=author)
+    ).json()
+    path = "/" + first["id"] + "/versions"
+    data = {"expected_version": 1, "system": "  private  ", "user_template": "v2 {{q}} {{q}}"}
+    results = await asyncio.gather(
+        *[client.post(base + path, json=data, headers=author) for _ in range(2)]
+    )
+    assert sorted(r.status_code for r in results) == [201, 409]
+    second = next(r.json() for r in results if r.status_code == 201)
+    listing = base.removesuffix("/prompts") + "/prompt-versions"
+    for index, record in enumerate([second, first]):
+        page = await client.get(listing, params={"limit": 1, "offset": index})
+        assert "private" not in page.text and "user_template" not in page.text
+        assert page.json()["has_more"] == (index == 0)
+        (item,) = page.json()["items"]
+        assert item["can_append"] and item["latest_version"] == 2
+        assert item["version"] == 2 - index and item["variables"] == record["version"]["variables"]
+        opened = await client.get(listing + "/" + item["id"])
+        assert "no-store" in opened.headers["cache-control"] and opened.json() == record
+    assert second["version"]["system"] == data["system"]
+    assert second["version"]["variables"] == ["q"]
+    assert first["version"]["id"] != second["version"]["id"]
+    other = await _project(client, everyone, author)
+    wrong = base.replace(project_id, other)
+    assert (await client.post(wrong + path, json=data, headers=author)).status_code == 404
+    assert (
+        await client.get(listing.replace(project_id, other) + "/" + first["version"]["id"])
+    ).status_code == 404
+    assert (await client.delete(base.removesuffix("/prompts"), headers=author)).status_code == 204
+
+
+async def test_append_rights_and_project_cascade(
+    everyone: World, client: AsyncClient, app_sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    author = await sign_in(client, "carol@example.com")
+    project_id = await _project(client, everyone, author)
+    base = _url(everyone, project_id)
+    project = base.removesuffix("/prompts")
+    first = (
+        await client.post(base, json={"name": "Test", "user_template": "one"}, headers=author)
+    ).json()
+    append = base + "/" + first["id"] + "/versions"
+    versions = project + "/prompt-versions"
+    read = versions + "/" + first["version"]["id"]
+    data = {"expected_version": 1, "user_template": "two"}
+    outsider = await sign_in(client, "bob@example.com")
+    assert (await client.get(read)).status_code == (await client.get(versions)).status_code == 404
+    assert (await client.post(append, headers=outsider, json=data)).status_code == 404
+    async with app_sessions() as s, s.begin():
+        await s.execute(SET_ORG, {"v": str(everyone.org_a)})
+        await s.execute(
+            text("INSERT INTO memberships(org_id,user_id,role) VALUES(:org,:user,'member')"),
+            {"org": everyone.org_a, "user": everyone.bob},
+        )
+    assert not (await client.get(versions)).json()["items"][0]["can_append"]
+    assert (await client.get(read)).json() == first
+    assert (await client.post(append, headers=outsider, json=data)).status_code == 403
+    copy = await client.post(base, headers=outsider, json={"name": "Copy", "user_template": "one"})
+    assert copy.status_code == 201 and copy.json()["created_by"] == str(everyone.bob)
+    await set_role(app_sessions, everyone.org_a, everyone.bob, "admin")
+    assert (await client.get(versions)).json()["items"][1]["can_append"]
+    assert (await client.post(append, headers=outsider, json=data)).status_code == 201
+    owner = await sign_in(client, "alice@example.com")
+    assert (
+        await client.post(append, headers=owner, json={**data, "expected_version": 2})
+    ).status_code == 201
+    assert (await client.delete(project, headers=owner)).status_code == 204
+
+    # A member owns every project resource except a version added by an admin.
+    author = await sign_in(client, "carol@example.com")
+    project_id = await _project(client, everyone, author)
+    base = _url(everyone, project_id)
+    first = (
+        await client.post(base, headers=author, json={"name": "X", "user_template": "one"})
+    ).json()
+    owner = await sign_in(client, "alice@example.com")
+    result = await client.post(base + "/" + first["id"] + "/versions", headers=owner, json=data)
+    assert result.status_code == 201
+    author = await sign_in(client, "carol@example.com")
+    denied = await client.delete(base.removesuffix("/prompts"), headers=author)
+    assert (
+        denied.status_code == 409 and denied.json()["error"]["code"] == "project_has_foreign_runs"
+    )
+
+
+async def test_body_not_read_on_session_csrf_or_membership_denial(
+    everyone: World, client: AsyncClient
+) -> None:
+    base = _url(everyone, str(uuid.uuid4())).removesuffix("/prompts")
+    paths = [
+        "/prompts",
+        f"/prompts/{uuid.uuid4()}/versions",
+        "/experiments",
+        "/experiments/estimate",
+    ]
+    reads = 0
+
+    async def stream() -> AsyncIterator[bytes]:
+        nonlocal reads
+        reads += 1
+        yield b'{"a":"sensitive","a":"secret"}'
+
+    async def send(expected: int, headers: dict[str, str]) -> None:
+        for path in paths:
+            response = await client.post(
+                base + path,
+                content=stream(),
+                headers={**headers, "Content-Type": "application/json"},
+            )
+            assert response.status_code == expected and "secret" not in response.text
+
+    await send(401, {})
+    await sign_in(client, "carol@example.com")
+    await send(403, {})
+    outsider = await sign_in(client, "bob@example.com")
+    await send(404, outsider)
+    assert reads == 0
+    member = await sign_in(client, "carol@example.com")
+    await send(422, member)
+    assert reads == 4
+
+
+async def test_json_wire_limit_and_maximal_escaped_prompt(
+    everyone: World, client: AsyncClient
+) -> None:
+    headers = await sign_in(client, "carol@example.com")
+    base = _url(everyone, await _project(client, everyone, headers))
+    headers["Content-Type"] = "application/json"
+    escaped = (chr(92) + "u0071") * 65_536
+    payload = '{"name":"Escaped","system":"' + escaped + '","user_template":"' + escaped + '"}'
+    result = await client.post(base, content=payload, headers=headers)
+    assert result.status_code == 201 and result.json()["version"]["system"] == "q" * 65536
+    for target, limit in [
+        (base, 12 * 65_536 + 8192),
+        (base.removesuffix("/prompts") + "/experiments", 65_536),
+    ]:
+
+        async def oversized(size: int = limit) -> AsyncIterator[bytes]:
+            yield b" " * size
+            yield b"x"
+
+        denied = await client.post(
+            target, content=oversized(), headers={**headers, "Content-Length": "1"}
+        )
+        assert denied.status_code == 413
+
+
+@pytest.mark.parametrize("unknown_prompt", [False, True])
+async def test_unattributed_version_is_not_owned_by_a_member(
+    everyone: World,
+    client: AsyncClient,
+    app_sessions: async_sessionmaker[AsyncSession],
+    unknown_prompt: bool,
+) -> None:
+    member = await sign_in(client, "carol@example.com")
+    project = await _project(client, everyone, member)
+    base = _url(everyone, project)
+    prompt = uuid.uuid4()
+    async with app_sessions() as db, db.begin():
+        await db.execute(SET_ORG, {"v": str(everyone.org_a)})
+        await db.execute(
+            text("""INSERT INTO prompts(id,org_id,project_id,name,created_by,created_at)
+                VALUES(:id,:org,:project,'Example',:author,now())"""),
+            {
+                "id": prompt,
+                "org": everyone.org_a,
+                "project": uuid.UUID(project),
+                "author": None if unknown_prompt else everyone.carol,
+            },
+        )
+        await db.execute(
+            text("""INSERT INTO prompt_versions(org_id,prompt_id,version,system,user_template,
+                variables,created_by,created_at)
+                VALUES(:org,:id,1,'','anonymous','{}',NULL,now())"""),
+            {"org": everyone.org_a, "id": prompt},
+        )
+    project_url = base.removesuffix("/prompts")
+    (item,) = (await client.get(project_url + "/prompt-versions")).json()["items"]
+    assert item["can_append"] == (not unknown_prompt)
+    refused = await client.delete(project_url, headers=member)
+    assert (
+        refused.status_code == 409 and refused.json()["error"]["code"] == "project_has_foreign_runs"
+    )
+    path = f"{base}/{prompt}/versions"
+    body = {"user_template": "new", "expected_version": 1}
+    if unknown_prompt:
+        assert (await client.post(path, headers=member, json=body)).status_code == 403
+    await set_role(app_sessions, everyone.org_a, everyone.carol, "admin")
+    assert (await client.post(path, headers=member, json=body)).status_code == 201
+    assert (await client.delete(project_url, headers=member)).status_code == 204

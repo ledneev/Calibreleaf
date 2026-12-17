@@ -594,7 +594,9 @@ def test_the_api_statuses_are_the_database_ones() -> None:
     assert get_args(schemas.ResultErrorCode) == models.RESULT_ERROR_CODES
 
 
+@pytest.mark.parametrize("cells", [1, 2])
 async def test_project_history_keyset_filters_and_access(
+    cells: int,
     everyone: World,
     client: AsyncClient,
     other_client: AsyncClient,
@@ -616,13 +618,36 @@ async def test_project_history_keyset_filters_and_access(
     monkeypatch.setattr(schemas, "utc_now", lambda: datetime(2026, 12, 10, tzinfo=UTC))
     assert (await launch(client, sibling, owner, name="Wrong project")).status_code == 201
 
+    versions = [setup.version]
+    if cells > 1:
+        prompt = await _post(
+            client,
+            setup.experiments_url.removesuffix("/experiments") + "/prompts",
+            {"name": "Another", "user_template": "Again {{q}}"},
+            owner,
+        )
+        versions.append(prompt["version"]["id"])
     expected: list[str] = []
     for user, headers, name in [
         (client, owner, "alpha"),
         (other_client, member, "ALPHA %_!"),
         (client, owner, "alpha tail"),
     ]:
-        response = await launch(user, setup, headers, name=name)
+        if cells == 1:
+            response = await launch(user, setup, headers, name=name)
+        else:
+            response = await user.post(
+                setup.experiments_url,
+                headers=headers,
+                json={
+                    "id": str(uuid.uuid4()),
+                    "dataset_id": setup.dataset,
+                    "name": name,
+                    "models": [{"provider": "fake", "model": "fake"}],
+                    "prompt_version_ids": versions,
+                    "max_output_tokens": 64,
+                },
+            )
         assert response.status_code == 201, response.text
         expected.append(response.json()["id"])
     expected.sort(reverse=True)
@@ -656,7 +681,13 @@ async def test_project_history_keyset_filters_and_access(
     while True:
         (item,) = page["items"]
         ids.append(item["id"])
-        assert (item["status"], item["resolved_rows"], item["total_rows"]) == ("queued", 0, 3)
+        assert (item["status"], item["resolved_rows"], item["total_rows"]) == (
+            "queued",
+            0,
+            3 * cells,
+        )
+        assert item["cell_count"] == item["version_count"] == cells
+        assert item["model_count"] == 1 and item["model"] == item["provider"] == "fake"
         assert item["cost"]["state"] == "fake"
         assert set(item) == {
             "id",
@@ -668,6 +699,13 @@ async def test_project_history_keyset_filters_and_access(
             "author",
             "provider",
             "model",
+            "models",
+            "model_count",
+            "version_count",
+            "cell_count",
+            "open_reservations",
+            "unstarted_rows",
+            "dataset_rows",
             "resolved_rows",
             "total_rows",
             "cost",

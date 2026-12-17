@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -23,7 +24,7 @@ from benchpress_api.main import create_app
 from benchpress_api.providers.groq import open_groq
 from benchpress_api.run_settings import RunSettings
 from benchpress_api.services import models_catalog
-from benchpress_api.services.pricing import PriceSnapshot
+from benchpress_api.services.pricing import Prices, PriceSnapshot
 from benchpress_api.settings import load_settings
 from benchpress_worker.fake import Fake
 from benchpress_worker.financial import Runtime
@@ -65,10 +66,32 @@ def setup(root: Path) -> RunSettings:
     snapshot = PriceSnapshot.model_validate_json(path.read_bytes())
     # High synthetic limits keep the test under control of its gates.
     model = snapshot.models[0].model_copy(update={"rpm": 1000, "rpd": 100_000, "tpm": 100_000})
-    models_catalog.load_price_snapshot = lambda: snapshot.model_copy(update={"models": (model,)})
+
+    def catalog() -> PriceSnapshot:
+        if not (root / "matrix-ready").exists():
+            return snapshot.model_copy(update={"models": (model,)})
+        # Change only a price in the 1x1 stale-quote probe, keeping model ids and H.
+        first = 3 if (root / "repriced").exists() and not (root / "restored").exists() else 1
+        matrix = tuple(
+            model.model_copy(
+                update={
+                    "model": f"offline-{index}",
+                    "prices": Prices.model_validate(
+                        {
+                            "input_usd_per_token": f"0.00000{rate}",
+                            "output_usd_per_token": f"0.00000{2 * rate}",
+                        }
+                    ),
+                }
+            )
+            for index, rate in enumerate((first, 2), 1)
+        )
+        return snapshot.model_copy(update={"models": matrix})
+
+    models_catalog.load_price_snapshot = catalog
     if not root.is_dir():
         raise RuntimeError("Missing disposable financial fixture directory")
-    return RunSettings(groq_launch_enabled=False, worker_concurrency=1, job_poll_seconds=0.1)
+    return RunSettings(groq_launch_enabled=False, worker_concurrency=2, job_poll_seconds=0.1)
 
 
 async def sync_admission(root: Path, settings: RunSettings) -> None:
@@ -79,7 +102,9 @@ async def sync_admission(root: Path, settings: RunSettings) -> None:
             settings.groq_free_revisions = frozenset(
                 {(uuid.UUID(org), uuid.UUID(key), int(revision))}
             )
-            settings.groq_launch_enabled = not (root / "disabled").exists()
+            settings.groq_launch_enabled = (
+                not (root / "disabled").exists() or (root / "matrix-ready").exists()
+            )
         await asyncio.sleep(0.05)
 
 
@@ -96,7 +121,32 @@ def transport(root: Path, *, worker: bool) -> httpx2.MockTransport:
         payload = json.loads(request.content)
         user = payload["messages"][-1]["content"]
         case = user.split()[0]
-        if case not in {"MEASURED", "UNKNOWN", "OVERRUN", "STOP", "BLOCKED", "RECOVERY"}:
+        answer = "Synthetic answer"
+        if case == "MATRIX" and (root / "matrix-ready").exists():
+            match = re.fullmatch(r"MATRIX (B )?([0-4][0-9])", user)
+            if (
+                not match
+                or payload["model"] not in {"offline-1", "offline-2"}
+                or payload["max_completion_tokens"] != 16
+                or len(payload["messages"]) != 2
+                or payload["messages"][0] != {"role": "system", "content": ""}
+            ):
+                raise RuntimeError("Unexpected synthetic matrix request")
+            case = "MATRIX-STOP" if (root / "matrix-stop").exists() else "MATRIX"
+            model = int(payload["model"][-1])
+            variant = 2 if match[1] else 1
+            index = int(match[2])
+            with (root / (case + "-positions.txt")).open("a", encoding="ascii") as output:
+                output.write(f"{model} {variant} {index}\n")
+            answer = f"Model {model} · version {variant} · row {index + 1}"
+            if index == 1:
+                async with asyncio.timeout(25):
+                    while not (root / ("release-" + case)).exists():  # noqa: ASYNC110
+                        await asyncio.sleep(0.05)
+        elif (
+            case not in {"MEASURED", "UNKNOWN", "OVERRUN", "STOP", "BLOCKED", "RECOVERY"}
+            or payload["model"] != "synthetic-model"
+        ):
             raise RuntimeError("Unexpected synthetic scenario")
         with (root / "completion-events.txt").open("a", encoding="utf-8") as events:
             events.write(case + "\n")
@@ -122,7 +172,7 @@ def transport(root: Path, *, worker: bool) -> httpx2.MockTransport:
             json={
                 "choices": [
                     {
-                        "message": {"content": "Synthetic answer", "role": "assistant"},
+                        "message": {"content": answer, "role": "assistant"},
                         "finish_reason": "stop",
                     }
                 ],

@@ -1410,11 +1410,148 @@
         }
       }
     },
+    "/api/orgs/{org_id}/projects/{project_id}/prompt-versions": {
+      "get": {
+        "tags": ["prompts"],
+        "summary": "List Prompt Versions",
+        "description": "Project versions in descending creation order. Message text requires an explicit read.",
+        "operationId": "list_prompt_versions",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptVersionPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orgs/{org_id}/projects/{project_id}/prompt-versions/{version_id}": {
+      "get": {
+        "tags": ["prompts"],
+        "summary": "Get Prompt Version",
+        "operationId": "get_prompt_version",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/orgs/{org_id}/projects/{project_id}/prompts": {
       "post": {
         "tags": ["prompts"],
         "summary": "Create Prompt",
-        "description": "A prompt with its first version. Members create.",
+        "description": "Save a new prompt with immutable version one.",
         "operationId": "create_prompt",
         "parameters": [
           {
@@ -1438,16 +1575,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PromptIn"
-              }
-            }
-          }
-        },
         "responses": {
           "201": {
             "description": "Successful Response",
@@ -1466,6 +1593,132 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "system": {
+                    "default": "",
+                    "description": "The system message, not a template. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits).",
+                    "title": "System",
+                    "type": "string"
+                  },
+                  "user_template": {
+                    "description": "The user message. `{{column}}` (a name of letters, digits and _, at most 64, not starting with a digit, no spaces inside the braces) is replaced by the item's value of that column, once; everything else is text. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits).",
+                    "title": "User Template",
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "title": "Name",
+                    "type": "string"
+                  }
+                },
+                "required": ["user_template", "name"],
+                "title": "PromptIn",
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orgs/{org_id}/projects/{project_id}/prompts/{prompt_id}/versions": {
+      "post": {
+        "tags": ["prompts"],
+        "summary": "Append Prompt Version",
+        "description": "Append as the prompt author or an admin. A stale latest version returns 409.",
+        "operationId": "append_prompt_version",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "prompt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Prompt Id"
+            }
+          },
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "system": {
+                    "default": "",
+                    "description": "The system message, not a template. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits).",
+                    "title": "System",
+                    "type": "string"
+                  },
+                  "user_template": {
+                    "description": "The user message. `{{column}}` (a name of letters, digits and _, at most 64, not starting with a digit, no spaces inside the braces) is replaced by the item's value of that column, once; everything else is text. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits).",
+                    "title": "User Template",
+                    "type": "string"
+                  },
+                  "expected_version": {
+                    "maximum": 2147483646,
+                    "minimum": 1,
+                    "title": "Expected Version",
+                    "type": "integer"
+                  }
+                },
+                "required": ["user_template", "expected_version"],
+                "title": "AppendVersionIn",
+                "type": "object"
               }
             }
           }
@@ -2131,7 +2384,7 @@
       "post": {
         "tags": ["experiments"],
         "summary": "Create Experiment",
-        "description": "Create an experiment with one cell and queue it. Members launch.",
+        "description": "Atomically queue the Cartesian product. Members launch.",
         "operationId": "create_experiment",
         "parameters": [
           {
@@ -2155,16 +2408,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ExperimentIn"
-              }
-            }
-          }
-        },
         "responses": {
           "201": {
             "description": "Successful Response",
@@ -2193,6 +2436,155 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "provider": {
+                        "maxLength": 100,
+                        "title": "Provider",
+                        "type": "string"
+                      },
+                      "model": {
+                        "maxLength": 200,
+                        "title": "Model",
+                        "type": "string"
+                      },
+                      "dataset_id": {
+                        "format": "uuid",
+                        "title": "Dataset Id",
+                        "type": "string"
+                      },
+                      "prompt_version_id": {
+                        "format": "uuid",
+                        "title": "Prompt Version Id",
+                        "type": "string"
+                      },
+                      "max_output_tokens": {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "title": "Max Output Tokens",
+                        "type": "integer"
+                      },
+                      "id": {
+                        "format": "uuid",
+                        "title": "Id",
+                        "type": "string"
+                      },
+                      "name": {
+                        "maxLength": 200,
+                        "minLength": 1,
+                        "title": "Name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "model",
+                      "dataset_id",
+                      "prompt_version_id",
+                      "max_output_tokens",
+                      "id",
+                      "name"
+                    ],
+                    "title": "ExperimentIn",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "dataset_id": {
+                        "format": "uuid",
+                        "title": "Dataset Id",
+                        "type": "string"
+                      },
+                      "models": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "provider": {
+                              "maxLength": 100,
+                              "title": "Provider",
+                              "type": "string"
+                            },
+                            "model": {
+                              "maxLength": 200,
+                              "title": "Model",
+                              "type": "string"
+                            }
+                          },
+                          "required": ["provider", "model"],
+                          "title": "ModelKey",
+                          "type": "object"
+                        },
+                        "maxItems": 12,
+                        "minItems": 1,
+                        "title": "Models",
+                        "type": "array"
+                      },
+                      "prompt_version_ids": {
+                        "items": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "maxItems": 12,
+                        "minItems": 1,
+                        "title": "Prompt Version Ids",
+                        "type": "array"
+                      },
+                      "max_output_tokens": {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "title": "Max Output Tokens",
+                        "type": "integer"
+                      },
+                      "id": {
+                        "description": "Client UUID. A matching replay returns 200, a change 409.",
+                        "format": "uuid",
+                        "title": "Id",
+                        "type": "string"
+                      },
+                      "name": {
+                        "maxLength": 200,
+                        "minLength": 1,
+                        "title": "Name",
+                        "type": "string"
+                      },
+                      "estimate_fingerprint": {
+                        "anyOf": [
+                          {
+                            "pattern": "^[a-f0-9]{64}$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Required for priced models. Use the reviewed estimate for this selection.",
+                        "title": "Estimate Fingerprint"
+                      }
+                    },
+                    "required": [
+                      "dataset_id",
+                      "models",
+                      "prompt_version_ids",
+                      "max_output_tokens",
+                      "id",
+                      "name"
+                    ],
+                    "title": "MatrixLaunch",
+                    "type": "object"
+                  }
+                ]
               }
             }
           }
@@ -2320,6 +2712,23 @@
             }
           },
           {
+            "name": "cell_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cell Id"
+            }
+          },
+          {
             "name": "offset",
             "in": "query",
             "required": false,
@@ -2427,16 +2836,6 @@
         "operationId": "estimate_experiment",
         "parameters": [
           {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          },
-          {
             "name": "org_id",
             "in": "path",
             "required": true,
@@ -2445,18 +2844,18 @@
               "format": "uuid",
               "title": "Org Id"
             }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EstimateIn"
-              }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
             }
           }
-        },
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2475,6 +2874,135 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "provider": {
+                        "maxLength": 100,
+                        "title": "Provider",
+                        "type": "string"
+                      },
+                      "model": {
+                        "maxLength": 200,
+                        "title": "Model",
+                        "type": "string"
+                      },
+                      "dataset_id": {
+                        "format": "uuid",
+                        "title": "Dataset Id",
+                        "type": "string"
+                      },
+                      "prompt_version_id": {
+                        "format": "uuid",
+                        "title": "Prompt Version Id",
+                        "type": "string"
+                      },
+                      "max_output_tokens": {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "title": "Max Output Tokens",
+                        "type": "integer"
+                      },
+                      "id": {
+                        "anyOf": [
+                          {
+                            "format": "uuid",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Id"
+                      },
+                      "name": {
+                        "anyOf": [
+                          {
+                            "maxLength": 200,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Name"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "model",
+                      "dataset_id",
+                      "prompt_version_id",
+                      "max_output_tokens"
+                    ],
+                    "title": "LegacyEstimate",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "dataset_id": {
+                        "format": "uuid",
+                        "title": "Dataset Id",
+                        "type": "string"
+                      },
+                      "models": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "provider": {
+                              "maxLength": 100,
+                              "title": "Provider",
+                              "type": "string"
+                            },
+                            "model": {
+                              "maxLength": 200,
+                              "title": "Model",
+                              "type": "string"
+                            }
+                          },
+                          "required": ["provider", "model"],
+                          "title": "ModelKey",
+                          "type": "object"
+                        },
+                        "maxItems": 12,
+                        "minItems": 1,
+                        "title": "Models",
+                        "type": "array"
+                      },
+                      "prompt_version_ids": {
+                        "items": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "maxItems": 12,
+                        "minItems": 1,
+                        "title": "Prompt Version Ids",
+                        "type": "array"
+                      },
+                      "max_output_tokens": {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "title": "Max Output Tokens",
+                        "type": "integer"
+                      }
+                    },
+                    "required": ["dataset_id", "models", "prompt_version_ids", "max_output_tokens"],
+                    "title": "MatrixSelection",
+                    "type": "object"
+                  }
+                ]
               }
             }
           }
@@ -2552,8 +3080,87 @@
         "required": ["id", "name", "role"],
         "title": "AcceptedOrganization"
       },
+      "CellEstimateOut": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Provider"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Model"
+          },
+          "prompt_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Prompt Version Id"
+          },
+          "max_calls": {
+            "type": "integer",
+            "title": "Max Calls"
+          },
+          "max_tokens": {
+            "type": "integer",
+            "title": "Max Tokens"
+          },
+          "nominal_reserve_usd": {
+            "type": "string",
+            "title": "Nominal Reserve Usd"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "provider",
+          "model",
+          "prompt_version_id",
+          "max_calls",
+          "max_tokens",
+          "nominal_reserve_usd"
+        ],
+        "title": "CellEstimateOut"
+      },
       "CellOut": {
         "properties": {
+          "prompt_name": {
+            "type": "string",
+            "title": "Prompt Name"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "pending",
+                "running",
+                "succeeded",
+                "failed",
+                "unknown",
+                "cancelled",
+                "not_run"
+              ]
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "unstarted_rows": {
+            "type": "integer",
+            "title": "Unstarted Rows"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/ExperimentListCost"
+          },
           "reserved_usd": {
             "anyOf": [
               {
@@ -2679,6 +3286,12 @@
         },
         "type": "object",
         "required": [
+          "prompt_name",
+          "version",
+          "total",
+          "counts",
+          "unstarted_rows",
+          "cost",
           "id",
           "prompt_version_id",
           "provider",
@@ -2800,41 +3413,31 @@
         ],
         "title": "DatasetOut"
       },
-      "EstimateIn": {
-        "properties": {
-          "dataset_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Dataset Id"
-          },
-          "prompt_version_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Prompt Version Id"
-          },
-          "provider": {
-            "type": "string",
-            "maxLength": 100,
-            "title": "Provider"
-          },
-          "model": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Model"
-          },
-          "max_output_tokens": {
-            "type": "integer",
-            "maximum": 2147483647.0,
-            "minimum": 1.0,
-            "title": "Max Output Tokens"
-          }
-        },
-        "type": "object",
-        "required": ["dataset_id", "prompt_version_id", "provider", "model", "max_output_tokens"],
-        "title": "EstimateIn"
-      },
       "EstimateOut": {
         "properties": {
+          "fingerprint": {
+            "type": "string",
+            "title": "Fingerprint"
+          },
+          "cell_count": {
+            "type": "integer",
+            "title": "Cell Count"
+          },
+          "base_calls": {
+            "type": "integer",
+            "title": "Base Calls"
+          },
+          "row_authorization_cap": {
+            "type": "integer",
+            "title": "Row Authorization Cap"
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/CellEstimateOut"
+            },
+            "type": "array",
+            "title": "Cells"
+          },
           "rows": {
             "type": "integer",
             "title": "Rows"
@@ -2869,6 +3472,11 @@
         },
         "type": "object",
         "required": [
+          "fingerprint",
+          "cell_count",
+          "base_calls",
+          "row_authorization_cap",
+          "cells",
           "rows",
           "max_calls",
           "max_tokens",
@@ -2878,59 +3486,6 @@
           "warnings"
         ],
         "title": "EstimateOut"
-      },
-      "ExperimentIn": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id",
-            "description": "Chosen by the client (a random UUID), once per launch: sending the same launch again with it is safe and answers 200 with the experiment; a different launch with it is 409 conflict."
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Name"
-          },
-          "dataset_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Dataset Id"
-          },
-          "prompt_version_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Prompt Version Id"
-          },
-          "provider": {
-            "type": "string",
-            "maxLength": 100,
-            "title": "Provider"
-          },
-          "model": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Model"
-          },
-          "max_output_tokens": {
-            "type": "integer",
-            "maximum": 2147483647.0,
-            "minimum": 1.0,
-            "title": "Max Output Tokens"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "dataset_id",
-          "prompt_version_id",
-          "provider",
-          "model",
-          "max_output_tokens"
-        ],
-        "title": "ExperimentIn"
       },
       "ExperimentListAuthor": {
         "properties": {
@@ -3053,12 +3608,57 @@
             "$ref": "#/components/schemas/ExperimentListAuthor"
           },
           "provider": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Provider"
           },
           "model": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Model"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelKey"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "dataset_rows": {
+            "type": "integer",
+            "title": "Dataset Rows"
+          },
+          "model_count": {
+            "type": "integer",
+            "title": "Model Count"
+          },
+          "version_count": {
+            "type": "integer",
+            "title": "Version Count"
+          },
+          "cell_count": {
+            "type": "integer",
+            "title": "Cell Count"
+          },
+          "unstarted_rows": {
+            "type": "integer",
+            "title": "Unstarted Rows"
+          },
+          "open_reservations": {
+            "type": "integer",
+            "title": "Open Reservations"
           },
           "resolved_rows": {
             "type": "integer",
@@ -3083,6 +3683,13 @@
           "author",
           "provider",
           "model",
+          "models",
+          "dataset_rows",
+          "model_count",
+          "version_count",
+          "cell_count",
+          "unstarted_rows",
+          "open_reservations",
           "resolved_rows",
           "total_rows",
           "cost"
@@ -3190,12 +3797,35 @@
             "title": "Finished At"
           },
           "cell": {
-            "$ref": "#/components/schemas/CellOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CellOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Legacy projection for a one-cell run."
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/CellOut"
+            },
+            "type": "array",
+            "title": "Cells"
+          },
+          "dataset_rows": {
+            "type": "integer",
+            "title": "Dataset Rows"
+          },
+          "cell_count": {
+            "type": "integer",
+            "title": "Cell Count"
           },
           "total": {
             "type": "integer",
             "title": "Total",
-            "description": "Rows the run will have: the dataset's row count."
+            "description": "Planned result positions across all cells."
           },
           "counts": {
             "additionalProperties": {
@@ -3213,8 +3843,67 @@
               ]
             },
             "type": "object",
-            "title": "Counts",
-            "description": "Rows by status; rows appear when a worker starts the run."
+            "title": "Counts"
+          },
+          "resolved_rows": {
+            "type": "integer",
+            "title": "Resolved Rows"
+          },
+          "unstarted_rows": {
+            "type": "integer",
+            "title": "Unstarted Rows",
+            "description": "Positions cancelled before row initialization."
+          },
+          "cost": {
+            "$ref": "#/components/schemas/ExperimentListCost"
+          },
+          "reserved_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Usd"
+          },
+          "released_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released Usd"
+          },
+          "overrun_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overrun Usd"
+          },
+          "open_reserved_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Reserved Usd"
+          },
+          "open_reservations": {
+            "type": "integer",
+            "title": "Open Reservations"
           }
         },
         "type": "object",
@@ -3228,8 +3917,19 @@
           "created_at",
           "finished_at",
           "cell",
+          "cells",
+          "dataset_rows",
+          "cell_count",
           "total",
-          "counts"
+          "counts",
+          "resolved_rows",
+          "unstarted_rows",
+          "cost",
+          "reserved_usd",
+          "released_usd",
+          "overrun_usd",
+          "open_reserved_usd",
+          "open_reservations"
         ],
         "title": "ExperimentOut"
       },
@@ -3460,6 +4160,24 @@
         "type": "object",
         "required": ["user_id", "email", "role", "joined_at"],
         "title": "MemberOut"
+      },
+      "ModelKey": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Provider"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Model"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["provider", "model"],
+        "title": "ModelKey"
       },
       "ModelOut": {
         "properties": {
@@ -3729,30 +4447,6 @@
         "type": "object",
         "title": "ProjectPatch"
       },
-      "PromptIn": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Name"
-          },
-          "system": {
-            "type": "string",
-            "title": "System",
-            "description": "The system message, not a template. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits).",
-            "default": ""
-          },
-          "user_template": {
-            "type": "string",
-            "title": "User Template",
-            "description": "The user message. `{{column}}` (a name of letters, digits and _, at most 64, not starting with a digit, no spaces inside the braces) is replaced by the item's value of that column, once; everything else is text. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits)."
-          }
-        },
-        "type": "object",
-        "required": ["name", "user_template"],
-        "title": "PromptIn"
-      },
       "PromptOut": {
         "properties": {
           "id": {
@@ -3830,6 +4524,24 @@
         "type": "object",
         "required": ["id", "version", "system", "user_template", "variables", "created_at"],
         "title": "PromptVersionOut"
+      },
+      "PromptVersionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VersionMetadata"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": ["items", "has_more"],
+        "title": "PromptVersionPage"
       },
       "ProviderKeyManagerView": {
         "properties": {
@@ -4206,6 +4918,11 @@
           "experiment": {
             "$ref": "#/components/schemas/ExperimentOut"
           },
+          "selected_cell_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Selected Cell Id"
+          },
           "offset": {
             "type": "integer",
             "title": "Offset"
@@ -4219,7 +4936,7 @@
           }
         },
         "type": "object",
-        "required": ["experiment", "offset", "items"],
+        "required": ["experiment", "selected_cell_id", "offset", "items"],
         "title": "ResultsPage"
       },
       "Role": {
@@ -4239,6 +4956,30 @@
       },
       "RunLimits": {
         "properties": {
+          "max_cells_per_experiment": {
+            "type": "integer",
+            "title": "Max Cells Per Experiment"
+          },
+          "max_calls_per_experiment": {
+            "type": "integer",
+            "title": "Max Calls Per Experiment"
+          },
+          "row_authorization_cap": {
+            "type": "integer",
+            "title": "Row Authorization Cap"
+          },
+          "rendered_prompt_max_bytes": {
+            "type": "integer",
+            "title": "Rendered Prompt Max Bytes"
+          },
+          "stored_output_max_bytes": {
+            "type": "integer",
+            "title": "Stored Output Max Bytes"
+          },
+          "org_storage_quota_bytes": {
+            "type": "integer",
+            "title": "Org Storage Quota Bytes"
+          },
           "max_output_tokens_cap": {
             "type": "integer",
             "title": "Max Output Tokens Cap",
@@ -4251,7 +4992,16 @@
           }
         },
         "type": "object",
-        "required": ["max_output_tokens_cap", "prompt_text_max_bytes"],
+        "required": [
+          "max_cells_per_experiment",
+          "max_calls_per_experiment",
+          "row_authorization_cap",
+          "rendered_prompt_max_bytes",
+          "stored_output_max_bytes",
+          "org_storage_quota_bytes",
+          "max_output_tokens_cap",
+          "prompt_text_max_bytes"
+        ],
         "title": "RunLimits"
       },
       "SessionInfo": {
@@ -4463,6 +5213,60 @@
         "type": "object",
         "required": ["loc", "msg", "type"],
         "title": "ValidationError"
+      },
+      "VersionMetadata": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "prompt_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Prompt Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "latest_version": {
+            "type": "integer",
+            "title": "Latest Version"
+          },
+          "variables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Variables"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "can_append": {
+            "type": "boolean",
+            "title": "Can Append"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "prompt_id",
+          "name",
+          "version",
+          "latest_version",
+          "variables",
+          "created_at",
+          "can_append"
+        ],
+        "title": "VersionMetadata"
       },
       "_ErrorCode": {
         "properties": {

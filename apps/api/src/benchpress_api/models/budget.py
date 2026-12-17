@@ -50,6 +50,7 @@ class BudgetEntry(Base):
             "uq_budget_original",
             "org_id",
             "experiment_id",
+            "cell_id",
             unique=True,
             postgresql_where=text("subtype='original'"),
         ),

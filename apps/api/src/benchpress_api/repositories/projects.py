@@ -25,7 +25,7 @@ async def get(db: AsyncSession, ctx: OrgContext, project_id: uuid.UUID) -> Proje
 async def get_for_update(
     db: AsyncSession, ctx: OrgContext, project_id: uuid.UUID
 ) -> Project | None:
-    """Lock the project row (only in the delete path).
+    """Lock the project row for deletion or writes to project resources.
 
     FOR UPDATE conflicts with the FOR KEY SHARE that an in-progress upload's foreign key
     check holds, so it waits for that upload to commit or roll back. Rows that fail the

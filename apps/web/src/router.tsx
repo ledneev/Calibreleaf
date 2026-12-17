@@ -113,6 +113,7 @@ const signedInPages: RouteObject[] = [
                     projectId={dataset.project_id}
                     datasetId={dataset.id}
                     datasetName={dataset.name}
+                    rows={dataset.row_count}
                     columns={dataset.columns}
                   />
                 )}

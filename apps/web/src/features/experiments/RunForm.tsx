@@ -1,4 +1,11 @@
-import { ApiError, type LimitsOut, type ModelOut, useGetLimits, useListModels } from "api-client";
+import {
+  getSessionGeneration,
+  ApiError,
+  type LimitsOut,
+  type ModelOut,
+  useGetLimits,
+  useListModels,
+} from "api-client";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { Navigate } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
@@ -18,8 +25,9 @@ import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
-import { SegmentedControl } from "@/shared/ui/segmented-control";
-import { Select } from "@/shared/ui/select";
+import { Checkbox } from "@/shared/ui/checkbox";
+import { ReplaceDraft, VersionPicker } from "./VersionPicker";
+import { useVersions, versionLabel } from "./use-versions";
 import { Spinner } from "@/shared/ui/spinner";
 import { Textarea } from "@/shared/ui/textarea";
 import { EstimatePanel } from "./EstimatePanel";
@@ -34,38 +42,45 @@ const INVALID_PROMPT: Record<string, string> = {
   invalid_unicode: "The prompt contains characters that cannot be stored. Remove them.",
 };
 
-type Props = { projectId: string; datasetId: string; datasetName: string; columns: string[] };
+type Props = {
+  rows: number;
+  projectId: string;
+  datasetId: string;
+  datasetName: string;
+  columns: string[];
+};
 
 export function RunForm(props: Props) {
   const org = useOrg();
   const user = useSessionData()?.user.id;
   return (
-    <ScopedRunForm key={JSON.stringify([org.id, org.role, user, props.datasetId])} {...props} />
+    <ScopedRunForm
+      key={JSON.stringify([
+        org.id,
+        org.role,
+        user,
+        getSessionGeneration(),
+        props.projectId,
+        props.datasetId,
+      ])}
+      {...props}
+    />
   );
 }
 
 function ScopedRunForm(props: Props) {
   const org = useOrg();
-  const launch = useRun(props.projectId, props.datasetId);
   const models = useListModels();
   const limits = useGetLimits();
   const currentFirst = models.data?.[0];
   const [initialModel, setInitialModel] = useState<ModelOut>();
   if (initialModel === undefined && currentFirst !== undefined) setInitialModel(currentFirst);
   const firstModel = initialModel ?? currentFirst;
-  const quoted = launch.quote?.body;
-  if (
-    quoted &&
-    models.data &&
-    !models.data.some(
-      (model) =>
-        model.provider === quoted.provider &&
-        model.model === quoted.model &&
-        model.max_output_tokens >= quoted.max_output_tokens,
-    )
-  ) {
-    launch.retireEstimate();
-  }
+  const launch = useRun(
+    props.projectId,
+    props.datasetId,
+    JSON.stringify([models.data, limits.data?.run]),
+  );
   if (launch.recoveredId !== null) {
     return <Navigate to={"/orgs/" + org.id + "/experiments/" + launch.recoveredId} replace />;
   }
@@ -76,7 +91,7 @@ function ScopedRunForm(props: Props) {
           Run a prompt
         </h2>
         <p className="text-label text-muted-foreground">
-          Every row of this dataset is sent to the model with your prompt.
+          Each selected model runs every selected version on all rows.
         </p>
       </div>
       {launch.pendingId !== null && <RecoverRun run={launch} />}
@@ -112,11 +127,13 @@ function ScopedRunForm(props: Props) {
 
 function Form({
   datasetName,
+  rows,
   columns,
   first,
   models,
   limits,
   launch,
+  projectId,
 }: Props & {
   first: ModelOut;
   models: ModelOut[];
@@ -124,173 +141,243 @@ function Form({
   launch: ReturnType<typeof useRun>;
 }) {
   const [name, setName] = useState(datasetName + " run");
-  const [system, setSystem] = useState("");
-  const [template, setTemplate] = useState("");
-  const [modelKey, setModelKey] = useState(keyOf(first));
+  const [picked, setPicked] = useState<ModelOut[]>(first.provider === "fake" ? [first] : []);
   const [tokens, setTokens] = useState(
     String(Math.min(DEFAULT_MAX_OUTPUT_TOKENS, first.max_output_tokens)),
   );
   const [problems, setProblems] = useState<ReturnType<typeof check>>({});
-  const model = models.find((entry) => keyOf(entry) === modelKey);
-  const priced = model?.provider !== "fake";
-  const locked = launch.busy || launch.pendingId !== null;
-  const draft = {
-    name: name.normalize("NFC").trim(),
-    system,
-    userTemplate: template,
-    provider: model?.provider,
-    model: model?.model,
-    maxOutputTokens: Number(tokens),
-  };
-  const quote =
-    model &&
-    Number(tokens) <= model.max_output_tokens &&
-    launch.quote?.snapshot === JSON.stringify(draft)
-      ? launch.quote.estimate
-      : undefined;
-
-  const edit = (set: (value: string) => void, value: string) => {
-    if (locked) return;
-    set(value);
+  const clear = () => {
     setProblems({});
     launch.changed();
   };
-
-  const chooseModel = (key: string) => {
-    const next = models.find((entry) => keyOf(entry) === key);
-    if (!locked && next) {
-      edit(setModelKey, key);
-      if (Number(tokens) > next.max_output_tokens) setTokens(String(next.max_output_tokens));
-    }
+  const versions = useVersions(projectId, clear);
+  const { template, system, source } = versions;
+  const modelsNow = picked.map((p) => models.find((m) => keyOf(m) === keyOf(p)));
+  const missing = picked.filter((_, i) => !modelsNow[i]);
+  const maxOutput = Math.min(
+    ...modelsNow.map((m) => m?.max_output_tokens ?? Infinity),
+    limits?.run.max_output_tokens_cap ?? first.max_output_tokens,
+  );
+  const priced = picked[0]?.provider !== "fake";
+  const locked = launch.busy || versions.busy !== null || launch.pendingId !== null;
+  const versionCount = versions.needsSave && versions.canQuick ? 1 : versions.selected.length;
+  const cells = versionCount * picked.length;
+  const calls = cells * rows;
+  const run = limits?.run;
+  const oversized =
+    run && (cells > run.max_cells_per_experiment || calls > run.max_calls_per_experiment);
+  const quote = launch.quote?.estimate;
+  const label = name.normalize("NFC").trim();
+  const choose = (entry: ModelOut) => {
+    if (locked) return;
+    clear();
+    const selected = picked.some((m) => keyOf(m) === keyOf(entry));
+    const next = selected
+      ? picked.filter((m) => keyOf(m) !== keyOf(entry))
+      : [...picked.filter((m) => m.provider === entry.provider), entry];
+    setPicked(next);
+    const max = Math.min(...next.map((m) => m.max_output_tokens));
+    if (Number(tokens) > max) setTokens(String(max));
   };
-
+  const validate = (save: boolean) => {
+    const issues = check({ name, template, system, columns, tokens, maxOutput, limits });
+    if (save) delete issues.tokens;
+    else if (!versions.needsSave) {
+      delete issues.template;
+      delete issues.system;
+      const missing = versions.selected.flatMap((item) =>
+        item.variables.filter((v) => !columns.includes(v)),
+      );
+      if (missing.length) issues.template = RUN_MESSAGES.columns_missing([...new Set(missing)]);
+    }
+    setProblems(issues);
+    return !Object.keys(issues).length;
+  };
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (locked || !model) return;
-    const issues = check({ name, system, template, tokens, model, columns, limits });
-    setProblems(issues);
-    if (Object.keys(issues).length > 0) return;
-    const input = { ...draft, provider: model.provider, model: model.model };
+    if (locked || !picked.length || missing.length || oversized || !validate(false)) return;
+    if ((versions.needsSave && !versions.canQuick) || !versionCount) return;
+    const input = {
+      name: label,
+      models: picked.map(({ model, provider }) => ({ model, provider })),
+      versions: () => versions.ids(label),
+      maxOutputTokens: Number(tokens),
+    };
     if (priced) launch.estimate(input);
     else launch.fake(input);
   };
-
+  const save = (append: boolean) => {
+    if (!locked && validate(true)) versions.save(label, append);
+  };
   const serverField = fieldOfServerError(launch.error);
   const availabilityError =
     launch.error instanceof ApiError &&
     ["budget_insufficient", "provider_key_unavailable"].includes(launch.error.code);
-  const hintColumns =
-    columns.length > 0 ? columns.map((column) => "{{" + column + "}}").join(", ") : "none";
-  const systemField = (
-    <Field
-      label="System message (optional)"
-      hint="Sent as is, before the prompt."
-      error={problems.system}
-    >
-      {(c) => (
-        <Textarea
-          {...c}
-          readOnly={locked}
-          rows={2}
-          value={system}
-          onChange={(e) => {
-            edit(setSystem, e.target.value);
-          }}
-        />
-      )}
-    </Field>
-  );
-
+  const canSubmit =
+    !!picked.length &&
+    !missing.length &&
+    !oversized &&
+    versionCount > 0 &&
+    (!versions.needsSave || versions.canQuick);
+  const hintColumns = columns.length ? columns.map((c) => "{{" + c + "}}").join(", ") : "none";
   return (
-    <div
-      className={
-        priced ? "grid items-start gap-4 xl:grid-cols-[minmax(0,min(55rem,55%))_minmax(0,1fr)]" : ""
-      }
-    >
+    <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
       <form
         noValidate
         aria-labelledby="run-heading"
         onSubmit={submit}
-        className="flex w-full min-w-0 max-w-220 flex-col gap-4"
+        className="flex w-full min-w-0 flex-col gap-4"
       >
-        <Field label="Name" error={problems.name}>
+        <Field label="Name" error={problems.name} hint="New prompts use the run name.">
           {(c) => (
             <Input
               {...c}
               readOnly={locked}
               value={name}
               onChange={(e) => {
-                edit(setName, e.target.value);
+                clear();
+                setName(e.target.value);
               }}
             />
           )}
         </Field>
-        {!priced && systemField}
-        <Field
-          label="Prompt"
-          hint={"Write {{column}} for a value of the row. Columns: " + hintColumns + "."}
-          error={
-            problems.template ?? (serverField?.field === "template" ? serverField.text : undefined)
-          }
-        >
-          {(c) => (
-            <Textarea
-              {...c}
-              readOnly={locked}
-              rows={4}
-              value={template}
-              onChange={(e) => {
-                edit(setTemplate, e.target.value);
-              }}
-            />
-          )}
-        </Field>
-        {models.length === 1 && models[0]?.provider === "fake" ? (
-          <div className="flex flex-col gap-1.5">
-            <span aria-hidden="true" className="text-label font-medium">
-              Model
-            </span>
-            <SegmentedControl
-              label="Model"
-              options={[{ value: keyOf(models[0]), label: "fake / fake" }]}
-              value={modelKey}
-              onValueChange={chooseModel}
-              className="self-start"
-            />
+        <fieldset className="flex min-w-0 flex-col gap-1">
+          <legend className="mb-1 text-label font-medium">Models · {picked.length} selected</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {[...models, ...missing].map((entry) => (
+              <Checkbox
+                key={keyOf(entry)}
+                className="min-w-0 [&>input]:shrink-0"
+                label={
+                  <span className="font-data wrap-anywhere">
+                    {entry.provider} / {entry.model}
+                    {missing.includes(entry) && " · Unavailable, uncheck to remove"}
+                  </span>
+                }
+                disabled={locked}
+                checked={picked.some((m) => keyOf(m) === keyOf(entry))}
+                onChange={() => {
+                  choose(entry);
+                }}
+              />
+            ))}
           </div>
-        ) : (
+          {models.some((m) => m.provider === "fake") &&
+            models.some((m) => m.provider !== "fake") && (
+              <p className="text-label text-muted-foreground">
+                Selecting a Groq model clears the local model and vice versa.
+              </p>
+            )}
+          {!!missing.length && (
+            <Alert variant="destructive">
+              This model is no longer available. Choose another model.
+            </Alert>
+          )}
+        </fieldset>
+        <VersionPicker versions={versions} locked={locked} columns={columns} />
+        <div className="flex flex-col gap-3 border-t pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <h3 className="text-label font-medium wrap-anywhere">
+              {source ? versionLabel(source) : "New prompt"}
+              {versions.dirty && " · Unsaved"}
+            </h3>
+            {(source || versions.dirty) && (
+              <ReplaceDraft
+                editor={versions.editor}
+                dirty={versions.dirty}
+                disabled={locked}
+                action={versions.reset}
+              >
+                Clear editor
+              </ReplaceDraft>
+            )}
+          </div>
           <Field
-            label="Model"
-            error={model ? undefined : "This model is no longer available. Choose another model."}
+            label="Prompt"
+            hint={"Use a column in double braces. Available columns include " + hintColumns + "."}
+            error={
+              problems.template ??
+              (serverField?.field === "template" ? serverField.text : undefined)
+            }
           >
             {(c) => (
-              <Select
+              <Textarea
                 {...c}
-                value={modelKey}
-                disabled={locked}
+                ref={versions.editor}
+                rows={3}
+                readOnly={locked}
+                value={template}
                 onChange={(e) => {
-                  chooseModel(e.target.value);
+                  versions.edit("template", e.target.value);
                 }}
-              >
-                {!model && <option value={modelKey}>Unavailable model</option>}
-                {models.map((entry) => (
-                  <option key={keyOf(entry)} value={keyOf(entry)}>
-                    {entry.provider} / {entry.model}
-                  </option>
-                ))}
-              </Select>
+              />
             )}
           </Field>
-        )}
+          <Field label="System message (optional)" error={problems.system}>
+            {(c) => (
+              <Textarea
+                {...c}
+                rows={2}
+                readOnly={locked}
+                value={system}
+                onChange={(e) => {
+                  versions.edit("system", e.target.value);
+                }}
+              />
+            )}
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            {source?.can_append && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                busy={versions.busy === "append"}
+                disabled={
+                  (locked && versions.busy !== "append") || !versions.dirty || versions.ambiguous
+                }
+                onClick={() => {
+                  save(true);
+                }}
+              >
+                Save v{source.latest_version + 1}
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              busy={versions.busy === "create"}
+              disabled={(locked && versions.busy !== "create") || versions.ambiguous}
+              onClick={() => {
+                save(false);
+              }}
+            >
+              {source ? "Save as new prompt" : "Save prompt"}
+            </Button>
+          </div>
+          {versions.problem && <Alert variant="destructive">{versions.problem}</Alert>}
+          {versions.dirty && !versions.canQuick && (
+            <p role="status" className="text-label text-muted-foreground">
+              Save the edits or clear the editor before running the selected versions.
+            </p>
+          )}
+          {source && !versions.dirty && (
+            <p role="status" className="text-label text-muted-foreground">
+              {versions.selected.some((v) => v.id === source.id)
+                ? "This version is selected."
+                : "Select this version above to include it."}{" "}
+              Saved versions stay unchanged.
+            </p>
+          )}
+        </div>
         <Field
           label="Max output tokens"
-          hint={
-            model ? "At most " + String(model.max_output_tokens) + " for this model." : undefined
-          }
+          hint={"Up to " + String(maxOutput) + " per row for all selected models."}
           error={
             problems.tokens ?? (serverField?.field === "tokens" ? serverField.text : undefined)
           }
-          className="max-w-60"
+          className="max-w-72"
         >
           {(c) => (
             <Input
@@ -299,18 +386,17 @@ function Form({
               inputMode="numeric"
               value={tokens}
               onChange={(e) => {
-                edit(setTokens, e.target.value);
+                clear();
+                setTokens(e.target.value);
               }}
             />
           )}
         </Field>
-        {priced && (
-          <details>
-            <summary className="min-h-11 w-fit cursor-pointer content-center text-primary-text lg:min-h-7">
-              Advanced settings
-            </summary>
-            {systemField}
-          </details>
+        {oversized && (
+          <Alert variant="destructive">
+            Reduce the selection to at most {run.max_cells_per_experiment} cells and{" "}
+            {run.max_calls_per_experiment} base calls.
+          </Alert>
         )}
         {launch.error !== null &&
           serverField === null &&
@@ -318,7 +404,7 @@ function Form({
           launch.pendingId === null && (
             <Alert variant="destructive">{runErrorMessage(launch.error)}</Alert>
           )}
-        {launch.check !== null && (
+        {launch.pendingId === null && launch.check !== null && (
           <Alert role="status" variant={launch.check === "checking" ? "info" : "destructive"}>
             {RUN_MESSAGES[launch.check]}
           </Alert>
@@ -327,21 +413,45 @@ function Form({
           <Button
             type="submit"
             busy={launch.busy}
-            disabled={launch.pendingId !== null || !model}
+            disabled={
+              launch.pendingId !== null || (!launch.busy && versions.busy !== null) || !canSubmit
+            }
             variant={quote ? "secondary" : "primary"}
           >
             {priced ? (quote ? "Refresh estimate" : "Get estimate") : "Run"}
           </Button>
-          {priced && (
-            <p className="text-label text-muted-foreground">
-              Saves this prompt version for the estimate.
-            </p>
+          {versions.needsSave && versions.canQuick && (
+            <span className="text-label text-muted-foreground">
+              Also saves this prompt as version 1.
+            </span>
           )}
         </div>
       </form>
-      {priced && (
-        <EstimatePanel quote={quote} busy={locked} error={launch.error} onLaunch={launch.launch} />
-      )}
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-col gap-1 rounded-md bg-muted p-4">
+          <p className="font-data text-title">
+            {picked.length} models × {versionCount} versions × {rows} rows
+          </p>
+          <p className="text-label">
+            {cells} cells · {calls} {priced ? "base calls" : "local runs · $0.00"}
+          </p>
+          {run && (
+            <p className="text-label text-muted-foreground">
+              Experiment limits of {run.max_cells_per_experiment} cells and{" "}
+              {run.max_calls_per_experiment} authorizations
+            </p>
+          )}
+        </div>
+        {priced && picked.length > 0 && (
+          <EstimatePanel
+            quote={quote}
+            busy={locked}
+            versions={versions.selected}
+            error={launch.error}
+            onLaunch={launch.launch}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -361,6 +471,7 @@ function RecoverRun({ run }: { run: ReturnType<typeof useRun> }) {
           ? "Checking whether this run started…"
           : "Run not confirmed yet. Check again before starting a new run."}
       </p>
+      {run.check === "session_unavailable" && <p>{RUN_MESSAGES.session_unavailable}</p>}
       {run.error instanceof ApiError && run.error.status < 500 && <p>{errorMessage(run.error)}</p>}
       <div className="flex flex-wrap gap-2">
         <Button
@@ -401,7 +512,7 @@ function RecoverRun({ run }: { run: ReturnType<typeof useRun> }) {
 }
 
 function keyOf(model: ModelOut): string {
-  return `${model.provider}/${model.model}`;
+  return JSON.stringify([model.provider, model.model]);
 }
 
 function check({
@@ -409,7 +520,7 @@ function check({
   system,
   template,
   tokens,
-  model,
+  maxOutput,
   columns,
   limits,
 }: {
@@ -417,7 +528,7 @@ function check({
   system: string;
   template: string;
   tokens: string;
-  model: ModelOut;
+  maxOutput: number;
   columns: string[];
   limits: LimitsOut | undefined;
 }) {
@@ -434,8 +545,8 @@ function check({
     found.template = RUN_MESSAGES.text_too_long;
   } else if (missing.length > 0) found.template = RUN_MESSAGES.columns_missing(missing);
   const value = Number(tokens);
-  if (!/^\d+$/.test(tokens.trim()) || value < 1 || value > model.max_output_tokens) {
-    found.tokens = RUN_MESSAGES.tokens_invalid(model.max_output_tokens);
+  if (!/^\d+$/.test(tokens.trim()) || value < 1 || value > maxOutput) {
+    found.tokens = RUN_MESSAGES.tokens_invalid(maxOutput);
   }
   return found;
 }

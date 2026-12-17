@@ -1,9 +1,13 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
+import createFixtureOwner from "./global-setup";
 import type {
+  EstimateOut,
+  PromptOut,
+  ExperimentOut,
   CreatedInvitationOut,
-  ExperimentIn,
+  CreateExperimentBody,
   PoolSet,
   PoolUpdated,
   ResultsPage,
@@ -120,7 +124,7 @@ async function savePool(page: Page, amount: string, password: string) {
 
 async function estimate(page: Page, dataset: string, caseName: string) {
   await page.goto(dataset);
-  await page.getByRole("combobox", { name: "Model" }).selectOption("groq/synthetic-model");
+  await page.getByRole("checkbox", { name: "groq / synthetic-model" }).check();
   await page
     .getByLabel("Name", { exact: true })
     .first()
@@ -315,7 +319,7 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     const response = await denied;
     expect(response.status()).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "budget_insufficient" } });
-    const rejected = response.request().postDataJSON() as ExperimentIn;
+    const rejected = response.request().postDataJSON() as CreateExperimentBody;
     expect((await member.request.get(apiRoot + "/experiments/" + rejected.id)).status()).toBe(404);
     await expect(member.getByText("Insufficient organization budget")).toBeVisible();
     await expect(member.getByLabel("Prompt", { exact: true })).toHaveValue("BLOCKED {{question}}");
@@ -340,11 +344,11 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     await launch(member);
     measuredRun = member.url();
     await expect.poll(() => calls("MEASURED")).toBe(2);
-    await expect(member.getByText("1 of 2 rows finished")).toBeVisible();
+    await expect(member.getByText("1 of 2 rows resolved")).toBeVisible();
     await expect(member.getByText("Original reserve", { exact: true })).toBeVisible();
     expect(Number((await budget(member, org)).open_reserved_usd)).toBeGreaterThan(0);
     await member.reload();
-    await expect(member.getByText("1 of 2 rows finished")).toBeVisible();
+    await expect(member.getByText("1 of 2 rows resolved")).toBeVisible();
     await screenshotMatrix(member, "running", info);
     control("release-MEASURED");
     await expect(member.getByText("Completed", { exact: true })).toBeVisible();
@@ -404,7 +408,7 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
           measured: settled.measured_actual_usd,
           estimated: settled.estimated_actual_usd,
           openReserve: settled.open_reserved_usd,
-          released: results.experiment.cell.released_usd,
+          released: results.experiment.cell?.released_usd,
           resultCount: results.items.length,
           mockCompletions: calls("MEASURED"),
           usage: [8, 2, 4, 3],
@@ -455,7 +459,7 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     await expect.poll(() => calls("STOP")).toBe(2);
     const runUrl = member.url();
     await other.goto(runUrl);
-    await expect(other.getByText("1 of 3 rows finished")).toBeVisible();
+    await expect(other.getByText("1 of 3 rows resolved")).toBeVisible();
     await expect(other.getByRole("button", { name: "Stop run…" })).toHaveCount(0);
     const denied = await unsafe(other, "/api" + new URL(runUrl).pathname + "/cancel", "POST", {});
     expect(denied.status()).toBe(403);
@@ -479,14 +483,14 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
 
   await test.step("lost launch response recovers the committed UUID after reload", async () => {
     await estimate(member, datasetPath, "RECOVERY");
-    let committed: ExperimentIn | undefined;
+    let committed: CreateExperimentBody | undefined;
     let pendingUrl = "";
     const intercept = "**" + launchPath;
     await member.route(
       intercept,
       async (route) => {
         if (route.request().method() !== "POST") return route.continue();
-        const body = route.request().postDataJSON() as ExperimentIn;
+        const body = route.request().postDataJSON() as CreateExperimentBody;
         // eslint-disable-next-line no-restricted-syntax -- The browser fixture forwards to the real API before dropping a response.
         const response = await route.fetch();
         expect(response.status()).toBe(201);
@@ -630,4 +634,440 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     await expect(member.getByText("$0.00000345", { exact: true })).toBeVisible();
   });
   expect(browserErrors).toEqual([]);
+});
+
+function positions(phase: string) {
+  const path = join(env("FINANCE_E2E_DIR"), phase + "-positions.txt");
+  return existsSync(path) ? readFileSync(path, "ascii").trim().split(/\r?\n/).sort() : [];
+}
+
+async function matrixScreenshot(page: Page, info: TestInfo, step: string) {
+  for (const [width, theme] of [
+    [1440, "light"],
+    [375, "dark"],
+    [320, "light"],
+    [1440, "dark"],
+  ] as const) {
+    const overview = step === "complete" || step === "stop";
+    await page.setViewportSize({ width, height: overview && width < 768 ? 2250 : 1080 });
+    await page.emulateMedia({ colorScheme: theme });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    const path = info.outputPath("matrix-" + step + "-" + String(width) + "-" + theme + ".png");
+    if (step === "estimate") {
+      await page
+        .locator('[data-slot="card"]')
+        .filter({ has: page.locator("#run-heading") })
+        .screenshot({ path });
+    } else {
+      await page.evaluate(() => {
+        window.scrollTo(0, 0);
+      });
+      await page.screenshot({ path });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
+test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
+  browser,
+}, info) => {
+  test.setTimeout(180_000);
+  // The existing smoke spends and then deliberately overruns its pool. Start a fresh org.
+  createFixtureOwner();
+  const password = env("E2E_OWNER_PASSWORD");
+  const owner = await (await browser.newContext()).newPage();
+  await signIn(owner, env("E2E_OWNER_EMAIL"), password);
+  const org = (await session(owner)).organizations[0]?.id;
+  if (!org) throw new Error("Missing test organization");
+  const member = await invite(browser, owner, org, password, "member", "matrix");
+  const problems: string[] = [];
+  let conflicts = 0;
+  let phase = "setup";
+  member.on("console", (message) => {
+    if (message.type() !== "error" && message.type() !== "warning") return;
+    // Keep diagnostic categories only. URLs, console text and form contents may contain secrets.
+    const text = message.text();
+    const resource = text.startsWith("Failed to load resource");
+    const code = resource ? /\b(?:[45]\d\d|net::ERR_[A-Z_]+)\b/.exec(text)?.[0] : undefined;
+    const source = message.location().url;
+    if (
+      phase === "reprice" &&
+      code === "409" &&
+      source.endsWith("/experiments") &&
+      conflicts === 0
+    ) {
+      conflicts++;
+      return;
+    }
+    const area =
+      [
+        "/api/auth/",
+        "/results",
+        "/experiments",
+        "/prompts",
+        "/api/",
+        "/assets/",
+        "/favicon.ico",
+      ].find((path) => source.includes(path)) ?? "other";
+    const reason = code ?? (resource ? "resource" : "console");
+    problems.push([phase, message.type(), area, reason, message.location().lineNumber].join(" "));
+  });
+  member.on("pageerror", (error) => problems.push(error.name));
+  const api = "/api/orgs/" + org;
+  const key = await unsafe(owner, api + "/provider-keys", "POST", {
+    provider: "groq",
+    api_key: "offline-only-financial-browser-key",
+  });
+  expect(key.status()).toBe(201);
+  const saved = (await key.json()) as { id: string; revision: number };
+  control("admission.json", JSON.stringify([org, saved.id, saved.revision]));
+  control("matrix-ready");
+  await expect
+    .poll(async () => (await (await member.request.get("/api/models")).json()) as unknown)
+    .toEqual(expect.arrayContaining([expect.objectContaining({ model: "offline-2" })]));
+  expect(
+    (
+      await unsafe(owner, api + "/budget", "PUT", {
+        operation_id: crypto.randomUUID(),
+        amount_usd: "1",
+      })
+    ).status(),
+  ).toBe(200);
+  const project = await unsafe(member, api + "/projects", "POST", { name: "Support evaluation" });
+  const projectId = ((await project.json()) as { id: string }).id;
+  const base = api + "/projects/" + projectId;
+  const data = await unsafe(member, base + "/datasets", "POST", {
+    name: "Ticket sample",
+    items: Array.from({ length: 50 }, (_, i) => ({ q: String(i).padStart(2, "0") })),
+  });
+  expect(data.status()).toBe(201);
+  const datasetId = ((await data.json()) as { id: string }).id;
+  const path = base.slice(4) + "/datasets/" + datasetId;
+  const launchPath = base + "/experiments";
+  const name = member.getByLabel("Name", { exact: true }).first();
+  const template = member.getByLabel("Prompt", { exact: true });
+  const model = (i: number) =>
+    member.getByRole("checkbox", { name: "groq / offline-" + String(i) });
+  const title = "Ticket triage";
+  const versions: PromptOut[] = [];
+  const estimateButton = member.getByRole("button", { name: "Get estimate" });
+  const runButton = member.getByRole("button", { name: "Run experiment" });
+  async function save(text: string, label: string, suffix: string) {
+    await template.fill(text);
+    const answer = member.waitForResponse(
+      (r) => r.request().method() === "POST" && new URL(r.url()).pathname === base + suffix,
+    );
+    await member.getByRole("button", { name: label, exact: true }).click();
+    const response = await answer;
+    expect(response.status()).toBe(201);
+    const record = (await response.json()) as PromptOut;
+    versions.push(record);
+    await expect(
+      member.getByRole("checkbox", {
+        name: new RegExp(title + " · v" + String(record.version.version)),
+      }),
+    ).toBeChecked();
+    return record;
+  }
+  async function quote() {
+    const answer = member.waitForResponse(
+      (r) => new URL(r.url()).pathname === launchPath + "/estimate",
+    );
+    await estimateButton.click();
+    const response = await answer;
+    expect(response.status()).toBe(200);
+    await expect(runButton).toBeEnabled();
+    return (await response.json()) as EstimateOut;
+  }
+  async function start(estimate: EstimateOut) {
+    const answer = member.waitForResponse(
+      (r) => new URL(r.url()).pathname === launchPath && r.request().method() === "POST",
+    );
+    await launch(member);
+    const response = await answer;
+    const body = response.request().postDataJSON() as CreateExperimentBody;
+    expect(response.status()).toBe(201);
+    expect(body).toMatchObject({
+      estimate_fingerprint: estimate.fingerprint,
+      models: expect.any(Array),
+      prompt_version_ids: expect.any(Array),
+    });
+    const run = (await response.json()) as ExperimentOut;
+    expect(run).toMatchObject({
+      total: 200,
+      dataset_rows: 50,
+      cell_count: 4,
+      cell: null,
+      open_reservations: 4,
+      resolved_rows: 0,
+      status: "queued",
+    });
+    return run.id;
+  }
+  async function read(id: string, cell?: string) {
+    const response = await member.request.get(
+      api + "/experiments/" + id + "/results" + (cell ? "?cell_id=" + cell : ""),
+    );
+    expect(response.status()).toBe(200);
+    return (await response.json()) as ResultsPage;
+  }
+  await test.step("save immutable v1, reject a stale 1x1 price, then save v2", async () => {
+    phase = "versions";
+    await member.goto(path);
+    await name.fill(title);
+    await model(1).check();
+    await member.getByLabel("Max output tokens").fill("16");
+    const v1 = await save("MATRIX {{q}}", "Save prompt", "/prompts");
+    const first = await quote();
+    expect(first.cell_count).toBe(1);
+    phase = "reprice";
+    control("repriced");
+    const rejection = member.waitForResponse((r) => new URL(r.url()).pathname === launchPath);
+    await runButton.click();
+    const denied = await rejection;
+    expect(denied.status()).toBe(409);
+    expect(denied.request().postDataJSON()).toMatchObject({
+      estimate_fingerprint: first.fingerprint,
+      models: [{ model: "offline-1" }],
+    });
+    await expect(runButton).toHaveCount(0);
+    await expect(member.getByText(/The estimate or run details changed/)).toBeVisible();
+    await member
+      .getByRole("form", { name: "Run a prompt" })
+      .screenshot({ path: info.outputPath("matrix-price-change.png") });
+    expect((await budget(member, org)).open_reserved_usd).toMatch(/^0(\.0+)?$/);
+    const changed = await quote();
+    expect(changed.fingerprint).not.toBe(first.fingerprint);
+    expect(changed.nominal_reserve_usd).not.toBe(first.nominal_reserve_usd);
+    phase = "append";
+    control("restored");
+    const v2 = await save("MATRIX B {{q}}", "Save v2", "/prompts/" + v1.id + "/versions");
+    expect(v2.id).toBe(v1.id);
+    expect(v2.version.version).toBe(2);
+    expect(v2.version.id).not.toBe(v1.version.id);
+    await expect(runButton).toHaveCount(0);
+    await member.getByRole("button", { name: /Open Ticket triage · v1/ }).click();
+    await expect(template).toHaveValue("MATRIX {{q}}");
+    await member.getByRole("button", { name: /Open Ticket triage · v2/ }).click();
+    await expect(template).toHaveValue("MATRIX B {{q}}");
+    await member
+      .getByRole("form", { name: "Run a prompt" })
+      .screenshot({ path: info.outputPath("matrix-versions.png") });
+  });
+  const price = await test.step("estimate four cells and 200 base calls", async () => {
+    phase = "estimate";
+    await model(1).focus();
+    await member.keyboard.press("Tab");
+    await expect(model(2)).toBeFocused();
+    await member.keyboard.press("Space");
+    await expect(model(2)).toBeChecked();
+    await member.keyboard.press("Tab");
+    const newest = member.getByRole("checkbox", { name: /Ticket triage · v2/ });
+    await expect(newest).toBeFocused();
+    await member.keyboard.press("Space");
+    await expect(newest).not.toBeChecked();
+    await member.keyboard.press("Space");
+    await expect(newest).toBeChecked();
+    await member
+      .getByRole("form", { name: "Run a prompt" })
+      .screenshot({ path: info.outputPath("matrix-focus.png") });
+    const result = await quote();
+    expect(result).toMatchObject({
+      cell_count: 4,
+      rows: 50,
+      base_calls: 200,
+      row_authorization_cap: 9,
+      max_calls: 1800,
+      max_tokens: 968400,
+    });
+    expect(result.nominal_reserve_usd.replace(/0+$/, "")).toBe("0.1662");
+    expect(result.cells.map((c) => c.nominal_reserve_usd.replace(/0+$/, "")).sort()).toEqual([
+      "0.02765",
+      "0.02775",
+      "0.0553",
+      "0.0555",
+    ]);
+    expect(result.cells.every((c) => c.max_calls === 450)).toBe(true);
+    await expect(member.getByText("$0.1662", { exact: true })).toBeVisible();
+    await expect(member.getByText(/4 cells · 200 base calls/).first()).toBeVisible();
+    await member.locator("#run-heading").evaluate((el) => {
+      el.scrollIntoView();
+    });
+    await matrixScreenshot(member, info, "estimate");
+    return result;
+  });
+  phase = "run";
+  const id = await start(price);
+  await test.step("observe live committed calls and continue all four jobs", async () => {
+    await expect.poll(() => positions("MATRIX").length).toBe(4);
+    await expect(member.getByText(/2 of 200 rows resolved/)).toBeVisible();
+    const partial = (await read(id)).experiment;
+    expect(partial.counts).toMatchObject({ succeeded: 2, running: 2 });
+    expect(partial.cells.filter((c) => c.status === "queued")).toHaveLength(2);
+    expect(partial.open_reservations).toBe(4);
+    await member.screenshot({ path: info.outputPath("matrix-running.png") });
+    control("release-MATRIX");
+    await expect(member.getByText(/200 of 200 rows resolved/)).toBeVisible({ timeout: 90_000 });
+    await expect(member.getByText(/All reservations closed/)).toBeVisible();
+  });
+  const end = (await read(id)).experiment;
+  const settled = await budget(member, org);
+  expect(end.status).toBe("completed");
+  expect(end.cost.nominal_usd?.replace(/0+$/, "")).toBe("0.0048");
+  expect(end.released_usd?.replace(/0+$/, "")).toBe("0.1614");
+  expect(settled.available_usd.replace(/0+$/, "")).toBe("0.9952");
+  expect(end.open_reservations).toBe(0);
+  const expected = [1, 2]
+    .flatMap((m) =>
+      [1, 2].flatMap((v) => Array.from({ length: 50 }, (_, i) => [m, v, i].join(" "))),
+    )
+    .sort();
+  expect(positions("MATRIX")).toEqual(expected);
+  await test.step("inspect each configuration and return from project history", async () => {
+    phase = "results";
+    await member.reload();
+    for (const [index, cell] of end.cells.entries()) {
+      await member
+        .getByRole("button", { name: new RegExp("Show configuration " + String(index + 1)) })
+        .click();
+      const label =
+        "Model " + cell.model.slice(-1) + " · version " + String(cell.version) + " · row ";
+      await expect(member.getByText(label + "1", { exact: true })).toBeVisible();
+      const page = await read(id, cell.id);
+      expect(page.selected_cell_id).toBe(cell.id);
+      expect(page.items.map((row) => row.item_idx)).toEqual(
+        Array.from({ length: 50 }, (_, i) => i),
+      );
+      expect(
+        page.items.every(
+          (r, i) =>
+            r.status === "succeeded" &&
+            r.attempts === 1 &&
+            r.output_text === label + String(i + 1) &&
+            r.input_tokens === 8 &&
+            r.output_tokens === 4 &&
+            r.latency_ms !== null &&
+            r.cost_basis === "measured",
+        ),
+      ).toBe(true);
+      await member.getByRole("heading", { name: "Nominal cost", exact: true }).evaluate((el) => {
+        el.scrollIntoView();
+        window.scrollBy(0, -180);
+      });
+      await member.screenshot({
+        path: info.outputPath("matrix-cell-" + String(index + 1) + ".png"),
+      });
+    }
+    await member.evaluate(() => {
+      window.scrollTo(0, 0);
+    });
+    await matrixScreenshot(member, info, "complete");
+    await member.getByRole("link", { name: "Back to experiments" }).click();
+    const entry = member.getByRole("row").filter({ hasText: title });
+    await expect(entry).toHaveCount(1);
+    await expect(entry.getByText(/2 models × 2 versions/)).toBeVisible();
+    await expect(entry.getByText("$0.0048", { exact: true })).toBeVisible();
+    phase = "history";
+    await matrixScreenshot(member, info, "history");
+    await member.getByRole("link", { name: title, exact: true }).click();
+    await expect(member).toHaveURL(new RegExp("/experiments/" + id + "$"));
+    await expect(member.getByText(/200 of 200 rows resolved/)).toBeVisible();
+  });
+
+  await test.step("stop two authorized and two uninitialized configurations", async () => {
+    phase = "stop";
+    control("matrix-stop");
+    await member.goto(path);
+    await name.fill("Early stop");
+    for (const i of [1, 2]) {
+      await model(i).check();
+      await member.getByRole("checkbox", { name: new RegExp(title + " · v" + String(i)) }).check();
+    }
+    await member.getByLabel("Max output tokens").fill("16");
+    const stopId = await start(await quote());
+    await expect.poll(() => positions("MATRIX-STOP").length).toBe(4);
+    await expect(member.getByText(/2 of 200 rows resolved/)).toBeVisible();
+    const stopButton = member.getByRole("button", { name: "Stop run…" });
+    await stopButton.focus();
+    await member.keyboard.press("Enter");
+    const dialog = member.getByRole("alertdialog");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await member.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Stop run", exact: true })).toBeFocused();
+    await member.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await member.screenshot({ path: info.outputPath("matrix-stop-confirm.png") });
+    await member.keyboard.press("Escape");
+    await expect(stopButton).toBeFocused();
+    await member.keyboard.press("Enter");
+    await member
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Stop run", exact: true })
+      .click();
+    await expect(member.getByText("Stopping", { exact: true })).toBeVisible();
+    control("release-MATRIX-STOP");
+    await expect(member.getByText(/100 of 200 rows resolved/)).toBeVisible({ timeout: 10_000 });
+    await expect(member.getByText(/100 never started/)).toBeVisible();
+    const stopped = (await read(stopId)).experiment;
+    expect(stopped).toMatchObject({
+      status: "cancelled",
+      open_reservations: 0,
+      resolved_rows: 100,
+      unstarted_rows: 100,
+      counts: { cancelled: 96, succeeded: 4 },
+    });
+    expect(positions("MATRIX-STOP")).toHaveLength(4);
+    expect(stopped.cells.filter((c) => c.unstarted_rows === 50)).toHaveLength(2);
+    expect(stopped.cells.every((c) => c.released_usd !== null)).toBe(true);
+    await member.evaluate(() => {
+      window.scrollTo(0, 0);
+    });
+    await matrixScreenshot(member, info, "stop");
+    await member.getByRole("link", { name: "Back to experiments" }).click();
+    await expect(member.getByRole("link", { name: "Early stop" })).toHaveCount(1);
+    await expect(member.getByText(/100 never started/)).toBeVisible();
+    await member.screenshot({ path: info.outputPath("matrix-history-both.png") });
+    writeFileSync(
+      info.outputPath("matrix-evidence.json"),
+      JSON.stringify(
+        {
+          expectedPriceConflicts: conflicts,
+          unexpectedBrowserMessages: problems.length,
+          versions: versions.map((p) => p.version.version),
+          baseCalls: price.base_calls,
+          maxCalls: price.max_calls,
+          maxTokens: price.max_tokens,
+          reserved: price.nominal_reserve_usd,
+          distinctPositions: new Set(positions("MATRIX")).size,
+          resolved: end.resolved_rows,
+          measured: end.cost.measured_usd,
+          release: end.released_usd,
+          available: settled.available_usd,
+          cells: end.cells.map((c) => ({
+            model: c.model,
+            version: c.version,
+            status: c.status,
+            succeeded: c.counts.succeeded,
+            held: c.reserved_usd,
+            measured: c.measured_usd,
+            released: c.released_usd,
+          })),
+          stop: {
+            status: stopped.status,
+            counts: stopped.counts,
+            resolved: stopped.resolved_rows,
+            unstarted: stopped.unstarted_rows,
+            calls: positions("MATRIX-STOP").length,
+            open: stopped.open_reservations,
+          },
+        },
+        null,
+        2,
+      ),
+    );
+  });
+  expect(problems).toEqual([]);
 });

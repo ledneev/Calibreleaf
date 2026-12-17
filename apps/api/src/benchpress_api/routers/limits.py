@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from benchpress_api import validation
 from benchpress_api.auth import CurrentSessionDep, RunSettingsDep, SettingsDep
 from benchpress_api.security import passwords
+from benchpress_api.services.budget import ROW_CAP
 
 router = APIRouter(prefix="/api/limits", tags=["limits"])
 
@@ -61,6 +62,12 @@ def password_policy() -> PasswordPolicy:
 
 
 class RunLimits(BaseModel):
+    max_cells_per_experiment: int
+    max_calls_per_experiment: int
+    row_authorization_cap: int
+    rendered_prompt_max_bytes: int
+    stored_output_max_bytes: int
+    org_storage_quota_bytes: int
     max_output_tokens_cap: int = Field(
         description="Highest max_output_tokens of an experiment; a model's own limit "
         "(GET /api/models) can be lower."
@@ -109,6 +116,12 @@ async def get_limits(
         ),
         password=password_policy(),
         run=RunLimits(
+            max_cells_per_experiment=run_settings.max_cells_per_experiment,
+            max_calls_per_experiment=run_settings.max_calls_per_experiment,
+            row_authorization_cap=ROW_CAP,
+            rendered_prompt_max_bytes=run_settings.rendered_prompt_max_bytes,
+            stored_output_max_bytes=run_settings.stored_output_max_bytes,
+            org_storage_quota_bytes=run_settings.org_storage_quota_bytes,
             max_output_tokens_cap=run_settings.max_output_tokens_cap,
             prompt_text_max_bytes=run_settings.prompt_text_max_bytes,
         ),

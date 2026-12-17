@@ -2,7 +2,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   cancelExperiment,
+  type CellOut,
   type ExperimentOut,
+  getListProjectExperimentsQueryKey,
   getGetBudgetQueryKey,
   getGetOrganizationQueryKey,
   getListExperimentResultsQueryKey,
@@ -12,7 +14,7 @@ import {
   useListExperimentResults,
 } from "api-client";
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useParams } from "react-router";
+import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { historyReturn } from "@/shared/lib/experiment-history-path";
@@ -48,10 +50,12 @@ import {
   TableRow,
 } from "@/shared/ui/table";
 import { ResultDetails } from "./ResultDetails";
-import { RowCost, RunFinance } from "./RunFinance";
+import { Configurations } from "./Configurations";
+import { RowCost, RunFinance, TotalFinance } from "./RunFinance";
 import { usage } from "./usage";
 import { canCancel } from "./permissions";
 import {
+  cellLabel,
   CELL_ERROR,
   EXPERIMENT_STATUS,
   isStoppable,
@@ -84,13 +88,33 @@ export function ExperimentPage() {
 
 function Experiment({ experimentId }: { experimentId: string }) {
   const org = useOrg();
-  const [offset, setOffset] = useState(0);
+  const [params, setParams] = useSearchParams();
+  const state: unknown = useLocation().state;
+  const requested = params.get("cell") ?? undefined;
+  const valid = requested === undefined || isCanonicalUuid(requested);
+  const position = Number(params.get("offset"));
+  const offset =
+    Number.isSafeInteger(position) &&
+    position > 0 &&
+    position <= 2147483647 &&
+    position % PAGE_SIZE === 0
+      ? position
+      : 0;
+  function show(id: string | undefined, at: number) {
+    const next = new URLSearchParams(params);
+    if (id) next.set("cell", id);
+    else next.delete("cell");
+    if (at) next.set("offset", String(at));
+    else next.delete("offset");
+    setParams(next, { replace: true, preventScrollReset: true, state });
+  }
   const page = useListExperimentResults<ResultsPage, unknown>(
     org.id,
     experimentId,
-    { offset, limit: PAGE_SIZE },
+    { offset, limit: PAGE_SIZE, cell_id: requested },
     {
       query: {
+        enabled: valid,
         refetchInterval: (query) =>
           isTerminal(query.state.data?.experiment.status) ? false : POLL_MS,
         placeholderData: (previous) =>
@@ -99,14 +123,33 @@ function Experiment({ experimentId }: { experimentId: string }) {
     },
   );
   const cache = useQueryClient();
-  const cell = page.data?.experiment.cell;
-  const priced = cell !== undefined && cell.provider !== "fake";
-  const terminal = isTerminal(page.data?.experiment.status);
+  const run = page.data?.experiment;
+  const project = run?.project_id;
+  const open = run?.open_reservations;
+  const priced = run?.cells.some((c) => c.provider !== "fake");
+  const terminal = isTerminal(run?.status);
   useEffect(() => {
-    if (priced && terminal)
-      void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
-  }, [cache, org.id, priced, terminal]);
+    if (!project) return;
+    if (priced) void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
+    void cache.invalidateQueries({ queryKey: getListProjectExperimentsQueryKey(org.id, project) });
+  }, [cache, org.id, priced, project, terminal, open]);
   const { error } = page;
+  if (!valid || (requested && error instanceof ApiError && error.status === 404))
+    return (
+      <div className={PAGE_PADDING}>
+        <Alert variant="destructive">
+          Configuration unavailable.
+          <Button
+            variant="secondary"
+            onClick={() => {
+              show(undefined, 0);
+            }}
+          >
+            Open experiment
+          </Button>
+        </Alert>
+      </div>
+    );
 
   if (error instanceof ApiError && error.status === 404) return <NotFoundPage kind="experiment" />;
   if (page.data === undefined) {
@@ -124,7 +167,15 @@ function Experiment({ experimentId }: { experimentId: string }) {
     );
   }
   const { experiment, items } = page.data;
-  if (experiment.id !== experimentId) return <NotFoundPage kind="experiment" />;
+  const cell = experiment.cells.find((c) => c.id === (requested ?? page.data.selected_cell_id));
+  if (
+    experiment.id !== experimentId ||
+    !cell ||
+    (!page.isPlaceholderData && cell.id !== page.data.selected_cell_id)
+  )
+    return <NotFoundPage kind="experiment" />;
+  const multi = experiment.cell_count > 1;
+  const switching = page.isPlaceholderData && cell.id !== page.data.selected_cell_id;
 
   return (
     <section
@@ -133,14 +184,32 @@ function Experiment({ experimentId }: { experimentId: string }) {
     >
       <Header experiment={experiment} onStopped={() => void page.refetch()} />
       {page.isRefetchError && <Alert role="status">{EXPERIMENT_MESSAGES.status_stale}</Alert>}
-      {priced && <RunFinance cell={experiment.cell} terminal={terminal} />}
-      <Rows
-        experiment={experiment}
-        items={items}
-        offset={page.data.offset}
-        loadingMore={page.isFetching && page.isPlaceholderData}
-        onPage={setOffset}
-      />
+      {multi && priced && <TotalFinance run={experiment} />}
+      {multi && (
+        <Configurations
+          experiment={experiment}
+          selected={cell}
+          choose={(id) => {
+            show(id, 0);
+          }}
+        />
+      )}
+      {multi && <h2 className="text-title wrap-anywhere">{cellLabel(cell)}</h2>}
+      {priced && <RunFinance cell={cell} terminal={isTerminal(cell.status)} />}
+      {switching ? (
+        <Loading />
+      ) : (
+        <Rows
+          key={cell.id}
+          cell={cell}
+          items={items}
+          offset={page.data.offset}
+          loadingMore={page.isFetching && page.isPlaceholderData}
+          onPage={(at) => {
+            show(requested, at);
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -151,6 +220,7 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
   const queryClient = useQueryClient();
   const request = useOrgRequest();
   const pending = useRef(false);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<unknown>(null);
@@ -160,17 +230,13 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
     mutationFn: (signal) =>
       cancelExperiment(org.id, experiment.id, {
         signal,
-        ...(experiment.cell.provider === "fake" ? {} : { retryCsrf: false as const }),
+        retryCsrf: false,
       }),
   });
   const status = EXPERIMENT_STATUS[experiment.status];
   const counts = experiment.counts;
-  const finished =
-    (counts.succeeded ?? 0) +
-    (counts.failed ?? 0) +
-    (counts.unknown ?? 0) +
-    (counts.cancelled ?? 0) +
-    (counts.not_run ?? 0);
+  const finished = experiment.resolved_rows;
+  const first = experiment.cells[0];
   const historyLocation = historyReturn(useLocation().state, org.id, experiment.project_id);
   const datasetPath = `/orgs/${org.id}/projects/${experiment.project_id}/datasets/${experiment.dataset_id}`;
   const refresh = () =>
@@ -190,7 +256,7 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
         pending.current = false;
         if (!scope.current()) return;
         cancel.reset();
-        if (experiment.cell.provider !== "fake") {
+        if (first?.provider !== "fake") {
           void queryClient.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
         }
         setStopping(false);
@@ -254,14 +320,20 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
               {status.label}
             </Badge>
             <span className="font-data wrap-anywhere">
-              {experiment.cell.provider} / {experiment.cell.model}
+              {experiment.cell
+                ? experiment.cell.provider + " / " + experiment.cell.model
+                : String(experiment.cell_count) +
+                  " configurations · " +
+                  String(experiment.dataset_rows) +
+                  " rows each"}
             </span>
             <span>·</span>
-            <span>{`Max output ${String(experiment.cell.max_output_tokens)} tokens`}</span>
+            <span>{`Max output ${String(first?.max_output_tokens)} tokens`}</span>
           </div>
         </div>
         {isStoppable(experiment.status) && canCancel(org.role, experiment.created_by, me) && (
           <Button
+            ref={stopButton}
             variant="secondary"
             onClick={() => {
               setStopError(null);
@@ -279,11 +351,16 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
           label="Run progress"
         />
         <p className="text-label text-muted-foreground" aria-live="polite">
-          {`${String(finished)} of ${String(experiment.total)} rows finished`}
+          {`${String(finished)} of ${String(experiment.total)} rows resolved`}
+          {experiment.cell_count > 1 && " · " + String(counts.succeeded ?? 0) + " succeeded"}
+          {!!counts.cancelled && " · " + String(counts.cancelled) + " cancelled"}
+          {!!counts.not_run && " · " + String(counts.not_run) + " not run"}
+          {!!experiment.unstarted_rows &&
+            " · " + String(experiment.unstarted_rows) + " never started"}
         </p>
       </div>
 
-      {experiment.cell.error_code !== null && (
+      {experiment.cell?.error_code && (
         <Alert variant="destructive" role="status">
           {CELL_ERROR[experiment.cell.error_code]}
         </Alert>
@@ -303,13 +380,11 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
           <AlertDialogContent
             title={`Stop ${experiment.name}?`}
             description={
-              experiment.cell.provider === "fake"
-                ? "Rows already sent finish; the others are not run. Results so far stay."
-                : "Requests already sent may finish. Existing results and costs stay. Remaining rows won’t be sent."
+              "Stop all configurations? Already authorized requests may still run. Saved results and costs will remain."
             }
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              heading.current?.focus();
+              (stopButton.current ?? heading.current)?.focus();
             }}
           >
             {stopError !== null && (
@@ -335,29 +410,40 @@ function stopErrorMessage(error: unknown): string {
 }
 
 function Rows({
-  experiment,
+  cell,
   items,
   offset,
   loadingMore,
   onPage,
 }: {
-  experiment: ExperimentOut;
+  cell: CellOut;
   items: ResultOut[];
   offset: number;
   loadingMore: boolean;
   onPage: (offset: number) => void;
 }) {
-  const priced = experiment.cell.provider !== "fake";
-  const shown = Object.values(experiment.counts).reduce((sum, n) => sum + n, 0);
+  const priced = cell.provider !== "fake";
+  const shown = Object.values(cell.counts).reduce((sum, n) => sum + n, 0);
   if (shown === 0) {
     const text =
-      experiment.status === "queued"
+      cell.status === "queued"
         ? EXPERIMENT_MESSAGES.waiting
-        : experiment.status === "cancelled"
+        : cell.status === "cancelled"
           ? EXPERIMENT_MESSAGES.cancelled_before_start
           : EXPERIMENT_MESSAGES.no_rows;
     return <p className="text-muted-foreground">{text}</p>;
   }
+  if (offset >= shown)
+    return (
+      <Button
+        variant="secondary"
+        onClick={() => {
+          onPage(0);
+        }}
+      >
+        Show first rows
+      </Button>
+    );
   const last = offset + items.length;
   return (
     <>

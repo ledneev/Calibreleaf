@@ -9,33 +9,22 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.errors import NotFound
+from benchpress_api.repositories.experiment_views import CellStats, stats_sql
 from benchpress_api.tenancy import OrgContext
 
 
 @dataclass(frozen=True, slots=True)
-class HistoryRow:
+class HistoryRow(CellStats):
     id: uuid.UUID
     name: str
-    status: str
     created_at: datetime
     dataset_id: uuid.UUID
     dataset_name: str
     created_by: uuid.UUID | None
     author_email: str | None
-    provider: str
-    model: str
-    total_rows: int
-    resolved_rows: int
-    result_rows: int
-    unavailable_rows: int
-    measured_rows: int
-    estimated_rows: int
-    measured_actuals: int
-    estimated_actuals: int
-    nominal_usd: Decimal | None
-    measured_usd: Decimal | None
-    estimated_usd: Decimal | None
-    released: bool
+    prompt_version_id: uuid.UUID
+    experiment_status: str
+    reserved_usd: Decimal | None
     has_more: bool
     has_opposite: bool
 
@@ -101,11 +90,10 @@ async def list_page(
         ), page AS MATERIALIZED (
             SELECT * FROM candidates ORDER BY created_at {direction}, id {direction} LIMIT :limit
         ), entries AS (
-        SELECT e.id, e.name, e.status, e.created_at, e.dataset_id, d.name AS dataset_name,
-               e.created_by, u.email AS author_email, c.provider, c.model,
-               d.row_count AS total_rows, r.resolved_rows, r.result_rows, r.unavailable_rows,
-               r.measured_rows, r.estimated_rows, a.measured_actuals, a.estimated_actuals,
-               a.nominal_usd, a.measured_usd, a.estimated_usd, a.released,
+        SELECT e.id, e.name, e.status AS experiment_status, e.created_at,
+               e.dataset_id, d.name AS dataset_name, e.created_by, u.email AS author_email,
+               c.provider, c.model, c.prompt_version_id, c.status, c.reserved_usd,
+               d.row_count AS total_rows, stats.*,
                (SELECT count(*) > :limit FROM candidates) AS has_more,
                ({has_opposite}) AS has_opposite
         FROM page e
@@ -113,32 +101,7 @@ async def list_page(
         JOIN experiment_cells c ON (c.org_id, c.experiment_id) = (e.org_id, e.id)
         LEFT JOIN memberships m ON (m.org_id, m.user_id) = (e.org_id, e.created_by)
         LEFT JOIN users u ON u.id = m.user_id AND m.user_id <> :user
-        CROSS JOIN LATERAL (
-            SELECT count(*) AS result_rows,
-                   count(*) FILTER (WHERE status IN
-                       ('succeeded','failed','unknown','cancelled','not_run')) AS resolved_rows,
-                   count(*) FILTER (WHERE cost_basis IS NULL AND (
-                       status IN ('succeeded','failed','unknown') OR
-                       (status IN ('cancelled','not_run') AND attempts > 0)
-                   )) AS unavailable_rows,
-                   count(*) FILTER (WHERE cost_basis = 'measured') AS measured_rows,
-                   count(*) FILTER (WHERE cost_basis = 'estimated') AS estimated_rows
-            FROM results WHERE org_id = :org AND cell_id = c.id
-        ) r
-        CROSS JOIN LATERAL (
-            SELECT count(*) FILTER (WHERE kind = 'actual' AND basis = 'measured')
-                       AS measured_actuals,
-                   count(*) FILTER (WHERE kind = 'actual' AND basis = 'estimated')
-                       AS estimated_actuals,
-                   sum(amount_usd) FILTER (WHERE kind = 'actual') AS nominal_usd,
-                   sum(amount_usd) FILTER (WHERE kind = 'actual' AND basis = 'measured')
-                       AS measured_usd,
-                   sum(amount_usd) FILTER (WHERE kind = 'actual' AND basis = 'estimated')
-                       AS estimated_usd,
-                   count(*) FILTER (WHERE kind = 'release') > 0 AS released
-            FROM budget_ledger
-            WHERE org_id = :org AND reservation_id = c.reservation_id AND cell_id = c.id
-        ) a
+        CROSS JOIN LATERAL ({stats_sql(details=False)}) stats
         )
         SELECT viewer.can_read, entries.*
         FROM viewer LEFT JOIN entries ON viewer.can_read

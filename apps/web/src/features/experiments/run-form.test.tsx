@@ -5,22 +5,25 @@ import type {
   DatasetOut,
   EstimateOut,
   Summary,
-  ExperimentIn,
+  CreateExperimentBody,
+  CellOut,
   ExperimentOut,
   ItemsPage,
   ModelOut,
   MyOrganization,
-  PromptIn,
+  CreatePromptBody as PromptIn,
   PromptOut,
   ResultsPage,
   SessionOut,
+  VersionMetadata,
 } from "api-client";
 import { http, HttpResponse } from "msw/http";
 import { routes } from "@/router";
-import { renderRoutes, sessionOf, settle, USER_A } from "@/test/harness";
+import { renderRoutes, sessionOf, settle, USER_A, USER_B } from "@/test/harness";
 import { server } from "@/test/msw-server";
 import { RUN_MESSAGES } from "./messages";
 
+type ExperimentIn = Extract<CreateExperimentBody, { models: unknown }>;
 const ORG_ID = "0a000000-0000-4000-8000-00000000000a";
 const PROJECT_ID = "00000000-0000-4000-8000-0000000000b1";
 const DATASET_ID = "00000000-0000-4000-8000-0000000000d1";
@@ -39,6 +42,29 @@ const dataset: DatasetOut = {
 };
 
 function experimentOf(body: ExperimentIn): ExperimentOut {
+  const cost = {
+    state: "fake" as const,
+    nominal_usd: "0",
+    measured_usd: null,
+    estimated_usd: null,
+    has_unavailable_cost: false,
+  };
+  const cell: CellOut = {
+    id: "00000000-0000-4000-8000-0000000000c1",
+    prompt_version_id: body.prompt_version_ids[0] ?? "",
+    provider: body.models[0]?.provider ?? "",
+    model: body.models[0]?.model ?? "",
+    max_output_tokens: body.max_output_tokens,
+    status: "queued",
+    error_code: null,
+    finished_at: null,
+    prompt_name: body.name,
+    version: 1,
+    total: 2,
+    counts: {},
+    unstarted_rows: 0,
+    cost,
+  };
   return {
     id: body.id,
     project_id: PROJECT_ID,
@@ -48,16 +74,18 @@ function experimentOf(body: ExperimentIn): ExperimentOut {
     created_by: USER_A.id,
     created_at: "2026-11-25T00:00:00Z",
     finished_at: null,
-    cell: {
-      id: "00000000-0000-4000-8000-0000000000c1",
-      prompt_version_id: body.prompt_version_id,
-      provider: body.provider,
-      model: body.model,
-      max_output_tokens: body.max_output_tokens,
-      status: "queued",
-      error_code: null,
-      finished_at: null,
-    },
+    cell,
+    cells: [cell],
+    cell_count: 1,
+    dataset_rows: 2,
+    resolved_rows: 0,
+    unstarted_rows: 0,
+    cost,
+    reserved_usd: null,
+    released_usd: null,
+    overrun_usd: null,
+    open_reservations: 0,
+    open_reserved_usd: null,
     total: 2,
     counts: {},
   };
@@ -92,11 +120,19 @@ function setup({
     http.get(`/api/orgs/${ORG_ID}/datasets/:datasetId/items`, () =>
       HttpResponse.json<ItemsPage>({ dataset, offset: 0, items: [] }),
     ),
+    http.get(PROJECT_API + "/prompt-versions", () =>
+      HttpResponse.json({ items: [], has_more: false }),
+    ),
     http.get("/api/models", () => HttpResponse.json(models)),
     http.get("/api/limits", () =>
       HttpResponse.json({
         names: { dataset_name: { max_chars: 200, max_bytes: 600 } },
-        run: { max_output_tokens_cap: 16384, prompt_text_max_bytes: 20 },
+        run: {
+          max_output_tokens_cap: 16384,
+          prompt_text_max_bytes: 20,
+          max_calls_per_experiment: 20000,
+          max_cells_per_experiment: 12,
+        },
       }),
     ),
     http.post(`/api/orgs/${ORG_ID}/projects/${PROJECT_ID}/prompts`, async ({ request }) => {
@@ -110,7 +146,9 @@ function setup({
           created_by: USER_A.id,
           created_at: "2026-11-25T00:00:00Z",
           version: {
-            id: VERSION_ID,
+            id: body.user_template.startsWith("Original")
+              ? "00000000-0000-4000-8000-0000000000f3"
+              : VERSION_ID,
             version: 1,
             system: body.system ?? "",
             user_template: body.user_template,
@@ -137,12 +175,12 @@ function setup({
           id: String(params.id),
           name: "Tickets run",
           dataset_id: DATASET_ID,
-          prompt_version_id: VERSION_ID,
-          provider: "fake",
-          model: "fake",
+          prompt_version_ids: [VERSION_ID],
+          models: [{ provider: "fake", model: "fake" }],
           max_output_tokens: 256,
         }),
         offset: 0,
+        selected_cell_id: "00000000-0000-4000-8000-0000000000c1",
         items: [],
       }),
     ),
@@ -187,9 +225,8 @@ describe("the run form on the dataset page", () => {
     expect(launches[0]).toMatchObject({
       name: "Tickets run",
       dataset_id: DATASET_ID,
-      prompt_version_id: VERSION_ID,
-      provider: "fake",
-      model: "fake",
+      prompt_version_ids: [VERSION_ID],
+      models: [{ provider: "fake", model: "fake" }],
       max_output_tokens: 256,
     });
     expect(launches[0]?.id).toMatch(/^[0-9a-f-]{36}$/);
@@ -357,6 +394,20 @@ describe("the run form on the dataset page", () => {
 const GROQ: ModelOut = { provider: "groq", model: "synthetic-model", max_output_tokens: 128 };
 const PROJECT_API = `/api/orgs/${ORG_ID}/projects/${PROJECT_ID}`;
 const QUOTE: EstimateOut = {
+  fingerprint: "0".repeat(64),
+  cell_count: 1,
+  base_calls: 2,
+  row_authorization_cap: 9,
+  cells: [
+    {
+      provider: "groq",
+      model: GROQ.model,
+      prompt_version_id: VERSION_ID,
+      max_calls: 18,
+      max_tokens: 100,
+      nominal_reserve_usd: "0.000001725",
+    },
+  ],
   rows: 2,
   max_calls: 18,
   max_tokens: 100,
@@ -392,6 +443,7 @@ function pricedEndpoints(
 
 async function requestEstimate() {
   const panel = await form();
+  await userEvent.click(within(panel).getByRole("checkbox", { name: "groq / synthetic-model" }));
   await typeText(within(panel).getByRole("textbox", { name: "Prompt" }), "{{question}}");
   await userEvent.click(within(panel).getByRole("button", { name: "Get estimate" }));
 }
@@ -467,9 +519,8 @@ test("a pending URL uses the original run even when the deployment catalog is em
     id: "00000000-0000-4000-8000-000000000033",
     name: "Recovered",
     dataset_id: DATASET_ID,
-    prompt_version_id: VERSION_ID,
-    model: GROQ.model,
-    provider: GROQ.provider,
+    prompt_version_ids: [VERSION_ID],
+    models: [{ provider: GROQ.provider, model: GROQ.model }],
     max_output_tokens: 16,
   });
   const { address, launches } = setup({
@@ -501,8 +552,391 @@ test("an empty catalog retires a quote without silently replacing the visible pr
   act(() => {
     queryClient.setQueryData(getListModelsQueryKey(), [GROQ]);
   });
-  await screen.findByRole("option", { name: "groq / synthetic-model" });
+  await screen.findByRole("checkbox", { name: "groq / synthetic-model" });
   expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveValue("{{question}}");
   expect(screen.queryByRole("button", { name: "Run experiment" })).not.toBeInTheDocument();
   expect(launches).toHaveLength(0);
+});
+
+const SECOND: ModelOut = { ...GROQ, model: "second", max_output_tokens: 32 };
+const OLD: VersionMetadata = {
+  id: VERSION_ID,
+  prompt_id: "00000000-0000-4000-8000-0000000000e1",
+  name: "Saved",
+  version: 1,
+  latest_version: 2,
+  created_at: "2026-11-25T00:00:00Z",
+  can_append: false,
+  variables: ["question"],
+};
+const NEW = { ...OLD, version: 2, id: "00000000-0000-4000-8000-0000000000f2" };
+
+function matrixForm({ cells = 4, calls = 8 } = {}) {
+  pricedEndpoints();
+  const api = setup({ models: [FAKE, GROQ, SECOND] });
+  const selections: unknown[] = [];
+  const reads: string[] = [];
+  server.use(
+    http.get("/api/limits", () =>
+      HttpResponse.json({
+        names: { dataset_name: { max_chars: 200, max_bytes: 600 } },
+        run: {
+          max_output_tokens_cap: 512,
+          prompt_text_max_bytes: 40,
+          max_calls_per_experiment: calls,
+          max_cells_per_experiment: cells,
+        },
+      }),
+    ),
+    http.get(PROJECT_API + "/prompt-versions", () =>
+      HttpResponse.json({ items: [NEW, OLD], has_more: false }),
+    ),
+    http.get(PROJECT_API + "/prompt-versions/:id", ({ params }) => {
+      reads.push(String(params.id));
+      return HttpResponse.json<PromptOut>({
+        id: OLD.prompt_id,
+        name: OLD.name,
+        project_id: PROJECT_ID,
+        created_by: USER_B.id,
+        created_at: OLD.created_at,
+        version: {
+          id: OLD.id,
+          version: 1,
+          system: "",
+          user_template: "Original {{question}}",
+          variables: OLD.variables,
+          created_at: OLD.created_at,
+        },
+      });
+    }),
+    http.post(PROJECT_API + "/experiments/estimate", async ({ request }) => {
+      selections.push(await request.json());
+      return HttpResponse.json<EstimateOut>({
+        ...QUOTE,
+        cell_count: 4,
+        base_calls: 8,
+        max_calls: 72,
+        max_tokens: 400,
+        nominal_reserve_usd: "0.0000069",
+        cells: [GROQ, SECOND].flatMap((m) =>
+          [OLD, NEW].map((v) => ({
+            model: m.model,
+            provider: m.provider,
+            prompt_version_id: v.id,
+            max_calls: 18,
+            max_tokens: 100,
+            nominal_reserve_usd: "0.000001725",
+          })),
+        ),
+      });
+    }),
+  );
+  return { ...api, selections, reads };
+}
+
+async function selectMatrix() {
+  const panel = within(await form());
+  const local = panel.getByRole("checkbox", { name: "fake / fake" });
+  expect(local).toBeChecked();
+  for (const name of [/groq \/ synthetic-model/, /groq \/ second/, /Saved · v1/, /Saved · v2/]) {
+    const target = await panel.findByRole("checkbox", { name });
+    expect(target).not.toBeChecked();
+    target.focus();
+    await userEvent.keyboard(" ");
+    expect(target).toBeChecked();
+  }
+  expect(local).not.toBeChecked();
+  expect(panel.getByRole("textbox", { name: "Max output tokens" })).toHaveValue("32");
+  return panel;
+}
+
+test("keyboard matrix selection uses saved ids, the shared minimum and the accepted fingerprint", async () => {
+  const { prompts, launches, selections, reads } = matrixForm();
+  const panel = await selectMatrix();
+  expect(await screen.findByText("2 models × 2 versions × 2 rows")).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: "Get estimate" }));
+  const refresh = await panel.findByRole("button", { name: "Refresh estimate" });
+  const reserves = screen.getByRole("list", { name: "Reserve by configuration" });
+  expect(within(reserves).getAllByRole("listitem")).toHaveLength(4);
+  await userEvent.click(refresh);
+  const run = await screen.findByRole("button", { name: "Run experiment" });
+  const expected = {
+    dataset_id: DATASET_ID,
+    models: [GROQ, SECOND].map(({ provider, model }) => ({ provider, model })),
+    prompt_version_ids: [OLD.id, NEW.id],
+    max_output_tokens: 32,
+  };
+  expect(selections).toEqual([expected, expected]);
+  await userEvent.dblClick(run);
+  await screen.findByRole("heading", { level: 1, name: "Tickets run" });
+  expect(launches).toHaveLength(1);
+  expect(launches[0]).toMatchObject({ ...expected, estimate_fingerprint: QUOTE.fingerprint });
+  expect(prompts).toEqual([]);
+  expect(reads).toEqual([]);
+});
+
+test.each([
+  { cells: 3, calls: 8 },
+  { cells: 4, calls: 7 },
+])("the deployment caps the matrix at $cells cells and $calls calls", async (limits) => {
+  const { selections } = matrixForm(limits);
+  const panel = await selectMatrix();
+  expect(await panel.findByText(/Reduce the selection/)).toBeVisible();
+  expect(panel.getByRole("button", { name: "Get estimate" })).toBeDisabled();
+  await userEvent.click(panel.getByRole("checkbox", { name: "fake / fake" }));
+  expect(panel.getByRole("button", { name: "Run" })).toBeEnabled();
+  expect(panel.getByRole("checkbox", { name: "groq / second" })).not.toBeChecked();
+  expect(selections).toEqual([]);
+});
+
+test("opening a shared version is explicit and editing it requires an independent copy", async () => {
+  const { reads, prompts, launches } = matrixForm();
+  const panel = await selectMatrix();
+  expect(reads).toEqual([]);
+  await userEvent.click(panel.getByRole("button", { name: /Open Saved · v1/ }));
+  const template = await panel.findByDisplayValue("Original {{question}}");
+  expect(reads).toEqual([VERSION_ID]);
+  await userEvent.type(template, "!");
+  expect(panel.queryByRole("button", { name: /Save v/ })).not.toBeInTheDocument();
+  expect(panel.getByRole("button", { name: "Get estimate" })).toBeDisabled();
+  await userEvent.click(panel.getByRole("button", { name: "Save as new prompt" }));
+  await waitFor(() => {
+    expect(prompts).toHaveLength(1);
+  });
+  expect(prompts[0]?.user_template).toBe("Original {{question}}!");
+  expect(launches).toEqual([]);
+});
+
+test("a lost prompt save reloads the list and blocks an accidental second save", async () => {
+  const { launches } = setup();
+  let writes = 0;
+  server.use(
+    http.post(PROJECT_API + "/prompts", () => {
+      writes += 1;
+      return HttpResponse.error();
+    }),
+    http.get(PROJECT_API + "/prompt-versions", () =>
+      HttpResponse.json({ items: writes ? [NEW] : [], has_more: false }),
+    ),
+  );
+  await fillAndRun();
+  const panel = within(await form());
+  await panel.findByRole("checkbox", { name: /Saved · v2/ });
+  await userEvent.type(panel.getByRole("textbox", { name: "Prompt" }), "!");
+  expect(panel.getByText(/save was not confirmed/)).toBeVisible();
+  expect(panel.getByRole("button", { name: "Save prompt" })).toBeDisabled();
+  expect(panel.getByRole("button", { name: "Run" })).toBeDisabled();
+  await userEvent.click(panel.getByRole("button", { name: "Clear editor" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Discard edits" }));
+  await waitFor(() => {
+    expect(panel.getByRole("textbox", { name: "Prompt" })).toHaveFocus();
+  });
+  expect(panel.queryByText(/save was not confirmed/)).not.toBeInTheDocument();
+  expect(writes).toBe(1);
+  expect(launches).toEqual([]);
+});
+
+test.each(["cookie", "role", "csrf", "pending"])(
+  "an ambiguous launch is bound to the initial identity and UUID (%s)",
+  async (change) => {
+    pricedEndpoints();
+    const { launches, router, lookups } = setup({
+      models: [GROQ],
+      launch: [
+        () => HttpResponse.error(),
+        () => HttpResponse.json({ error: { code: "csrf_invalid" } }, { status: 403 }),
+      ],
+    });
+    await requestEstimate();
+    await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+    await screen.findByText(/Run not confirmed yet/);
+    const retry = await screen.findByRole("button", { name: "Retry original launch" });
+    const pending = router.state.location.search;
+    let preflights = 0;
+    if (change === "pending") {
+      await act(async () => {
+        await router.navigate(PATH + "?pendingRun=" + DATASET_ID);
+      });
+      await waitFor(() => {
+        expect(lookups).toContain(DATASET_ID);
+      });
+      await act(async () => {
+        await router.navigate(PATH + pending);
+      });
+    } else {
+      server.use(
+        http.get("/api/auth/session", () => {
+          preflights++;
+          return HttpResponse.json<SessionOut>({
+            ...sessionOf(change === "cookie" ? USER_B : USER_A, "fresh"),
+            organizations: [
+              { id: ORG_ID, name: "Acme", role: change === "role" ? "admin" : "member" },
+            ],
+          });
+        }),
+      );
+      await userEvent.click(retry);
+      await waitFor(() => {
+        expect(preflights).toBeGreaterThan(0);
+      });
+      if (change === "csrf") {
+        await waitFor(() => {
+          expect(launches).toHaveLength(2);
+        });
+        expect(launches[1]).toEqual(launches[0]);
+      }
+    }
+    await settle();
+    expect(screen.queryByRole("button", { name: "Retry original launch" })).not.toBeInTheDocument();
+    expect(launches).toHaveLength(change === "csrf" ? 2 : 1);
+    if (change !== "cookie") expect(router.state.location.search).toBe(pending);
+  },
+);
+
+test("a reload of a pending URL cannot issue a write for another user's experiment", async () => {
+  const { lookups, launches } = setup({
+    models: [GROQ],
+    startPath: PATH + "?pendingRun=" + VERSION_ID,
+    lookup: (id) =>
+      HttpResponse.json({
+        ...experimentOf({
+          id,
+          name: "Another member",
+          dataset_id: DATASET_ID,
+          prompt_version_ids: [VERSION_ID],
+          models: [GROQ],
+          max_output_tokens: 128,
+        }),
+        created_by: USER_B.id,
+      }),
+  });
+  await screen.findByText(/Run not confirmed yet/);
+  expect(lookups).toEqual([VERSION_ID]);
+  expect(launches).toEqual([]);
+  expect(screen.queryByText("Retry original launch")).not.toBeInTheDocument();
+  expect(screen.queryByText("Another member")).not.toBeInTheDocument();
+});
+
+test("replay cannot borrow a new session of the same account", async () => {
+  pricedEndpoints();
+  const { address } = setup({ models: [GROQ] });
+  const tokens: (string | null)[] = [];
+  let created = 0;
+  server.use(
+    http.post(PROJECT_API + "/experiments", async ({ request }) => {
+      const token = request.headers.get("X-CSRF-Token");
+      tokens.push(token);
+      if (tokens.length === 1) return HttpResponse.error();
+      if (token !== "new-session")
+        return HttpResponse.json({ error: { code: "csrf_invalid" } }, { status: 403 });
+      created++;
+      return HttpResponse.json(experimentOf((await request.json()) as ExperimentIn));
+    }),
+  );
+  await requestEstimate();
+  await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+  await screen.findByText(/Run not confirmed yet/);
+  const marker = address();
+  server.use(
+    http.get("/api/auth/session", () =>
+      HttpResponse.json<SessionOut>({
+        ...sessionOf(USER_A, "new-session"),
+        organizations: [{ id: ORG_ID, name: "Acme", role: "member" }],
+      }),
+    ),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Retry original launch" }));
+  await waitFor(() => {
+    expect(tokens).toHaveLength(2);
+  });
+  await settle();
+  expect(created).toBe(0);
+  expect(tokens).toEqual(["tok-a", "tok-a"]);
+  expect(address()).toBe(marker);
+  expect(screen.queryByText("Retry original launch")).not.toBeInTheDocument();
+});
+
+test("a failed identity preflight can be retried with the original launch after reconnection", async () => {
+  pricedEndpoints();
+  const { launches } = setup({
+    models: [GROQ],
+    launch: [() => HttpResponse.error(), (body) => HttpResponse.json(experimentOf(body))],
+  });
+  await requestEstimate();
+  await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+  await screen.findByText(/Run not confirmed yet/);
+  const retry = () => screen.getByRole("button", { name: "Retry original launch" });
+  server.use(http.get("/api/auth/session", () => HttpResponse.error(), { once: true }));
+  await userEvent.click(retry());
+  expect(await screen.findByText(/Could not verify the session/)).toBeVisible();
+  expect(launches).toHaveLength(1);
+  await userEvent.click(retry());
+  await screen.findByRole("heading", { level: 1, name: "Tickets run" });
+  expect(launches).toHaveLength(2);
+  expect(launches[1]).toEqual(launches[0]);
+});
+
+test("opening a shared version asks before replacing a draft after an append conflict", async () => {
+  const { reads } = matrixForm();
+  server.use(
+    http.get(PROJECT_API + "/prompt-versions", () =>
+      HttpResponse.json({ items: [{ ...OLD, can_append: true }], has_more: false }),
+    ),
+    http.post(PROJECT_API + "/prompts/" + OLD.prompt_id + "/versions", () =>
+      HttpResponse.json({ error: { code: "conflict" } }, { status: 409 }),
+    ),
+  );
+  const open = () => screen.findByRole("button", { name: /Open Saved · v1/ });
+  await userEvent.click(await open());
+  const template = await screen.findByDisplayValue("Original {{question}}");
+  await userEvent.type(template, "!");
+  await userEvent.click(screen.getByRole("button", { name: "Save v3" }));
+  await screen.findByText(/A newer version exists/);
+  await userEvent.click(await open());
+  expect(await screen.findByRole("alertdialog")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  expect(template).toHaveValue("Original {{question}}!");
+  expect(reads).toEqual([OLD.id]);
+  await userEvent.click(await open());
+  await userEvent.click(screen.getByRole("button", { name: "Discard edits" }));
+  await waitFor(() => {
+    expect(template).toHaveValue("Original {{question}}");
+    expect(template).toHaveFocus();
+  });
+});
+
+test("a retired model is labeled and removable without discarding the surviving selection", async () => {
+  const { queryClient } = matrixForm();
+  const panel = await selectMatrix();
+  act(() => {
+    queryClient.setQueryData(getListModelsQueryKey(), [FAKE, GROQ]);
+  });
+  await panel.findByText(/This model is no longer available/);
+  expect(panel.getByRole("button", { name: "Get estimate" })).toBeDisabled();
+  const unavailable = panel.getByRole("checkbox", { name: /second .* unavailable/i });
+  expect(unavailable).toBeChecked();
+  await userEvent.click(unavailable);
+  expect(panel.getByRole("checkbox", { name: /groq \/ synthetic-model/ })).toBeChecked();
+  expect(panel.getByRole("button", { name: "Get estimate" })).toBeEnabled();
+  expect(panel.queryByRole("checkbox", { name: /second/ })).not.toBeInTheDocument();
+});
+
+test("leaving recovery clears a transient identity preflight warning", async () => {
+  pricedEndpoints();
+  const { launches } = setup({ models: [GROQ], launch: [() => HttpResponse.error()] });
+  await requestEstimate();
+  await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+  await screen.findByText(/Run not confirmed yet/);
+  server.use(http.get("/api/auth/session", () => HttpResponse.error(), { once: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Retry original launch" }));
+  await screen.findByText(/Could not verify the session/);
+  await userEvent.click(screen.getByRole("button", { name: /Leave recovery/ }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  await userEvent.click(dialog.getByRole("button", { name: "Leave recovery" }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Get estimate" })).toBeEnabled();
+  });
+  expect(screen.queryByText(/Could not verify the session/)).not.toBeInTheDocument();
+  expect(screen.queryByText("Retry original launch")).not.toBeInTheDocument();
+  expect(launches).toHaveLength(1);
 });

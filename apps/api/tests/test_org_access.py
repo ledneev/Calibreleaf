@@ -112,6 +112,10 @@ def test_every_route_with_a_precheck_calls_enter_checked_with_its_role() -> None
             assert role.name in called, f"{route.name}: enter_checked must re-check {role}"
     assert checked == {
         "upload_dataset",
+        "create_prompt",
+        "append_prompt_version",
+        "create_experiment",
+        "estimate_experiment",
         "create_provider_key",
         "replace_provider_key",
         "delete_provider_key",

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from benchpress_api.errors import NotFound
 from benchpress_api.repositories import experiment_history as repo
 from benchpress_api.repositories.experiment_history import HistoryRow
+from benchpress_api.repositories.experiment_views import CellStats
 from benchpress_api.services import datasets, projects
 from benchpress_api.services.experiments import TERMINAL
 from benchpress_api.tenancy import OrgContext
@@ -31,7 +32,7 @@ class HistoryCost:
     has_unavailable_cost: bool = False
 
 
-def cost_of(row: HistoryRow) -> HistoryCost:
+def cost_of(row: CellStats) -> HistoryCost:
     if row.provider == "fake":
         return HistoryCost("fake", Decimal(0))
 
@@ -66,6 +67,34 @@ def cost_of(row: HistoryRow) -> HistoryCost:
     ):
         return HistoryCost("zero", Decimal(0))
     return HistoryCost("unknown", has_unavailable_cost=True)
+
+
+def combined_cost(cells: list[CellStats]) -> HistoryCost:
+    """Use each reservation's own closure as evidence of zero or missing actuals."""
+    costs = [cost_of(row) for row in cells]
+    if len(costs) == 1:
+        return costs[0]
+    unavailable = any(c.has_unavailable_cost for c in costs)
+    measured = [c.measured_usd for c in costs if c.measured_usd is not None]
+    estimated = [c.estimated_usd for c in costs if c.estimated_usd is not None]
+    if measured or estimated:
+        state: CostState = (
+            "mixed" if measured and estimated else "measured" if measured else "estimated"
+        )
+        return HistoryCost(
+            state,
+            sum(measured + estimated, Decimal(0)),
+            sum(measured, Decimal(0)) if measured else None,
+            sum(estimated, Decimal(0)) if estimated else None,
+            unavailable,
+        )
+    if unavailable:
+        return HistoryCost("unknown", has_unavailable_cost=True)
+    if any(c.state == "pending" for c in costs):
+        return HistoryCost("pending")
+    if all(c.state == "fake" for c in costs):
+        return HistoryCost("fake", Decimal(0))
+    return HistoryCost("zero", Decimal(0))
 
 
 def author_of(row: HistoryRow, user_id: uuid.UUID) -> tuple[AuthorKind, str | None]:

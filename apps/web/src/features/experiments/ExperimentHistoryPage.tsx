@@ -412,7 +412,25 @@ function HistoryTable({
                   {item.name}
                 </Link>
                 <div className="text-caption text-muted-foreground">
-                  {item.dataset_name} · {item.provider} / {item.model}
+                  {item.dataset_name} ·{" "}
+                  {item.cell_count === 1 ? (
+                    <>
+                      {item.provider} / {item.model}
+                    </>
+                  ) : (
+                    <>
+                      {item.model_count} models × {item.version_count} versions ·{" "}
+                      {item.models
+                        .slice(0, 2)
+                        .map((m) => m.model)
+                        .join(", ")}
+                      {item.models.length > 2 && " +" + String(item.models.length - 2)}
+                    </>
+                  )}
+                  {item.unstarted_rows > 0 &&
+                    " · " + String(item.unstarted_rows) + " never started"}
+                  {item.open_reservations > 0 &&
+                    " · " + String(item.open_reservations) + " open reservations"}
                 </div>
                 <div className="mt-1 md:hidden">
                   <Badge variant={status.variant}>{status.label}</Badge>

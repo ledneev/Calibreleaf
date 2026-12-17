@@ -60,6 +60,12 @@ async def test_limits_come_from_settings_and_validators(
         "run": {
             "max_output_tokens_cap": RunSettings().max_output_tokens_cap,
             "prompt_text_max_bytes": RunSettings().prompt_text_max_bytes,
+            "max_cells_per_experiment": RunSettings().max_cells_per_experiment,
+            "max_calls_per_experiment": RunSettings().max_calls_per_experiment,
+            "row_authorization_cap": 9,
+            "rendered_prompt_max_bytes": RunSettings().rendered_prompt_max_bytes,
+            "stored_output_max_bytes": RunSettings().stored_output_max_bytes,
+            "org_storage_quota_bytes": RunSettings().org_storage_quota_bytes,
         },
     }
 

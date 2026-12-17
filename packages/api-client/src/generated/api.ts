@@ -53,6 +53,17 @@ export interface AcceptedOrganization {
   role: Role;
 }
 
+export interface CellEstimateOut {
+  /** @maxLength 100 */
+  provider: string;
+  /** @maxLength 200 */
+  model: string;
+  prompt_version_id: string;
+  max_calls: number;
+  max_tokens: number;
+  nominal_reserve_usd: string;
+}
+
 export type CellOutStatus = (typeof CellOutStatus)[keyof typeof CellOutStatus];
 
 export const CellOutStatus = {
@@ -77,7 +88,39 @@ export const CellOutErrorCode = {
   rate_limit_daily_exhausted: "rate_limit_daily_exhausted",
 } as const;
 
+export type ExperimentListCostState =
+  (typeof ExperimentListCostState)[keyof typeof ExperimentListCostState];
+
+export const ExperimentListCostState = {
+  pending: "pending",
+  unknown: "unknown",
+  zero: "zero",
+  fake: "fake",
+  measured: "measured",
+  estimated: "estimated",
+  mixed: "mixed",
+} as const;
+
+export interface ExperimentListCost {
+  state: ExperimentListCostState;
+  nominal_usd: string | null;
+  measured_usd: string | null;
+  estimated_usd: string | null;
+  has_unavailable_cost: boolean;
+}
+
 export interface CellOut {
+  prompt_name: string;
+  version: number;
+  total: number;
+  counts: Partial<
+    Record<
+      "pending" | "running" | "succeeded" | "failed" | "unknown" | "cancelled" | "not_run",
+      number
+    >
+  >;
+  unstarted_rows: number;
+  cost: ExperimentListCost;
   reserved_usd?: string | null;
   measured_usd?: string | null;
   estimated_usd?: string | null;
@@ -143,21 +186,12 @@ export interface DatasetOut {
   created_at: string;
 }
 
-export interface EstimateIn {
-  dataset_id: string;
-  prompt_version_id: string;
-  /** @maxLength 100 */
-  provider: string;
-  /** @maxLength 200 */
-  model: string;
-  /**
-   * @minimum 1
-   * @maximum 2147483647
-   */
-  max_output_tokens: number;
-}
-
 export interface EstimateOut {
+  fingerprint: string;
+  cell_count: number;
+  base_calls: number;
+  row_authorization_cap: number;
+  cells: CellEstimateOut[];
   rows: number;
   max_calls: number;
   max_tokens: number;
@@ -165,27 +199,6 @@ export interface EstimateOut {
   price_table_version: number;
   estimated_seconds: number;
   warnings: string[];
-}
-
-export interface ExperimentIn {
-  /** Chosen by the client (a random UUID), once per launch: sending the same launch again with it is safe and answers 200 with the experiment; a different launch with it is 409 conflict. */
-  id: string;
-  /**
-   * @minLength 1
-   * @maxLength 200
-   */
-  name: string;
-  dataset_id: string;
-  prompt_version_id: string;
-  /** @maxLength 100 */
-  provider: string;
-  /** @maxLength 200 */
-  model: string;
-  /**
-   * @minimum 1
-   * @maximum 2147483647
-   */
-  max_output_tokens: number;
 }
 
 export type ExperimentListAuthorKind =
@@ -203,27 +216,6 @@ export interface ExperimentListAuthor {
   label: string | null;
 }
 
-export type ExperimentListCostState =
-  (typeof ExperimentListCostState)[keyof typeof ExperimentListCostState];
-
-export const ExperimentListCostState = {
-  pending: "pending",
-  unknown: "unknown",
-  zero: "zero",
-  fake: "fake",
-  measured: "measured",
-  estimated: "estimated",
-  mixed: "mixed",
-} as const;
-
-export interface ExperimentListCost {
-  state: ExperimentListCostState;
-  nominal_usd: string | null;
-  measured_usd: string | null;
-  estimated_usd: string | null;
-  has_unavailable_cost: boolean;
-}
-
 export type ExperimentListItemStatus =
   (typeof ExperimentListItemStatus)[keyof typeof ExperimentListItemStatus];
 
@@ -238,6 +230,13 @@ export const ExperimentListItemStatus = {
   failed: "failed",
 } as const;
 
+export interface ModelKey {
+  /** @maxLength 100 */
+  provider: string;
+  /** @maxLength 200 */
+  model: string;
+}
+
 export interface ExperimentListItem {
   id: string;
   name: string;
@@ -246,8 +245,15 @@ export interface ExperimentListItem {
   dataset_id: string;
   dataset_name: string;
   author: ExperimentListAuthor;
-  provider: string;
-  model: string;
+  provider: string | null;
+  model: string | null;
+  models: ModelKey[];
+  dataset_rows: number;
+  model_count: number;
+  version_count: number;
+  cell_count: number;
+  unstarted_rows: number;
+  open_reservations: number;
   resolved_rows: number;
   total_rows: number;
   cost: ExperimentListCost;
@@ -281,16 +287,28 @@ export interface ExperimentOut {
   created_by: string | null;
   created_at: string;
   finished_at: string | null;
-  cell: CellOut;
-  /** Rows the run will have: the dataset's row count. */
+  /** Legacy projection for a one-cell run. */
+  cell: CellOut | null;
+  cells: CellOut[];
+  dataset_rows: number;
+  cell_count: number;
+  /** Planned result positions across all cells. */
   total: number;
-  /** Rows by status; rows appear when a worker starts the run. */
   counts: Partial<
     Record<
       "pending" | "running" | "succeeded" | "failed" | "unknown" | "cancelled" | "not_run",
       number
     >
   >;
+  resolved_rows: number;
+  /** Positions cancelled before row initialization. */
+  unstarted_rows: number;
+  cost: ExperimentListCost;
+  reserved_usd: string | null;
+  released_usd: string | null;
+  overrun_usd: string | null;
+  open_reserved_usd: string | null;
+  open_reservations: number;
 }
 
 export type ValidationErrorCtx = { [key: string]: unknown };
@@ -368,6 +386,12 @@ export interface NameLimits {
 }
 
 export interface RunLimits {
+  max_cells_per_experiment: number;
+  max_calls_per_experiment: number;
+  row_authorization_cap: number;
+  rendered_prompt_max_bytes: number;
+  stored_output_max_bytes: number;
+  org_storage_quota_bytes: number;
   /** Highest max_output_tokens of an experiment; a model's own limit (GET /api/models) can be lower. */
   max_output_tokens_cap: number;
   /** Maximum size of a prompt's system text and of its user template, each, in UTF-8 bytes as sent (not normalized, not trimmed). */
@@ -484,18 +508,6 @@ export interface ProjectPatch {
   description?: string | null;
 }
 
-export interface PromptIn {
-  /**
-   * @minLength 1
-   * @maxLength 200
-   */
-  name: string;
-  /** The system message, not a template. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits). */
-  system?: string;
-  /** The user message. `{{column}}` (a name of letters, digits and _, at most 64, not starting with a digit, no spaces inside the braces) is replaced by the item's value of that column, once; everything else is text. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits). */
-  user_template: string;
-}
-
 export interface PromptVersionOut {
   id: string;
   version: number;
@@ -513,6 +525,22 @@ export interface PromptOut {
   created_by: string | null;
   created_at: string;
   version: PromptVersionOut;
+}
+
+export interface VersionMetadata {
+  id: string;
+  prompt_id: string;
+  name: string;
+  version: number;
+  latest_version: number;
+  variables: string[];
+  created_at: string;
+  can_append: boolean;
+}
+
+export interface PromptVersionPage {
+  items: VersionMetadata[];
+  has_more: boolean;
 }
 
 export type ProviderKeyManagerViewStatus =
@@ -622,6 +650,7 @@ export interface ResultOut {
 
 export interface ResultsPage {
   experiment: ExperimentOut;
+  selected_cell_id: string;
   offset: number;
   items: ResultOut[];
 }
@@ -696,6 +725,43 @@ export type ListDatasetItemsParams = {
   limit?: number;
 };
 
+export type ListPromptVersionsParams = {
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type CreatePromptBody = {
+  /** The system message, not a template. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits). */
+  system?: string;
+  /** The user message. `{{column}}` (a name of letters, digits and _, at most 64, not starting with a digit, no spaces inside the braces) is replaced by the item's value of that column, once; everything else is text. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits). */
+  user_template: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+};
+
+export type AppendPromptVersionBody = {
+  /** The system message, not a template. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits). */
+  system?: string;
+  /** The user message. `{{column}}` (a name of letters, digits and _, at most 64, not starting with a digit, no spaces inside the braces) is replaced by the item's value of that column, once; everything else is text. Sent to the model as is: not trimmed or normalized. At most `run.prompt_text_max_bytes` UTF-8 bytes (GET /api/limits). */
+  user_template: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483646
+   */
+  expected_version: number;
+};
+
 export type CreateProviderKeyBody = {
   /**
    * @minLength 5
@@ -756,7 +822,61 @@ export const ListProjectExperimentsStatus = {
   failed: "failed",
 } as const;
 
+export type CreateExperimentBody =
+  | {
+      /** @maxLength 100 */
+      provider: string;
+      /** @maxLength 200 */
+      model: string;
+      dataset_id: string;
+      prompt_version_id: string;
+      /**
+       * @minimum 1
+       * @maximum 2147483647
+       */
+      max_output_tokens: number;
+      id: string;
+      /**
+       * @minLength 1
+       * @maxLength 200
+       */
+      name: string;
+    }
+  | {
+      dataset_id: string;
+      /**
+       * @minItems 1
+       * @maxItems 12
+       */
+      models: {
+        /** @maxLength 100 */
+        provider: string;
+        /** @maxLength 200 */
+        model: string;
+      }[];
+      /**
+       * @minItems 1
+       * @maxItems 12
+       */
+      prompt_version_ids: string[];
+      /**
+       * @minimum 1
+       * @maximum 2147483647
+       */
+      max_output_tokens: number;
+      /** Client UUID. A matching replay returns 200, a change 409. */
+      id: string;
+      /**
+       * @minLength 1
+       * @maxLength 200
+       */
+      name: string;
+      /** Required for priced models. Use the reviewed estimate for this selection. */
+      estimate_fingerprint?: string | null;
+    };
+
 export type ListExperimentResultsParams = {
+  cell_id?: string | null;
   /**
    * @minimum 0
    * @maximum 2147483647
@@ -768,6 +888,46 @@ export type ListExperimentResultsParams = {
    */
   limit?: number;
 };
+
+export type EstimateExperimentBody =
+  | {
+      /** @maxLength 100 */
+      provider: string;
+      /** @maxLength 200 */
+      model: string;
+      dataset_id: string;
+      prompt_version_id: string;
+      /**
+       * @minimum 1
+       * @maximum 2147483647
+       */
+      max_output_tokens: number;
+      id?: string | null;
+      name?: string | null;
+    }
+  | {
+      dataset_id: string;
+      /**
+       * @minItems 1
+       * @maxItems 12
+       */
+      models: {
+        /** @maxLength 100 */
+        provider: string;
+        /** @maxLength 200 */
+        model: string;
+      }[];
+      /**
+       * @minItems 1
+       * @maxItems 12
+       */
+      prompt_version_ids: string[];
+      /**
+       * @minimum 1
+       * @maximum 2147483647
+       */
+      max_output_tokens: number;
+    };
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
@@ -4412,18 +4572,330 @@ export function useListDatasetItems<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+export const getListPromptVersionsUrl = (
+  orgId: string,
+  projectId: string,
+  params?: ListPromptVersionsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/prompt-versions?${stringifiedParams}`
+    : `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/prompt-versions`;
+};
+
+/**
+ * Project versions in descending creation order. Message text requires an explicit read.
+ * @summary List Prompt Versions
+ */
+export const listPromptVersions = async (
+  orgId: string,
+  projectId: string,
+  params?: ListPromptVersionsParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<PromptVersionPage> => {
+  return apiFetch<PromptVersionPage>(getListPromptVersionsUrl(orgId, projectId, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListPromptVersionsQueryKey = (
+  orgId: string,
+  projectId: string,
+  params?: ListPromptVersionsParams,
+) => {
+  return [
+    `/api/orgs/${orgId}/projects/${projectId}/prompt-versions`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getListPromptVersionsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listPromptVersions>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  params?: ListPromptVersionsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listPromptVersions>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListPromptVersionsQueryKey(orgId, projectId, params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listPromptVersions>>> = ({ signal }) =>
+    listPromptVersions(orgId, projectId, params, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: orgId !== null && orgId !== undefined && projectId !== null && projectId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listPromptVersions>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type ListPromptVersionsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listPromptVersions>>
+>;
+export type ListPromptVersionsQueryError = HTTPValidationError;
+
+export function useListPromptVersions<
+  TData = Awaited<ReturnType<typeof listPromptVersions>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  params: undefined | ListPromptVersionsParams,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listPromptVersions>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPromptVersions>>,
+          TError,
+          Awaited<ReturnType<typeof listPromptVersions>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListPromptVersions<
+  TData = Awaited<ReturnType<typeof listPromptVersions>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  params?: ListPromptVersionsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listPromptVersions>>, TError, TData>
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPromptVersions>>,
+          TError,
+          Awaited<ReturnType<typeof listPromptVersions>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useListPromptVersions<
+  TData = Awaited<ReturnType<typeof listPromptVersions>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  params?: ListPromptVersionsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listPromptVersions>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary List Prompt Versions
+ */
+
+export function useListPromptVersions<
+  TData = Awaited<ReturnType<typeof listPromptVersions>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  params?: ListPromptVersionsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listPromptVersions>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListPromptVersionsQueryOptions(orgId, projectId, params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getGetPromptVersionUrl = (orgId: string, projectId: string, versionId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/prompt-versions/${encodeURIComponent(String(versionId))}`;
+};
+
+/**
+ * @summary Get Prompt Version
+ */
+export const getPromptVersion = async (
+  orgId: string,
+  projectId: string,
+  versionId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<PromptOut> => {
+  return apiFetch<PromptOut>(getGetPromptVersionUrl(orgId, projectId, versionId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetPromptVersionQueryKey = (
+  orgId: string,
+  projectId: string,
+  versionId: string,
+) => {
+  return [`/api/orgs/${orgId}/projects/${projectId}/prompt-versions/${versionId}`] as const;
+};
+
+export const getGetPromptVersionQueryOptions = <
+  TData = Awaited<ReturnType<typeof getPromptVersion>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  versionId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getPromptVersion>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getGetPromptVersionQueryKey(orgId, projectId, versionId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getPromptVersion>>> = ({ signal }) =>
+    getPromptVersion(orgId, projectId, versionId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled:
+      orgId !== null &&
+      orgId !== undefined &&
+      projectId !== null &&
+      projectId !== undefined &&
+      versionId !== null &&
+      versionId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getPromptVersion>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetPromptVersionQueryResult = NonNullable<Awaited<ReturnType<typeof getPromptVersion>>>;
+export type GetPromptVersionQueryError = HTTPValidationError;
+
+export function useGetPromptVersion<
+  TData = Awaited<ReturnType<typeof getPromptVersion>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  versionId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getPromptVersion>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPromptVersion>>,
+          TError,
+          Awaited<ReturnType<typeof getPromptVersion>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetPromptVersion<
+  TData = Awaited<ReturnType<typeof getPromptVersion>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  versionId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getPromptVersion>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPromptVersion>>,
+          TError,
+          Awaited<ReturnType<typeof getPromptVersion>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetPromptVersion<
+  TData = Awaited<ReturnType<typeof getPromptVersion>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  versionId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getPromptVersion>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * @summary Get Prompt Version
+ */
+
+export function useGetPromptVersion<
+  TData = Awaited<ReturnType<typeof getPromptVersion>>,
+  TError = HTTPValidationError,
+>(
+  orgId: string,
+  projectId: string,
+  versionId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getPromptVersion>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetPromptVersionQueryOptions(orgId, projectId, versionId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getCreatePromptUrl = (orgId: string, projectId: string) => {
   return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/prompts`;
 };
 
 /**
- * A prompt with its first version. Members create.
+ * Save a new prompt with immutable version one.
  * @summary Create Prompt
  */
 export const createPrompt = async (
   orgId: string,
   projectId: string,
-  promptIn: PromptIn,
+  createPromptBody: CreatePromptBody,
   options?: Parameters<typeof apiFetch>[1],
 ): Promise<PromptOut> => {
   const getHeaders = (
@@ -4449,7 +4921,7 @@ export const createPrompt = async (
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
-    body: JSON.stringify(promptIn),
+    body: JSON.stringify(createPromptBody),
   });
 };
 
@@ -4492,9 +4964,13 @@ export const getCreatePromptMutationOptions = <
 };
 
 export type CreatePromptMutationResult = NonNullable<Awaited<ReturnType<typeof createPrompt>>>;
-export type CreatePromptMutationBody = PromptIn;
+export type CreatePromptMutationBody = CreatePromptBody;
 export type CreatePromptMutationError = HTTPValidationError;
-export type CreatePromptMutationVariables = { orgId: string; projectId: string; data: PromptIn };
+export type CreatePromptMutationVariables = {
+  orgId: string;
+  projectId: string;
+  data: CreatePromptBody;
+};
 
 /**
  * @summary Create Prompt
@@ -4517,6 +4993,121 @@ export const useCreatePrompt = <TError = HTTPValidationError, TContext = unknown
   TContext
 > => {
   return useMutation(getCreatePromptMutationOptions(options), queryClient);
+};
+
+export const getAppendPromptVersionUrl = (orgId: string, projectId: string, promptId: string) => {
+  return `/api/orgs/${encodeURIComponent(String(orgId))}/projects/${encodeURIComponent(String(projectId))}/prompts/${encodeURIComponent(String(promptId))}/versions`;
+};
+
+/**
+ * Append as the prompt author or an admin. A stale latest version returns 409.
+ * @summary Append Prompt Version
+ */
+export const appendPromptVersion = async (
+  orgId: string,
+  projectId: string,
+  promptId: string,
+  appendPromptVersionBody: AppendPromptVersionBody,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<PromptOut> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<PromptOut>(getAppendPromptVersionUrl(orgId, projectId, promptId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(appendPromptVersionBody),
+  });
+};
+
+export const getAppendPromptVersionMutationKey = () => ["appendPromptVersion"] as const;
+
+export const getAppendPromptVersionMutationOptions = <
+  TError = HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof appendPromptVersion>>,
+    TError,
+    AppendPromptVersionMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof appendPromptVersion>>,
+  TError,
+  AppendPromptVersionMutationVariables,
+  TContext
+> => {
+  const mutationKey = getAppendPromptVersionMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof appendPromptVersion>>,
+    AppendPromptVersionMutationVariables
+  > = (props) => {
+    const { orgId, projectId, promptId, data } = props ?? {};
+
+    return appendPromptVersion(orgId, projectId, promptId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type AppendPromptVersionMutationResult = NonNullable<
+  Awaited<ReturnType<typeof appendPromptVersion>>
+>;
+export type AppendPromptVersionMutationBody = AppendPromptVersionBody;
+export type AppendPromptVersionMutationError = HTTPValidationError;
+export type AppendPromptVersionMutationVariables = {
+  orgId: string;
+  projectId: string;
+  promptId: string;
+  data: AppendPromptVersionBody;
+};
+
+/**
+ * @summary Append Prompt Version
+ */
+export const useAppendPromptVersion = <TError = HTTPValidationError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof appendPromptVersion>>,
+      TError,
+      AppendPromptVersionMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof appendPromptVersion>>,
+  TError,
+  AppendPromptVersionMutationVariables,
+  TContext
+> => {
+  return useMutation(getAppendPromptVersionMutationOptions(options), queryClient);
 };
 
 export const getListProviderKeysUrl = (orgId: string) => {
@@ -5177,13 +5768,13 @@ export const getCreateExperimentUrl = (orgId: string, projectId: string) => {
 };
 
 /**
- * Create an experiment with one cell and queue it. Members launch.
+ * Atomically queue the Cartesian product. Members launch.
  * @summary Create Experiment
  */
 export const createExperiment = async (
   orgId: string,
   projectId: string,
-  experimentIn: ExperimentIn,
+  createExperimentBody: CreateExperimentBody,
   options?: Parameters<typeof apiFetch>[1],
 ): Promise<ExperimentOut> => {
   const getHeaders = (
@@ -5209,7 +5800,7 @@ export const createExperiment = async (
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
-    body: JSON.stringify(experimentIn),
+    body: JSON.stringify(createExperimentBody),
   });
 };
 
@@ -5254,12 +5845,12 @@ export const getCreateExperimentMutationOptions = <
 export type CreateExperimentMutationResult = NonNullable<
   Awaited<ReturnType<typeof createExperiment>>
 >;
-export type CreateExperimentMutationBody = ExperimentIn;
+export type CreateExperimentMutationBody = CreateExperimentBody;
 export type CreateExperimentMutationError = HTTPValidationError;
 export type CreateExperimentMutationVariables = {
   orgId: string;
   projectId: string;
-  data: ExperimentIn;
+  data: CreateExperimentBody;
 };
 
 /**
@@ -5773,7 +6364,7 @@ export const getEstimateExperimentUrl = (orgId: string, projectId: string) => {
 export const estimateExperiment = async (
   orgId: string,
   projectId: string,
-  estimateIn: EstimateIn,
+  estimateExperimentBody: EstimateExperimentBody,
   options?: Parameters<typeof apiFetch>[1],
 ): Promise<EstimateOut> => {
   const getHeaders = (
@@ -5799,7 +6390,7 @@ export const estimateExperiment = async (
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
-    body: JSON.stringify(estimateIn),
+    body: JSON.stringify(estimateExperimentBody),
   });
 };
 
@@ -5844,12 +6435,12 @@ export const getEstimateExperimentMutationOptions = <
 export type EstimateExperimentMutationResult = NonNullable<
   Awaited<ReturnType<typeof estimateExperiment>>
 >;
-export type EstimateExperimentMutationBody = EstimateIn;
+export type EstimateExperimentMutationBody = EstimateExperimentBody;
 export type EstimateExperimentMutationError = HTTPValidationError;
 export type EstimateExperimentMutationVariables = {
   orgId: string;
   projectId: string;
-  data: EstimateIn;
+  data: EstimateExperimentBody;
 };
 
 /**

@@ -1,4 +1,5 @@
 import {
+  type CellOut,
   CellOutErrorCode,
   ExperimentOutStatus,
   ResultOutErrorCode,
@@ -69,21 +70,25 @@ export const RESULT_ERROR: Record<NonNullable<ResultOutErrorCode>, string> = {
     "The provider refused this request, probably because it is too large.",
 };
 
-/** Why a whole run stopped (ADR-0008 sections 5 and 6). */
+/** Why a configuration stopped (ADR-0008 sections 5 and 6). */
 export const CELL_ERROR: Record<NonNullable<CellOutErrorCode>, string> = {
   budget_exhausted: "The result exceeded the reserved estimate.",
-  cap_exhausted: "The run reached its authorization limit.",
+  cap_exhausted: "Authorization or token limit reached. Remaining rows were not run.",
   provider_key_unavailable: "The provider key is unavailable.",
   rate_limit_daily_exhausted: "The provider reported a daily limit.",
   [CellOutErrorCode.job_attempts_exhausted]:
-    "The run was interrupted too many times and was stopped. Rows still open were not run.",
+    "This configuration was interrupted too many times. Rows still open were not run.",
   [CellOutErrorCode.model_unavailable]: "The model is not available. Rows still open were not run.",
   [CellOutErrorCode.provider_limit_wait_too_long]:
     "The provider asked to wait longer than allowed, possibly its daily limit. Rows still open were not run.",
   [CellOutErrorCode.request_refused_by_provider]:
-    "The provider refused several rows in a row, so the run was stopped. Rows still open were not run.",
+    "The provider refused several rows in a row, so this configuration stopped. Rows still open were not run.",
 };
 
 /** Explains an unknown row without a code: the request may have reached the provider. */
 export const UNKNOWN_ROW =
   "The outcome is unknown: the request may have been processed. It is not retried on its own.";
+
+export function cellLabel(cell: CellOut) {
+  return cell.model + " · " + cell.prompt_name + " v" + String(cell.version);
+}

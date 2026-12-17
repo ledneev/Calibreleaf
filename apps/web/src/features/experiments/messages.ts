@@ -9,13 +9,14 @@ export const RUN_MESSAGES = {
   columns_missing: (names: string[]) =>
     `Not columns of this dataset: ${names.map((n) => `{{${n}}}`).join(", ")}.`,
   no_models: "No models available. Running prompts is not set up on this server yet.",
+  session_unavailable:
+    "Could not verify the session. Check your connection and retry the original launch.",
   unreached: "Could not reach the server. Check your connection and press Run again.",
   checking: "No answer yet. Checking whether the run started…",
   not_created: "The run was not started. Press Run to try again.",
   unconfirmed:
     "We could not confirm whether the run started. Press Run again: if it started, you will be taken to it.",
-  conflict:
-    "A run with these details already exists with other settings. Change a field and try again.",
+  conflict: "The estimate or run details changed. Review a new estimate before launching.",
 } as const;
 
 export const EXPERIMENT_MESSAGES = {

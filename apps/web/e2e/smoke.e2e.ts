@@ -332,7 +332,7 @@ test("stage 1: invitation, project and dataset; nothing scrolls sideways on a ph
             id: crypto.randomUUID(),
             name: `History queued ${String(i).padStart(2, "0")}`,
             dataset_id: completedRun.dataset_id,
-            prompt_version_id: completedRun.cell.prompt_version_id,
+            prompt_version_id: completedRun.cell?.prompt_version_id,
             provider: "fake",
             model: "fake",
             max_output_tokens: 32,

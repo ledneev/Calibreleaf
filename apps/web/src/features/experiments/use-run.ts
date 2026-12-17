@@ -2,10 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   createExperiment,
-  createPrompt,
+  getSession,
+  getSessionGeneration,
+  type CreateExperimentBody,
+  type ModelKey,
   estimateExperiment,
   type EstimateOut,
-  type ExperimentIn,
   getExperiment,
   getGetBudgetQueryKey,
   getGetOrganizationQueryKey,
@@ -13,7 +15,7 @@ import {
   getListModelsQueryKey,
   useGetExperiment,
 } from "api-client";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { isCanonicalUuid } from "@/shared/lib/uuid";
@@ -22,16 +24,17 @@ import { useOrgRequest } from "@/shared/org/use-org-request";
 
 export const REQUEST_TIMEOUT_MS = 15_000;
 
-export type RunInput = {
+type Launch = Extract<CreateExperimentBody, { models: ModelKey[] }>;
+type RunInput = {
   name: string;
-  system: string;
-  userTemplate: string;
-  provider: string;
-  model: string;
+  models: ModelKey[];
+  versions: () => Promise<string[] | null>;
   maxOutputTokens: number;
 };
+type BoundLaunch = { body: Launch; csrfScope: object; current: () => boolean };
 
-type RunCheck = "unreached" | "checking" | "not_created" | "unconfirmed" | null;
+type RunCheck =
+  "session_unavailable" | "unreached" | "checking" | "not_created" | "unconfirmed" | null;
 const PENDING = "pendingRun";
 
 export function noAnswer(error: unknown): boolean {
@@ -42,14 +45,14 @@ export function noAnswer(error: unknown): boolean {
   );
 }
 
-function uncertain(error: unknown): boolean {
+export function uncertain(error: unknown): boolean {
   return (
     noAnswer(error) ||
     (error instanceof ApiError && (error.status >= 500 || error.code === "invalid_response"))
   );
 }
 
-export function useRun(projectId: string, datasetId: string) {
+export function useRun(projectId: string, datasetId: string, catalog: string) {
   const org = useOrg();
   const me = useSessionData()?.user.id;
   const request = useOrgRequest();
@@ -62,16 +65,19 @@ export function useRun(projectId: string, datasetId: string) {
   const [busy, setBusy] = useState(false);
   const [check, setCheck] = useState<RunCheck>(null);
   const [error, setError] = useState<unknown>(null);
-  const [quote, setQuote] = useState<{
-    body: ExperimentIn;
-    estimate: EstimateOut;
-    snapshot: string;
-  } | null>(null);
-  const [replay, setReplay] = useState<ExperimentIn | null>(null);
+  const [quote, setQuote] = useState<
+    (BoundLaunch & { estimate: EstimateOut; catalog: string }) | null
+  >(null);
+  const [replay, setReplay] = useState<BoundLaunch | null>(null);
   const inFlight = useRef(false);
   const fakeId = useRef<string | null>(null);
-  // Only the active form and request see prompt text. A reload retains only the run UUID.
-  const prompt = useRef<{ key: string; version: string } | null>(null);
+  const currentPending = useRef(pendingId);
+  useLayoutEffect(() => {
+    currentPending.current = pendingId;
+  }, [pendingId]);
+  if (quote && (quote.catalog !== catalog || pendingId !== null)) setQuote(null);
+  if (replay && pendingId !== replay.body.id) setReplay(null);
+
   const recovered = useGetExperiment(org.id, pendingId ?? "", {
     query: { enabled: pendingId !== null && !busy, retry: false },
   });
@@ -100,85 +106,98 @@ export function useRun(projectId: string, datasetId: string) {
     );
   };
 
-  const bodyFor = async (input: RunInput, id: string, signal: AbortSignal) => {
-    const key = JSON.stringify([input.name, input.system, input.userTemplate]);
-    if (prompt.current?.key !== key) {
-      const created = await createPrompt(
-        org.id,
-        projectId,
-        {
-          name: input.name,
-          system: input.system,
-          user_template: input.userTemplate,
-        },
-        { signal, ...(input.provider === "fake" ? {} : { retryCsrf: false as const }) },
-      );
-      signal.throwIfAborted();
-      prompt.current = { key, version: created.version.id };
-    }
-    return {
-      id,
-      name: input.name,
-      dataset_id: datasetId,
-      prompt_version_id: prompt.current.version,
-      provider: input.provider,
-      model: input.model,
-      max_output_tokens: input.maxOutputTokens,
-    };
-  };
-
-  const act = async (kind: "estimate" | "launch" | "fake", input: RunInput | ExperimentIn) => {
+  const act = async (
+    kind: "estimate" | "launch" | "fake" | "retry",
+    input: RunInput | BoundLaunch,
+  ) => {
     if (inFlight.current) return;
     const scope = request();
-    if (!scope.current()) return;
+    const generation = getSessionGeneration();
+    const current = () => scope.current() && generation === getSessionGeneration();
+    if (!current() || ("body" in input && !input.current())) return;
+    const stillEditing = () => current() && currentPending.current === null;
     const signal = () => AbortSignal.any([scope.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
     inFlight.current = true;
     setBusy(true);
     setCheck(null);
     setError(null);
-    if (kind === "estimate") setQuote(null);
-    let submitted: ExperimentIn | null = null;
-    const retry = kind === "launch" && pendingId !== null;
+    setQuote(null);
+    const csrfScope = "body" in input ? input.csrfScope : {};
+    const retry = kind === "retry";
+    let submitted: Launch | null = null;
     try {
-      const body =
-        "prompt_version_id" in input
-          ? input
-          : await bodyFor(
-              input,
-              kind === "fake" ? (fakeId.current ??= crypto.randomUUID()) : crypto.randomUUID(),
-              signal(),
-            );
-      if (!scope.current()) return;
-      if (kind === "estimate") {
-        const { dataset_id, prompt_version_id, provider, model, max_output_tokens } = body;
-        const estimate = await estimateExperiment(
-          org.id,
-          projectId,
-          {
-            dataset_id,
-            prompt_version_id,
-            provider,
-            model,
-            max_output_tokens,
-          },
-          { signal: signal(), retryCsrf: false },
-        );
-        if (scope.current()) setQuote({ body, estimate, snapshot: JSON.stringify(input) });
-        return;
+      let body: Launch;
+      if ("body" in input) {
+        body = input.body;
+        if (retry) {
+          // An ambiguous POST can only be repeated by its original tab and identity.
+          setReplay(null);
+          if (currentPending.current !== body.id) return;
+          const session = await getSession({ signal: signal() }).catch((failure: unknown) => {
+            if (uncertain(failure) && input.current() && currentPending.current === body.id) {
+              setReplay(input);
+              setCheck("session_unavailable");
+              return null;
+            }
+            throw failure;
+          });
+          if (!session) return;
+          if (
+            !current() ||
+            !input.current() ||
+            currentPending.current !== body.id ||
+            session.user.id !== me ||
+            !session.organizations.some((o) => o.id === org.id && o.role === org.role)
+          ) {
+            if (current())
+              void cache.invalidateQueries({ queryKey: getGetOrganizationQueryKey(org.id) });
+            return;
+          }
+        }
+      } else {
+        const ids = await input.versions();
+        if (!ids || !current() || currentPending.current !== null) return;
+        const selection = {
+          dataset_id: datasetId,
+          models: input.models,
+          prompt_version_ids: ids,
+          max_output_tokens: input.maxOutputTokens,
+        };
+        body = {
+          ...selection,
+          name: input.name,
+          id: kind === "fake" ? (fakeId.current ??= crypto.randomUUID()) : crypto.randomUUID(),
+        };
+        if (kind === "estimate") {
+          const estimate = await estimateExperiment(org.id, projectId, selection, {
+            signal: signal(),
+            retryCsrf: false,
+            csrfScope,
+          });
+          if (stillEditing())
+            setQuote({
+              body: { ...body, estimate_fingerprint: estimate.fingerprint },
+              estimate,
+              csrfScope,
+              catalog,
+              current,
+            });
+          return;
+        }
       }
-      if (kind === "launch" && !retry) {
+      if (kind === "launch") {
         await replacePending(body.id);
-        if (!scope.current()) return;
+        if (!current()) return;
       }
       submitted = body;
       const run = await createExperiment(org.id, projectId, body, {
         signal: signal(),
-        ...(kind === "launch" ? { retryCsrf: false as const } : {}),
+        retryCsrf: false,
+        csrfScope,
       });
       if (!scope.current()) return;
-      if (kind === "launch")
-        void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
-      void navigate("/orgs/" + org.id + "/experiments/" + run.id, { replace: kind === "launch" });
+      if (kind !== "fake") void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
+      void navigate("/orgs/" + org.id + "/experiments/" + run.id, { replace: kind !== "fake" });
     } catch (failure) {
       if (!scope.current()) return;
       if (kind === "fake" && uncertain(failure)) {
@@ -189,7 +208,15 @@ export function useRun(projectId: string, datasetId: string) {
         setCheck("checking");
         try {
           const run = await getExperiment(org.id, submitted.id, { signal: signal() });
-          if (scope.current()) void navigate("/orgs/" + org.id + "/experiments/" + run.id);
+          if (
+            scope.current() &&
+            run.id === submitted.id &&
+            run.created_by === me &&
+            run.dataset_id === datasetId &&
+            run.project_id === projectId
+          )
+            void navigate("/orgs/" + org.id + "/experiments/" + run.id);
+          else if (scope.current()) setCheck("unconfirmed");
         } catch (reason) {
           if (scope.current())
             setCheck(
@@ -198,9 +225,9 @@ export function useRun(projectId: string, datasetId: string) {
         }
         return;
       }
-      if (kind === "launch" && submitted !== null) {
-        if (uncertain(failure) || retry) setReplay(submitted);
-        else void replacePending(null);
+      if ((kind === "launch" || retry) && submitted !== null) {
+        if (uncertain(failure)) setReplay({ body: submitted, csrfScope, current });
+        else if (!retry) void replacePending(null);
         void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
         void cache.invalidateQueries({ queryKey: getListProviderKeysQueryKey(org.id) });
       }
@@ -226,20 +253,19 @@ export function useRun(projectId: string, datasetId: string) {
     pendingId,
     recovered,
     recoveredId,
-    canReplay: replay !== null && replay.id === pendingId,
+    canReplay: replay !== null && replay.body.id === pendingId,
     checkAgain: () => void recovered.refetch(),
     retry: () => {
-      if (replay !== null && replay.id === pendingId) void act("launch", replay);
+      if (replay !== null && replay.body.id === pendingId) void act("retry", replay);
     },
     dismiss: () => {
+      setCheck(null);
       setReplay(null);
       setQuote(null);
       setError(null);
       void replacePending(null);
     },
-    retireEstimate: () => {
-      setQuote(null);
-    },
+
     changed: () => {
       fakeId.current = null;
       setCheck(null);
@@ -248,7 +274,7 @@ export function useRun(projectId: string, datasetId: string) {
     },
     estimate: (input: RunInput) => void act("estimate", input),
     launch: () => {
-      if (quote !== null && pendingId === null) void act("launch", quote.body);
+      if (quote !== null && pendingId === null) void act("launch", quote);
     },
     fake: (input: RunInput) => void act("fake", input),
   };

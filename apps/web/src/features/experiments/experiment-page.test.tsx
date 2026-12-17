@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
+  CellOut,
   ExperimentOut,
   MyOrganization,
   ResultOut,
@@ -23,29 +24,62 @@ const EXPERIMENT_ID = "00000000-0000-4000-8000-0000000000e1";
 const OTHER_USER = "00000000-0000-4000-8000-0000000000c9";
 const PATH = `/orgs/${ORG_ID}/experiments/${EXPERIMENT_ID}`;
 
-const experiment = (overrides: Partial<ExperimentOut> = {}): ExperimentOut => ({
-  id: EXPERIMENT_ID,
-  project_id: PROJECT_ID,
-  dataset_id: DATASET_ID,
-  name: "Tickets run",
-  status: "queued",
-  created_by: USER_A.id,
-  created_at: "2026-11-25T00:00:00Z",
-  finished_at: null,
-  cell: {
+const experiment = (overrides: Partial<ExperimentOut> = {}): ExperimentOut & { cell: CellOut } => {
+  const counts = overrides.counts ?? {};
+  const cost = {
+    state: "fake" as const,
+    nominal_usd: "0",
+    measured_usd: null,
+    estimated_usd: null,
+    has_unavailable_cost: false,
+  };
+  const cell: CellOut = {
     id: "00000000-0000-4000-8000-0000000000c1",
     prompt_version_id: "00000000-0000-4000-8000-0000000000f1",
+    prompt_name: "Prompt",
+    version: 1,
     provider: "fake",
     model: "fake",
     max_output_tokens: 256,
-    status: "queued",
+    status: overrides.status === "cancelled" ? "cancelled" : "queued",
     error_code: null,
     finished_at: null,
-  },
-  total: 3,
-  counts: {},
-  ...overrides,
-});
+    total: 3,
+    unstarted_rows: 0,
+    cost,
+    ...overrides.cell,
+    counts,
+  };
+  return {
+    id: EXPERIMENT_ID,
+    project_id: PROJECT_ID,
+    dataset_id: DATASET_ID,
+    name: "Tickets run",
+    status: "queued",
+    created_by: USER_A.id,
+    created_at: "2026-11-25T00:00:00Z",
+    finished_at: null,
+    total: 3,
+    dataset_rows: 3,
+    cell_count: 1,
+    unstarted_rows: 0,
+    resolved_rows:
+      (counts.succeeded ?? 0) +
+      (counts.failed ?? 0) +
+      (counts.unknown ?? 0) +
+      (counts.cancelled ?? 0),
+    cost,
+    reserved_usd: null,
+    released_usd: null,
+    overrun_usd: null,
+    open_reserved_usd: null,
+    open_reservations: 0,
+    ...overrides,
+    counts,
+    cell,
+    cells: [cell],
+  };
+};
 
 const row = (overrides: Partial<ResultOut> & Pick<ResultOut, "item_idx">): ResultOut => ({
   status: "pending",
@@ -64,6 +98,7 @@ const row = (overrides: Partial<ResultOut> & Pick<ResultOut, "item_idx">): Resul
 
 const page = (meta: ExperimentOut, items: ResultOut[] = []): ResultsPage => ({
   experiment: meta,
+  selected_cell_id: meta.cells[0]?.id ?? "",
   offset: 0,
   items,
 });
@@ -145,12 +180,12 @@ describe("the run page", () => {
     const rows = await screen.findByRole("table", { name: "Rows" });
     expect(within(rows).getByText("echo: q0")).toBeVisible();
     expect(within(rows).getAllByText("Pending")).toHaveLength(2);
-    expect(screen.getByText("1 of 3 rows finished")).toBeVisible();
+    expect(screen.getByText("1 of 3 rows resolved")).toBeVisible();
 
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await screen.findByText("Completed");
     expect(within(rows).getAllByText("Succeeded")).toHaveLength(3);
-    expect(screen.getByText("3 of 3 rows finished")).toBeVisible();
+    expect(screen.getByText("3 of 3 rows resolved")).toBeVisible();
     const after = polls();
 
     await vi.advanceTimersByTimeAsync(POLL_MS * 3);
@@ -345,4 +380,133 @@ test("a non-canonical id is not found without a request", async () => {
   renderRoutes(`/orgs/${ORG_ID}/experiments/${EXPERIMENT_ID.toUpperCase()}`, routes);
 
   expect(await screen.findByText(MESSAGES.experiment_not_found)).toBeVisible();
+});
+
+const first = {
+  ...experiment().cell,
+  status: "completed",
+  total: 51,
+  counts: { succeeded: 51 },
+} satisfies CellOut;
+const second = {
+  ...first,
+  id: "00000000-0000-4000-8000-0000000000c2",
+  prompt_version_id: "00000000-0000-4000-8000-0000000000f2",
+  version: 2,
+};
+
+function matrix(
+  sibling: CellOut = second,
+  status: ExperimentOut["status"] = "completed",
+): ExperimentOut {
+  return {
+    ...experiment(),
+    status,
+    cell: null,
+    cells: [first, sibling],
+    cell_count: 2,
+    dataset_rows: 51,
+    total: 102,
+    unstarted_rows: sibling.unstarted_rows,
+    resolved_rows: 51 + (sibling.counts.succeeded ?? 0) + (sibling.counts.not_run ?? 0),
+    counts: { ...sibling.counts, succeeded: 51 + (sibling.counts.succeeded ?? 0) },
+  };
+}
+
+test("cell navigation resets the page and never labels the old outputs as new ones", async () => {
+  const { address } = setup();
+  let resolve: (() => void) | undefined;
+  const delayed = new Promise<void>((ready) => {
+    resolve = ready;
+  });
+  let selected: URLSearchParams | undefined;
+  server.use(
+    http.get("/api/orgs/" + ORG_ID + "/experiments/:id/results", async ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      const offset = Number(params.get("offset"));
+      const cell = params.get("cell_id") === second.id ? second : first;
+      if (cell === second) {
+        selected = params;
+        await delayed;
+      }
+      const items = Array.from({ length: Math.min(50, 51 - offset) }, (_, i) =>
+        row({
+          item_idx: offset + i,
+          status: "succeeded",
+          output_text: "v" + String(cell.version) + " row " + String(offset + i + 1),
+        }),
+      );
+      return HttpResponse.json<ResultsPage>({
+        ...page(matrix(), items),
+        offset,
+        selected_cell_id: cell.id,
+      });
+    }),
+  );
+  await screen.findByText("v1 row 1");
+  await userEvent.click(screen.getByRole("button", { name: "Next" }));
+  await screen.findByText("v1 row 51");
+  expect(address()).toBe(PATH + "?offset=50");
+  await userEvent.click(screen.getByRole("button", { name: /Show configuration 2/ }));
+  await waitFor(() => {
+    expect(selected?.get("cell_id")).toBe(second.id);
+  });
+  expect(selected?.get("offset")).toBe("0");
+  expect(address()).toBe(PATH + "?cell=" + second.id);
+  expect(screen.queryByText("v1 row 51")).not.toBeInTheDocument();
+  resolve?.();
+  expect(await screen.findByText("v2 row 1")).toBeVisible();
+  expect(screen.getByRole("button", { name: /Show configuration 2/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+test("a missing configuration can be cleared without losing the experiment", async () => {
+  const { address } = setup({
+    answers: [
+      () => HttpResponse.json(page(matrix())),
+      () => HttpResponse.json({ error: { code: "not_found" } }, { status: 404 }),
+      () => HttpResponse.json(page(matrix())),
+    ],
+  });
+  await userEvent.click(await screen.findByRole("button", { name: /Show configuration 2/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "Open experiment" }));
+  await heading();
+  expect(address()).toBe(PATH);
+});
+
+test("polling a finished cell continues until the parent stops, even at 50 percent", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const active = matrix({ ...second, status: "queued", counts: {} }, "running");
+    const stopped = matrix(
+      { ...second, status: "cancelled", counts: {}, unstarted_rows: 51 },
+      "cancelled",
+    );
+    const { polls } = setup({
+      answers: [() => HttpResponse.json(page(active)), () => HttpResponse.json(page(stopped))],
+    });
+    await heading();
+    expect(screen.getByRole("button", { name: "Stop run…" })).toBeEnabled();
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await screen.findByText(/51 of 102 rows resolved .* 51 never started/);
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+    expect(screen.queryByRole("button", { name: "Stop run…" })).not.toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(2 * POLL_MS);
+    expect(polls()).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a shared cap is visible even when the affected cell is not selected", async () => {
+  const failed = matrix(
+    { ...second, status: "failed", counts: { not_run: 51 }, error_code: "cap_exhausted" },
+    "completed_with_errors",
+  );
+  setup({ answers: [() => HttpResponse.json(page(failed))] });
+  await heading();
+  expect(screen.getByText(CELL_ERROR.cap_exhausted)).toBeVisible();
+  expect(screen.getByText(/102 of 102 rows resolved .* 51 succeeded .* 51 not run/)).toBeVisible();
 });
