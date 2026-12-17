@@ -31,7 +31,7 @@ type RunInput = {
   versions: () => Promise<string[] | null>;
   maxOutputTokens: number;
 };
-type BoundLaunch = { body: Launch; current: () => boolean };
+type BoundLaunch = { body: Launch; csrfScope: object; current: () => boolean };
 
 type RunCheck = "unreached" | "checking" | "not_created" | "unconfirmed" | null;
 const PENDING = "pendingRun";
@@ -121,6 +121,7 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
     setCheck(null);
     setError(null);
     setQuote(null);
+    const csrfScope = "body" in input ? input.csrfScope : {};
     const retry = kind === "retry";
     let submitted: Launch | null = null;
     try {
@@ -162,11 +163,13 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
           const estimate = await estimateExperiment(org.id, projectId, selection, {
             signal: signal(),
             retryCsrf: false,
+            csrfScope,
           });
           if (stillEditing())
             setQuote({
               body: { ...body, estimate_fingerprint: estimate.fingerprint },
               estimate,
+              csrfScope,
               catalog,
               current,
             });
@@ -181,6 +184,7 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
       const run = await createExperiment(org.id, projectId, body, {
         signal: signal(),
         retryCsrf: false,
+        csrfScope,
       });
       if (!scope.current()) return;
       if (kind !== "fake") void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
@@ -213,7 +217,7 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
         return;
       }
       if ((kind === "launch" || retry) && submitted !== null) {
-        if (uncertain(failure)) setReplay({ body: submitted, current });
+        if (uncertain(failure)) setReplay({ body: submitted, csrfScope, current });
         else if (!retry) void replacePending(null);
         void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
         void cache.invalidateQueries({ queryKey: getListProviderKeysQueryKey(org.id) });

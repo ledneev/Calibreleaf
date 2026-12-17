@@ -333,13 +333,19 @@ function after401(error: ApiError, sentGeneration: number): void {
 
 // --- The wrapper ------------------------------------------------------------------------------
 
+// An operation can outlive a session lookup. The server verifies the original token
+// against the cookie, even if a different tab signs back in as the same user.
+const boundSessions = new WeakMap<object, { generation: number; token: string | null }>();
+
 type ApiRequestInit = RequestInit & {
+  /** Share only between the calls of a single operation with CSRF replay disabled. */
+  csrfScope?: object;
   /** Sensitive writes can keep the starting session’s CSRF token for the entire request. */
   retryCsrf?: false;
 };
 
 export async function apiFetch<T>(url: string, options: ApiRequestInit): Promise<T> {
-  const { body, retryCsrf, ...requestOptions } = options;
+  const { body, retryCsrf, csrfScope, ...requestOptions } = options;
   const method = (requestOptions.method ?? "GET").toUpperCase();
   if (body !== undefined && body !== null && typeof body !== "string") {
     // A repeated request sends the same body again; only a string can be sent twice.
@@ -352,7 +358,16 @@ export async function apiFetch<T>(url: string, options: ApiRequestInit): Promise
   // A repeat runs only under the identity the request was built for: a sign-in, sign-out or
   // expiry while it waited for a fresh token or for the dialog ends it with the original error.
   const startGeneration = generation;
-  const startToken = csrfToken;
+  let startToken = csrfToken;
+  if (csrfScope && retryCsrf === false) {
+    const bound = boundSessions.get(csrfScope);
+    if (bound) {
+      if (bound.generation !== generation) throw new IdentityChanged();
+      startToken = bound.token;
+    } else {
+      boundSessions.set(csrfScope, { generation, token: startToken });
+    }
+  }
 
   for (;;) {
     const headers = new Headers(options.headers);

@@ -812,3 +812,42 @@ test("a reload of a pending URL cannot issue a write for another user's experime
   expect(screen.queryByText("Retry original launch")).not.toBeInTheDocument();
   expect(screen.queryByText("Another member")).not.toBeInTheDocument();
 });
+
+test("replay cannot borrow a new session of the same account", async () => {
+  pricedEndpoints();
+  const { address } = setup({ models: [GROQ] });
+  const tokens: (string | null)[] = [];
+  let created = 0;
+  server.use(
+    http.post(PROJECT_API + "/experiments", async ({ request }) => {
+      const token = request.headers.get("X-CSRF-Token");
+      tokens.push(token);
+      if (tokens.length === 1) return HttpResponse.error();
+      if (token !== "new-session")
+        return HttpResponse.json({ error: { code: "csrf_invalid" } }, { status: 403 });
+      created++;
+      return HttpResponse.json(experimentOf((await request.json()) as ExperimentIn));
+    }),
+  );
+  await requestEstimate();
+  await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+  await screen.findByText(/Run not confirmed yet/);
+  const marker = address();
+  server.use(
+    http.get("/api/auth/session", () =>
+      HttpResponse.json<SessionOut>({
+        ...sessionOf(USER_A, "new-session"),
+        organizations: [{ id: ORG_ID, name: "Acme", role: "member" }],
+      }),
+    ),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Retry original launch" }));
+  await waitFor(() => {
+    expect(tokens).toHaveLength(2);
+  });
+  await settle();
+  expect(created).toBe(0);
+  expect(tokens).toEqual(["tok-a", "tok-a"]);
+  expect(address()).toBe(marker);
+  expect(screen.queryByText("Retry original launch")).not.toBeInTheDocument();
+});
