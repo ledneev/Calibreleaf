@@ -916,3 +916,23 @@ test("a retired model is labeled and removable without discarding the surviving 
   expect(panel.getByRole("button", { name: "Get estimate" })).toBeEnabled();
   expect(panel.queryByRole("checkbox", { name: /second/ })).not.toBeInTheDocument();
 });
+
+test("leaving recovery clears a transient identity preflight warning", async () => {
+  pricedEndpoints();
+  const { launches } = setup({ models: [GROQ], launch: [() => HttpResponse.error()] });
+  await requestEstimate();
+  await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+  await screen.findByText(/Run not confirmed yet/);
+  server.use(http.get("/api/auth/session", () => HttpResponse.error(), { once: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Retry original launch" }));
+  await screen.findByText(/Could not verify the session/);
+  await userEvent.click(screen.getByRole("button", { name: /Leave recovery/ }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  await userEvent.click(dialog.getByRole("button", { name: "Leave recovery" }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Get estimate" })).toBeEnabled();
+  });
+  expect(screen.queryByText(/Could not verify the session/)).not.toBeInTheDocument();
+  expect(screen.queryByText("Retry original launch")).not.toBeInTheDocument();
+  expect(launches).toHaveLength(1);
+});

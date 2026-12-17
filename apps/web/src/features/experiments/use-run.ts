@@ -259,6 +259,7 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
       if (replay !== null && replay.body.id === pendingId) void act("retry", replay);
     },
     dismiss: () => {
+      setCheck(null);
       setReplay(null);
       setQuote(null);
       setError(null);
