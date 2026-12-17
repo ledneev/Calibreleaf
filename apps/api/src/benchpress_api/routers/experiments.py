@@ -626,9 +626,11 @@ async def estimate_experiment(
 ) -> EstimateOut:
     body = await read_json(request, ESTIMATE_BODY)
     ctx = await enter_checked(db, current.user, org_id, Role.MEMBER)
+    await check_session(db, request, current)
     quote = await matrix.estimate(
         db, ctx, project_id, body.selection(), settings.environment, run_settings
     )
+    await check_session(db, request, current)
     cells = [
         CellEstimateOut(
             provider=p,

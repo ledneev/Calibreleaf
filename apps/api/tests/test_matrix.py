@@ -1,7 +1,9 @@
 """Matrix admission through FastAPI and the restricted PostgreSQL roles."""
 
 import asyncio
+import json
 import uuid
+from collections.abc import AsyncIterator
 from decimal import Decimal
 from typing import Any
 
@@ -526,3 +528,54 @@ async def test_project_members_may_run_each_others_versions_but_not_stop_each_ot
     assert sum(entry[0] == "reserve" for entry in entries) == 16
     assert sum(entry[0] == "release" for entry in entries) == 16
     assert demo.methods == ["GET"]
+
+
+@pytest.mark.parametrize("stage", ["body", "calculation"])
+async def test_estimate_rechecks_live_session(
+    demo: Demo,
+    app_engine: AsyncEngine,
+    everyone: World,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+) -> None:
+    from benchpress_api.services import matrix
+
+    reached, resume = asyncio.Event(), asyncio.Event()
+    entered = False
+    estimate = matrix.estimate
+
+    async def stream() -> AsyncIterator[bytes]:
+        if stage == "body":
+            reached.set()
+            await resume.wait()
+        yield json.dumps(demo.body).encode()
+
+    async def observed(*args: Any, **kwargs: Any) -> matrix.Estimate:
+        nonlocal entered
+        entered = True
+        result = await estimate(*args, **kwargs)
+        if stage == "calculation":
+            reached.set()
+            await resume.wait()
+        return result
+
+    monkeypatch.setattr(matrix, "estimate", observed)
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        attempt = group.create_task(
+            demo.client.post(
+                demo.url + "/estimate",
+                content=stream(),
+                headers={**demo.headers, "Content-Type": "application/json"},
+            )
+        )
+        await reached.wait()
+        async with app_engine.begin() as conn:
+            revoked = await conn.execute(
+                text("UPDATE sessions SET revoked_at=clock_timestamp() WHERE user_id=:u"),
+                {"u": everyone.carol},
+            )
+            assert revoked.rowcount == 1
+        resume.set()
+    assert attempt.result().status_code == 401
+    assert "fingerprint" not in attempt.result().text
+    assert entered == (stage == "calculation")
