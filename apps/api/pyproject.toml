@@ -9,7 +9,9 @@ dependencies = [
     "cryptography==50.0.2",
     "fastapi>=0.162.2",
     "httpx2==2.16.2",
+    "jsonschema==4.26.0",
     "pydantic-settings>=2.16.2",
+    "referencing>=0.28.4",
     "sqlalchemy[asyncio]>=2.1.8",
     "uvicorn[standard]>=0.54.0",
 ]

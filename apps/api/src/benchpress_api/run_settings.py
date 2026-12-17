@@ -24,6 +24,11 @@ class RunSettings(BaseSettings):
     prompt_text_max_bytes: int = Field(default=65_536, ge=1)
     stored_output_max_bytes: int = Field(default=16_384, ge=1)
 
+    max_checks_per_experiment: int = Field(default=4, ge=0, le=4)
+    json_check_max_bytes: int = Field(default=65_536, ge=1, le=65_536)
+    schema_max_bytes: int = Field(default=16_384, ge=1, le=16_384)
+    schema_max_depth: int = Field(default=10, ge=1, le=10)
+
     groq_launch_enabled: bool = False
     groq_free_revisions: frozenset[tuple[uuid.UUID, uuid.UUID, int]] = frozenset()
     max_cells_per_experiment: int = Field(default=12, ge=1, le=12)
