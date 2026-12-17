@@ -285,6 +285,71 @@ outweighs this.
   progress lives in `results`; a job that is picked up again (after a crash or shutdown)
   continues with the cell's `pending` rows.
 
+#### Matrix runs (revision 2026-12-17, PR-5a)
+
+These rules apply to the current launch and take precedence over earlier stage projections
+in sections 2, 4, 8–12 and 14. Checks and ranking remain separate work.
+
+- Members can list prompt version metadata, explicitly open a version, copy it into a new
+  prompt and run it inside its project. Only the prompt author, an admin or the owner can
+  append. A project lock serializes version allocation. An outdated latest version returns
+  409. A member cannot remove someone else's or an unattributed version by deleting the
+  project. A role check precedes reading the bounded JSON body of each affected POST.
+- Use the Cartesian product of distinct model keys and immutable version IDs on the same
+  complete dataset. Temperature is fixed at zero. One output cap H must fit every model.
+  Development fake runs have one local model and no ledger entries. Priced runs require
+  active models and an admitted BYOK revision. Mixing the two modes is refused.
+- For C cells and R rows, B = C × R is the number of base calls. Enforce C ≤
+  `max_cells_per_experiment` (at most 12) and B ≤ L = `max_calls_per_experiment` (at most
+  20,000). Charge storage capacity for B outputs in either mode. Count all cells at their
+  configured bound until the experiment finishes, then use actual stored output bytes.
+- Estimate all prices from one catalog snapshot and one batched pass over the dataset.
+  For each cell i, reserve the sum of its R row estimates rounded up separately to 12
+  decimal places in USD. Retries consume authorization capacity. They do not multiply this
+  reservation. The rate estimate groups versions by model, takes the longer RPM or TPM
+  duration per group, then the longest group. It excludes queuing, retries, latency and
+  daily pauses. An estimate writes no holds.
+- All new priced web launches, including 1×1, send the estimate fingerprint. Recompute the
+  quote before taking the organization lock and verify mutable conditions under the lock.
+  On changed pricing require a new confirmation. Keep legacy scalar requests for one cell.
+  A replay compares the original project, dataset and full set of model, version and H
+  tuples before checking current admission. The first name persists. A lost response can
+  be checked by UUID. Manual replay also requires the original in-memory request and
+  matching session, user, role and dataset context.
+- Admit the total reserve under one pool lock and insert one experiment, C cells, C jobs
+  and one original reservation per priced cell in a single transaction. Materialize rows
+  when each worker claim initializes its cell. Keep one production worker instance.
+  Each priced cell settles independently under its live claim using the section 9
+  equations. Its remaining balance cannot cover another cell.
+- With estimated input I for a row including budget overhead, write Aᵢ = min(9R, L) and
+  Tᵢ = Aᵢ × maxᵣ(Iᵢᵣ + H) in each priced cell snapshot. Also persist identical shared caps
+  G = min(9B, L) and T = min(ΣTᵢ, G × maxᵢᵣ(Iᵢᵣ + H)). A legacy single snapshot can use its
+  original local limits. Under the organization and experiment locks count all committed
+  attempts and their estimated tokens, including pending retries and unknown outcomes.
+  Apply both sets of caps before each authorization. Early retries can leave later cells
+  with `cap_exhausted` and `not_run` rows. PR-5c must account for missing observations
+  before comparing configurations. There is no slot allocation or fairness between cells.
+- A failure affects its cell. Keep the parent running while work remains, or cancelling
+  after Stop. The last terminal transition sets the parent finish time. All completed gives
+  completed, all failed gives failed, any cancelled gives cancelled, and other combinations
+  give completed_with_errors. Preserve a fatal outcome of an already authorized call even
+  during cancellation. Publish the transition, settlement and job completion atomically.
+- For a wholly queued experiment the API releases every unused original before changing
+  statuses, even if a job was claimed but has yet to initialize. Otherwise Stop prevents
+  further authorizations and the worker finishes every outstanding job. Previously
+  authorized requests may still start. A stopped worker delays completion of mixed Stop.
+- History pages experiments before joining cells. Each item reports known settled or
+  recorded actuals, their basis, missing cost and open reservations separately. Detail
+  returns all configurations and the selected cell's row page from one database snapshot.
+  The legacy cell field remains available on single runs. Terminal rows include cancelled
+  and not_run results. Positions never materialized due to cancellation are separate and
+  keep the resolved fraction below 100%.
+- Deploy migration 0014, API, worker and web together. Quiesce older processes before
+  admitting matrices. The ledger retains deleted priced identities. RLS rejects their
+  recreation and validates the aggregate parent at each worker close. Downgrade fails
+  transactionally on any live multi-cell experiment or multiple retained originals for
+  one experiment. After such usage keep the compatible schema and fix forward.
+
 ### 5. Worker behaviour
 - **Fairness between organizations**: the claim takes the queued job of the organization with
   the fewest running jobs (expired leases not counted), oldest first, under the
@@ -536,12 +601,10 @@ bound, and the manual retry takes a new reservation (section 9).
 ### 10. Cancellation, partial results, progress
 - Cancel sets `cancelling`; the worker checks it before each call, lets the call in flight
   finish; remaining rows `cancelled`; the reservation is reconciled. Results so far stay.
-- A queued experiment (no worker owns it yet) is cancelled by the API at once: experiment
-  and cells `cancelled`, so a stopped worker cannot leave it `cancelling` forever. Every
-  status change, by the API and by the worker, is compare-and-set on the statuses it may
-  start from (`UPDATE ... WHERE status IN (...)`, the experiment row before its cells), so
-  a cancel racing the worker's claim or finish either wins or changes nothing; a cancel of a
-  `cancelling` or finished experiment answers with its state (PR-2a, tested).
+- (revision 2026-12-17, PR-5a) See section 4 for queued and mixed cancellation. Both
+  paths lock the experiment before its cells. The worker advances a single cell, then
+  recomputes the parent under the same lock. Stopping a cancelling or finished experiment
+  returns its current state.
 - Who: the experiment's author or an admin/owner (the rule of project edits).
 - Progress by polling (ADR-0006: TanStack Query with a refetch interval while running); SSE
   later through `LISTEN`/`NOTIFY` (ADR-0003).

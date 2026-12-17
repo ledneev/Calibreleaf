@@ -430,3 +430,215 @@ async def test_initial_failure_does_not_finish_siblings(
     await asyncio.gather(run_next(demo), run_next(demo))
     assert (await detail(demo))["status"] == "completed_with_errors"
     await check_closed(demo, 3)
+
+
+@pytest.mark.parametrize("phase", ["limiter", "unverified", "requeued", "takeover", "shutdown"])
+@pytest.mark.parametrize("demo", [{"rows": 2}], indirect=True)
+async def test_stop_across_worker_boundaries(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    await matrix(demo, monkeypatch)
+    a = await demo.take()
+    assert await a.initialize()
+    if phase == "unverified":
+        async with demo.worker.begin() as conn:
+            await conn.execute(SET_ORG, {"v": str(demo.org)})
+            await conn.execute(
+                text("UPDATE provider_keys SET status='unverified' WHERE org_id=:org"),
+                {"org": demo.org},
+            )
+    send = None
+    if phase != "limiter":
+        send = await next_send(demo, a)
+    if phase == "requeued":
+        assert send
+        await a.record_outcome(send, ProviderFailure("provider_unreachable"), 1)
+        await a.requeue()
+
+    async def stop() -> list[tuple[uuid.UUID, uuid.UUID, int, int]]:
+        assert (await cancel(demo))["status"] == "cancelling"
+        return await debits(demo)
+
+    if phase == "limiter":
+        # Stop commits after reading a candidate but before handling a long limiter wait.
+        original = a.candidate
+        stopped: list[tuple[uuid.UUID, uuid.UUID, int, int]] = []
+
+        async def hold_candidate() -> Candidate:
+            row = await original()
+            assert isinstance(row, Candidate)
+            stopped.extend(await stop())
+            return row
+
+        monkeypatch.setattr(a, "candidate", hold_candidate)
+
+        def long_wait(*_: object) -> float:
+            return 61.0
+
+        monkeypatch.setattr(demo.runtime.limiter, "admit", long_wait)
+        await a.run_priced(asyncio.Event(), demo.runtime)
+    else:
+        stopped = await stop()
+        assert send
+        if phase == "takeover":
+            await expire(demo, a.job.id)
+            await run_next(demo)
+            with pytest.raises(LeaseLost):
+                await a.authorize(send.row, demo.runtime)
+        elif phase == "shutdown":
+            await a.requeue()
+        elif phase == "unverified":
+            assert not await a.verify_key(send, demo.runtime)
+        else:
+            await run_next(demo)
+    assert len(stopped) == 2 and sum(r[2] for r in stopped) == int(
+        phase not in ("limiter", "unverified")
+    )
+    for _ in range(3):
+        assert await debits(demo) == stopped
+        await run_next(demo)
+    end = await detail(demo)
+    assert await debits(demo) == stopped
+    assert end["status"] == "cancelled" and not end["counts"]["running"]
+    assert end["unstarted_rows"] == 6 and end["resolved_rows"] == 2
+    assert demo.methods == (["GET", "GET"] if phase == "unverified" else ["GET"])
+    await check_closed(demo, int(phase in ("takeover", "shutdown")))
+
+
+@pytest.mark.parametrize("case", ["legacy", "missing", "different", "token_limit"])
+async def test_durable_terms_and_legacy_snapshot(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    from benchpress_api.services.budget import ReservationTerms
+
+    # Simulate persisted snapshots at the serialization boundary. The runtime catalog is intact.
+    dump = ReservationTerms.model_dump
+
+    def serialized(self: ReservationTerms, **kwargs: Any) -> dict[str, Any]:
+        value = dump(self, **kwargs)
+        if case == "legacy" or (case == "missing" and self.model.model == "offline-1"):
+            for name in ("cell_count", "experiment_max_tokens", "experiment_max_calls"):
+                del value[name]
+        if case == "different" and self.model.model == "offline-1":
+            value["experiment_max_calls"] -= 1
+        if case == "token_limit":
+            value["experiment_max_tokens"] = 539
+        return value
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ReservationTerms, "model_dump", serialized)
+        if case == "legacy":
+            await demo.launch()
+        else:
+            await matrix(demo, monkeypatch)
+    await run_next(demo)
+    if case == "legacy":
+        view = await detail(demo)
+        assert view["status"] == "completed" and view["cell"] == view["cells"][0]
+        assert demo.methods == ["GET", "POST"]
+        return
+    for _ in range(3):
+        await run_next(demo)
+    view = await detail(demo)
+    success = int(case == "token_limit")
+    assert view["status"] == ("completed_with_errors" if success else "failed")
+    assert view["counts"]["not_run"] == 4 - success
+    assert sum(c["error_code"] == "cap_exhausted" for c in view["cells"]) == 4 - success
+    assert demo.methods.count("POST") == success
+    await check_closed(demo, success)
+
+
+@pytest.mark.parametrize("demo", [{"rows": 51}], indirect=True)
+async def test_local_matrix_quota_and_separate_pages(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selection = await configure_matrix(demo, monkeypatch)
+    demo.body = {
+        **selection,
+        "id": demo.body["id"],
+        "name": demo.body["name"],
+        "models": [{"provider": "fake", "model": "fake"}],
+        "max_output_tokens": 64,
+    }
+    demo.settings.org_storage_quota_bytes = 102 * demo.settings.stored_output_max_bytes - 1
+    denied = await demo.client.post(demo.url, json=demo.body, headers=demo.headers)
+    assert denied.json()["error"]["code"] == "storage_quota_exceeded"
+    assert (await demo.client.get(demo.experiment)).status_code == 404
+    demo.settings.org_storage_quota_bytes += 1
+    launch = await demo.launch()
+    assert launch["reserved_usd"] is None and launch["total"] == 102
+    await asyncio.gather(run_next(demo), run_next(demo))
+    result = await detail(demo)
+    assert result["status"] == "completed" and result["resolved_rows"] == 102
+    assert result["open_reservations"] == 0 and result["cost"]["state"] == "fake"
+    for cell in result["cells"]:
+        idx = selection["prompt_version_ids"].index(cell["prompt_version_id"])
+        expected = "echo: " + "x" * (1 + idx * 2) + "question"
+        for offset in (0, 50):
+            page = (
+                await demo.client.get(
+                    demo.experiment + "/results",
+                    params={"offset": offset, "limit": 50, "cell_id": cell["id"]},
+                )
+            ).json()
+            assert page["selected_cell_id"] == cell["id"] and page["offset"] == offset
+            assert [r["item_idx"] for r in page["items"]] == list(
+                range(offset, min(51, offset + 50))
+            )
+            assert {r["output_text"] for r in page["items"]} == {expected}
+    assert demo.methods == ["GET"]
+    assert [r[0] for r in await demo.ledger()] == ["pool_set"]
+    # Re-admit at the exact remaining capacity, including the completed UTF-8 output.
+    demo.body["id"] = str(uuid.uuid4())
+    used = 51 * (len("echo: xquestion") + len("echo: xxxquestion"))
+    demo.settings.org_storage_quota_bytes += used - 1
+    assert (
+        await demo.client.post(demo.url, json=demo.body, headers=demo.headers)
+    ).status_code == 409
+    demo.settings.org_storage_quota_bytes += 1
+    await demo.launch()
+    assert (await cancel(demo))["unstarted_rows"] == 102
+
+
+@pytest.mark.parametrize("demo", [{"rows": 2}], indirect=True)
+async def test_overrun_blocks_new_admission_but_preserves_sibling_reservations(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Exercise a real deficit below the one-minute TPM window of the offline model.
+    owner = await sign_in(demo.client, "alice@example.com")
+    reduced = await demo.client.put(
+        demo.budget_url,
+        headers=owner,
+        json={"operation_id": str(uuid.uuid4()), "amount_usd": "0.01"},
+    )
+    assert reduced.status_code == 200
+    demo.headers = await sign_in(demo.client, "carol@example.com")
+    await matrix(demo, monkeypatch)
+    response = response_data()
+    response["usage"] = {"prompt_tokens": 40_000, "completion_tokens": 4}
+    demo.reply.append(httpx2.Response(200, json=response))
+    await run_next(demo)
+    partial = await detail(demo)
+    assert partial["status"] == "running" and partial["open_reservations"] == 3
+    (failed,) = [c for c in partial["cells"] if c["status"] == "failed"]
+    assert failed["error_code"] == "budget_exhausted"
+    assert Decimal(failed["released_usd"]) == 0 and Decimal(failed["overrun_usd"]) > Decimal("0.01")
+    assert Decimal(partial["open_reserved_usd"]) == sum(
+        Decimal(c["reserved_usd"]) for c in partial["cells"] if c != failed
+    )
+    owner = await sign_in(demo.client, "alice@example.com")
+    purchase = {"operation_id": str(uuid.uuid4()), "amount_usd": "0.011"}
+    updated = await demo.client.put(demo.budget_url, headers=owner, json=purchase)
+    assert Decimal(updated.json()["summary"]["available_usd"]) < 0
+    denied = await demo.client.post(
+        demo.url, headers=owner, json={**demo.body, "id": str(uuid.uuid4())}
+    )
+    assert denied.status_code == 409 and denied.json()["error"]["code"] == "budget_insufficient"
+    await asyncio.gather(run_next(demo), run_next(demo))
+    await run_next(demo)
+    end = await detail(demo)
+    assert end["status"] == "completed_with_errors" and end["open_reservations"] == 0
+    assert end["counts"]["succeeded"] == 7 and end["counts"]["not_run"] == 1
+    assert Decimal(end["overrun_usd"]) == Decimal(failed["overrun_usd"])
+    assert demo.methods.count("POST") == 7
+    await check_closed(demo, 7)

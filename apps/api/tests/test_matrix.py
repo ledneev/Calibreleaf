@@ -9,14 +9,16 @@ import pytest
 from financial_support import Demo, configure_matrix, estimate_matrix
 from financial_support import demo as demo
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from benchpress_api.db import lock_org
 from benchpress_api.errors import Conflict
 from benchpress_api.repositories import experiments
 from benchpress_api.services import models_catalog
 from benchpress_api.tenancy import OrgContext
 
-from world import SET_ORG, sign_in
+from worker_support import wait_for_blocker
+from world import SET_ORG, World, sign_in
 
 pytestmark = pytest.mark.anyio
 
@@ -239,3 +241,288 @@ async def test_stale_price_fingerprint_and_shared_model_window(
     await assert_empty(demo)
     await estimate_matrix(demo, one)
     assert (await demo.launch())["cell"] is not None
+
+
+async def second_project(demo: Demo) -> tuple[str, dict[str, Any]]:
+    prefix = demo.budget_url.removesuffix("/budget") + "/projects"
+
+    async def create(url: str, body: dict[str, Any]) -> dict[str, Any]:
+        value = await demo.client.post(url, json=body, headers=demo.headers)
+        assert value.status_code == 201
+        return value.json()
+
+    project = await create(prefix, {"name": "Other project"})
+    path = prefix + "/" + project["id"]
+    dataset = await create(path + "/datasets", {"name": "Q", "items": [{"q": "question"}]})
+    versions = [
+        (await create(path + "/prompts", {"name": "Variant", "user_template": "x" * n + "{{q}}"}))[
+            "version"
+        ]["id"]
+        for n in (1, 3)
+    ]
+    selection = dict(
+        dataset_id=dataset["id"],
+        models=demo.body["models"],
+        prompt_version_ids=versions,
+        max_output_tokens=16,
+    )
+    estimate = await demo.client.post(
+        path + "/experiments/estimate", headers=demo.headers, json=selection
+    )
+    assert estimate.status_code == 200
+    return path + "/experiments", dict(
+        **selection,
+        id=str(uuid.uuid4()),
+        name="Other",
+        estimate_fingerprint=estimate.json()["fingerprint"],
+    )
+
+
+async def test_two_projects_compete_without_cross_project_inputs(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selection = await configure_matrix(demo, monkeypatch)
+    quote = await estimate_matrix(demo, selection)
+    url, other = await second_project(demo)
+    for wrong in (
+        {"dataset_id": other["dataset_id"]},
+        {
+            "prompt_version_ids": [
+                selection["prompt_version_ids"][0],
+                other["prompt_version_ids"][-1],
+            ]
+        },
+    ):
+        for endpoint, body in ((demo.url, demo.body), (demo.url + "/estimate", selection)):
+            assert (
+                await demo.client.post(endpoint, json={**body, **wrong}, headers=demo.headers)
+            ).status_code == 404
+    await assert_empty(demo)
+    owner = await sign_in(demo.client, "alice@example.com")
+    assert (
+        await demo.client.put(
+            demo.budget_url,
+            headers=owner,
+            json={"operation_id": str(uuid.uuid4()), "amount_usd": quote["nominal_reserve_usd"]},
+        )
+    ).status_code == 200
+    runs = await asyncio.gather(
+        demo.client.post(demo.url, headers=owner, json=demo.body),
+        demo.client.post(url, headers=owner, json=other),
+    )
+    assert sorted(r.status_code for r in runs) == [201, 409]
+    winner = next(r.json() for r in runs if r.status_code == 201)
+    loser = next(r.json() for r in runs if r.status_code == 409)
+    assert loser["error"]["code"] == "budget_insufficient"
+    assert sum(r[0] == "reserve" for r in await demo.ledger()) == 4
+    first = demo.budget_url.removesuffix("/budget") + "/experiments/" + winner["id"]
+    assert (await demo.client.post(first + "/cancel", headers=owner)).json()[
+        "open_reservations"
+    ] == 0
+    launch = await demo.client.post(
+        url if winner["id"] == demo.body["id"] else demo.url,
+        headers=owner,
+        json=other if winner["id"] == demo.body["id"] else demo.body,
+    )
+    assert launch.status_code == 201
+    foreign = launch.json()["cells"][0]["id"]
+    assert (
+        await demo.client.get(first + "/results", params={"cell_id": foreign})
+    ).status_code == 404
+    await sign_in(demo.client, "bob@example.com")
+    assert (
+        await demo.client.get(first + "/results", params={"cell_id": winner["cells"][0]["id"]})
+    ).status_code == 404
+
+
+@pytest.mark.parametrize("reason", ["removed", "revoked", "key"])
+async def test_matrix_rechecks_access_before_writing(
+    demo: Demo,
+    monkeypatch: pytest.MonkeyPatch,
+    app_engine: AsyncEngine,
+    everyone: World,
+    reason: str,
+) -> None:
+    await estimate_matrix(demo, await configure_matrix(demo, monkeypatch))
+    async with app_engine.connect() as observer, app_engine.begin() as hold, asyncio.timeout(15):
+        await lock_org(hold, demo.org)
+        task = asyncio.create_task(demo.client.post(demo.url, headers=demo.headers, json=demo.body))
+        await wait_for_blocker(observer, hold)
+        await hold.execute(SET_ORG, {"v": str(demo.org)})
+        if reason == "removed":
+            await hold.execute(
+                text("DELETE FROM memberships WHERE org_id=:org AND user_id=:u"),
+                {"org": demo.org, "u": everyone.carol},
+            )
+        elif reason == "revoked":
+            await hold.execute(
+                text("UPDATE sessions SET revoked_at=clock_timestamp() WHERE user_id=:u"),
+                {"u": everyone.carol},
+            )
+        else:
+            # Keep the catalog enabled, but revoke this exact BYOK revision.
+            org, key, revision = next(iter(demo.settings.groq_free_revisions))
+            demo.settings.groq_free_revisions = frozenset({(org, key, revision + 1)})
+        await hold.commit()
+        denied = await task
+    assert denied.status_code == {"removed": 404, "revoked": 401, "key": 422}[reason], denied.text
+    if reason == "key":
+        assert denied.json()["error"]["code"] == "provider_key_unavailable"
+    await sign_in(demo.client, "alice@example.com")
+    await assert_empty(demo)
+
+
+async def test_content_caps_only_last_combination_invalid(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selection = await configure_matrix(demo, monkeypatch)
+    demo.settings.rendered_prompt_max_bytes = 11
+    await estimate_matrix(demo, selection)
+    demo.settings.rendered_prompt_max_bytes = 10
+
+    async def refuse(patch: dict[str, Any], code: str) -> None:
+        for path, body in ((demo.url, demo.body), (demo.url + "/estimate", selection)):
+            response = await demo.client.post(path, headers=demo.headers, json={**body, **patch})
+            assert response.status_code == 422 and response.json()["error"]["code"] == code
+        await assert_empty(demo)
+
+    await refuse({}, "run_cap_exceeded")
+    demo.settings.rendered_prompt_max_bytes = 11
+    await refuse({"max_output_tokens": 129}, "max_output_tokens_too_large")
+    missing = await demo.client.post(
+        demo.url.removesuffix("/experiments") + "/prompts",
+        headers=demo.headers,
+        json={"name": "Absent", "user_template": "{{no_such_column}}"},
+    )
+    await refuse(
+        {
+            "prompt_version_ids": [
+                selection["prompt_version_ids"][0],
+                missing.json()["version"]["id"],
+            ]
+        },
+        "prompt_column_missing",
+    )
+    snapshot = models_catalog.load_price_snapshot()
+    second = snapshot.models[1].model_copy(update={"tpm": 15})
+    monkeypatch.setattr(
+        models_catalog,
+        "load_price_snapshot",
+        lambda: snapshot.model_copy(update={"models": (snapshot.models[0], second)}),
+    )
+    await refuse({}, "request_exceeds_tpm")
+    second = snapshot.models[1].model_copy(update={"tpm": 16})
+    quote = await estimate_matrix(demo, selection)
+    assert "estimate_exceeds_tpm" in quote["warnings"]
+
+
+async def test_multibyte_null_and_repeated_placeholders(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selection = await configure_matrix(demo, monkeypatch, versions=1)
+    root = demo.url.removesuffix("/experiments")
+    data = await demo.client.post(
+        root + "/datasets",
+        headers=demo.headers,
+        json={"name": "Symbols", "items": [{"q": chr(0x20AC)}, {"q": None}]},
+    )
+    selection["dataset_id"] = data.json()["id"]
+    prompt = await demo.client.post(
+        root + "/prompts",
+        headers=demo.headers,
+        json={"name": "Repeated", "user_template": "{{q}}{{q}}", "system": chr(0x00E9)},
+    )
+    selection["prompt_version_ids"].append(prompt.json()["version"]["id"])
+    quote = await estimate_matrix(demo, selection)
+    # First template: 4,1 bytes. Second: 8,2 bytes. Per call: 512 + bytes + 32.
+    assert Decimal(quote["nominal_reserve_usd"]) == Decimal("0.000003") * (4 * 544 + 15)
+    assert quote["max_tokens"] == 2 * 18 * (532 + 536)
+
+
+async def test_priced_deletion_races_replay(demo: Demo, monkeypatch: pytest.MonkeyPatch) -> None:
+    await estimate_matrix(demo, await configure_matrix(demo, monkeypatch))
+    await demo.launch()
+    project = demo.url.removesuffix("/experiments")
+    assert (await demo.client.delete(project, headers=demo.headers)).status_code == 409
+    stopped = await demo.client.post(demo.experiment + "/cancel", headers=demo.headers)
+    assert stopped.json()["open_reservations"] == 0
+    before = await demo.ledger()
+    assert len(before) == 9
+    delete, repeat = await asyncio.gather(
+        demo.client.delete(demo.experiment, headers=demo.headers),
+        demo.client.post(demo.url, headers=demo.headers, json=demo.body),
+    )
+    assert delete.status_code == 204
+    assert repeat.status_code in {200, 409}
+    if repeat.status_code == 200:
+        assert repeat.json() == stopped.json()
+    assert (await demo.client.get(demo.experiment)).status_code == 404
+    assert (
+        await demo.client.post(demo.url, headers=demo.headers, json=demo.body)
+    ).status_code == 409
+    assert await demo.ledger() == before
+    assert (await demo.client.delete(project, headers=demo.headers)).status_code == 204
+    assert await demo.ledger() == before
+
+
+async def test_project_members_may_run_each_others_versions_but_not_stop_each_other(
+    demo: Demo,
+    everyone: World,
+    app_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    selection = await configure_matrix(demo, monkeypatch)
+    project = demo.url.removesuffix("/experiments")
+    await estimate_matrix(demo, selection)
+    first = await demo.launch()
+    cancel = demo.experiment + "/cancel"
+    bob = await sign_in(demo.client, "bob@example.com")
+    assert (await demo.client.post(cancel, headers=bob)).status_code == 404
+    async with app_engine.begin() as conn:
+        await conn.execute(SET_ORG, {"v": str(demo.org)})
+        await conn.execute(
+            text("INSERT INTO memberships(org_id,user_id,role) VALUES(:org,:user,'member')"),
+            {"org": demo.org, "user": everyone.bob},
+        )
+    assert (await demo.client.post(cancel, headers=bob)).status_code == 403
+    assert (await demo.client.get(demo.experiment)).json() == first
+    for role in ("member", "admin", "owner"):
+        if role == "admin":
+            async with app_engine.begin() as conn:
+                await conn.execute(SET_ORG, {"v": str(demo.org)})
+                await conn.execute(
+                    text("UPDATE memberships SET role='admin' WHERE org_id=:org AND user_id=:user"),
+                    {"org": demo.org, "user": everyone.bob},
+                )
+        actor = await sign_in(demo.client, "alice@example.com") if role == "owner" else bob
+        if role != "member":
+            assert (await demo.client.delete(project, headers=actor)).status_code == 409
+            assert (await demo.client.post(cancel, headers=actor)).json()["open_reservations"] == 0
+        version = selection["prompt_version_ids"][0]
+        read = await demo.client.get(project + "/prompt-versions/" + version)
+        assert read.json()["version"]["id"] == version
+        copy = await demo.client.post(
+            project + "/prompts",
+            headers=actor,
+            json={"name": "Copy", "user_template": read.json()["version"]["user_template"]},
+        )
+        assert copy.status_code == 201
+        demo.headers = actor
+        demo.body["id"] = str(uuid.uuid4())
+        await estimate_matrix(demo, selection)
+        assert (await demo.launch())["open_reservations"] == 4
+        if role == "owner":
+            assert (
+                await demo.client.post(demo.experiment + "/cancel", headers=actor)
+            ).status_code == 200
+            assert (await demo.client.delete(project, headers=actor)).status_code == 204
+        elif role == "member":
+            assert (
+                await demo.client.post(demo.experiment + "/cancel", headers=actor)
+            ).status_code == 200
+        else:
+            cancel = demo.experiment + "/cancel"
+    entries = await demo.ledger()
+    assert sum(entry[0] == "reserve" for entry in entries) == 16
+    assert sum(entry[0] == "release" for entry in entries) == 16
+    assert demo.methods == ["GET"]

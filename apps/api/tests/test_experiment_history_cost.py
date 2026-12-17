@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from benchpress_api.repositories.experiment_history import HistoryRow
-from benchpress_api.services.experiment_history import HistoryCost, cost_of
+from benchpress_api.services.experiment_history import HistoryCost, combined_cost, cost_of
 
 
 def test_history_never_turns_unavailable_rows_into_zero() -> None:
@@ -49,4 +49,16 @@ def test_history_never_turns_unavailable_rows_into_zero() -> None:
     )
     closed = replace(base, status="completed_with_errors", released=True, resolved_rows=2)
     assert cost_of(closed) == HistoryCost("unknown", has_unavailable_cost=True)
-    assert cost_of(replace(closed, estimated_rows=0)) == HistoryCost("zero", Decimal(0))
+    zero = replace(closed, estimated_rows=0)
+    assert cost_of(zero) == HistoryCost("zero", Decimal(0))
+    assert combined_cost([zero, base]) == HistoryCost("pending")
+    assert combined_cost([zero, closed]) == HistoryCost("unknown", has_unavailable_cost=True)
+    assert combined_cost([zero, zero]) == HistoryCost("zero", Decimal(0))
+    measured = replace(pending, measured_usd=Decimal("0.000000000001"))
+    estimated = replace(closed, estimated_actuals=1, estimated_usd=Decimal("99.999999999999"))
+    assert combined_cost([measured, estimated, zero, unknown]) == HistoryCost(
+        "mixed", Decimal("100"), Decimal("0.000000000001"), Decimal("99.999999999999"), True
+    )
+    assert combined_cost([measured, zero, measured, base]) == HistoryCost(
+        "measured", Decimal("0.000000000002"), measured_usd=Decimal("0.000000000002")
+    )

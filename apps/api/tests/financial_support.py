@@ -258,14 +258,30 @@ async def estimate_matrix(demo: Demo, selection: dict[str, Any]) -> dict[str, An
     return quote
 
 
-async def last_slot(demo: Demo) -> tuple[FinancialExecution, FinancialExecution]:
+async def last_slot(
+    demo: Demo,
+    start_probe: Callable[[FinancialExecution, FinancialExecution], Awaitable[None]] | None = None,
+) -> tuple[FinancialExecution, FinancialExecution]:
     """Two closed siblings, one pending safe retry and one untouched final position."""
     a = None
+    active = [await demo.take(), await demo.take()]
+    initial: list[Candidate] = []
+    for worker in active:
+        assert await worker.initialize()
+        candidate = await worker.candidate()
+        assert isinstance(candidate, Candidate)
+        initial.append(candidate)
+    if start_probe:
+        await start_probe(*active)
     for index in range(4):
-        w = await demo.take()
-        assert await w.initialize()
-        first = await w.candidate()
-        assert isinstance(first, Candidate)
+        if index < 2:
+            w = active[index]
+            first = initial[index]
+        else:
+            w = await demo.take()
+            assert await w.initialize()
+            first = await w.candidate()
+            assert isinstance(first, Candidate)
         async with demo.worker.begin() as conn:
             await conn.execute(SET_ORG, {"v": str(demo.org)})
             await conn.execute(
