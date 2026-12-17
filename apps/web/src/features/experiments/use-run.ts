@@ -15,8 +15,8 @@ import {
   getListModelsQueryKey,
   useGetExperiment,
 } from "api-client";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { UNSAFE_DataRouterContext, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { isCanonicalUuid } from "@/shared/lib/uuid";
 import { useOrg } from "@/shared/org/org-context";
@@ -58,6 +58,8 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
   const request = useOrgRequest();
   const cache = useQueryClient();
   const location = useLocation();
+  // useLocation can lag behind a committed navigation while React renders a transition.
+  const router = useContext(UNSAFE_DataRouterContext)?.router;
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const candidate = params.get(PENDING) ?? undefined;
@@ -115,8 +117,8 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
 
   // Clean up only the refused URL. A later navigation may already be recovering another run.
   useEffect(() => {
-    if (refused) void replacePending(null);
-  }, [refused, replacePending]);
+    if (refused && router?.state.location.key === location.key) void replacePending(null);
+  }, [refused, location.key, router, replacePending]);
 
   const act = async (
     kind: "estimate" | "launch" | "fake" | "retry",
@@ -250,7 +252,10 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
         setQuote(null);
         void cache.invalidateQueries({ queryKey: getListModelsQueryKey() });
       }
-      if (submitted && currentPending.current && currentPending.current !== submitted.id) return;
+      if (submitted && router) {
+        const active = new URLSearchParams(router.state.location.search).get(PENDING);
+        if (active && active !== submitted.id) return;
+      }
       setError(failure);
     } finally {
       inFlight.current = false;

@@ -448,7 +448,7 @@ async function requestEstimate() {
   await userEvent.click(within(panel).getByRole("button", { name: "Get estimate" }));
 }
 
-test.each(["marker", "cleanup", "other run"])("initial refusal during %s", async (step) => {
+test.each(["marker", "cleanup", "other run", "transition"])("refusal during %s", async (step) => {
   pricedEndpoints();
   const path = PATH + "?from=history";
   let refuse!: () => void;
@@ -475,10 +475,18 @@ test.each(["marker", "cleanup", "other run"])("initial refusal during %s", async
   const other = path + "&pendingRun=" + VERSION_ID;
   if (step === "other run") await act(() => router.navigate(other));
   if (step === "cleanup") router.getBlocker(step, () => true);
-  act(refuse);
-  if (step === "other run") {
+  if (step === "transition") {
+    await act(async () => {
+      await router.navigate(other);
+      expect(address()).toBe(other);
+      refuse();
+      await settle();
+    });
+  } else act(refuse);
+  if (step === "other run" || step === "transition") {
     await screen.findByText(/Run not confirmed yet/);
     expect(address()).toBe(other);
+    expect(screen.queryByText(/conflicts with a recent change/)).not.toBeInTheDocument();
     expect(lookups).toEqual([VERSION_ID]);
   } else {
     const blocker = () => router.state.blockers.get(step);
