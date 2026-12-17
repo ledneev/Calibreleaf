@@ -8,11 +8,11 @@ changed, so a cancel and the worker cannot overwrite each other's transitions.
 import uuid
 from datetime import datetime
 
-from sqlalchemy import exists, func, insert, or_, select, update
+from sqlalchemy import exists, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from benchpress_api.models import Experiment, ExperimentCell, Job, Prompt, PromptVersion, Result
+from benchpress_api.models import Experiment, ExperimentCell, Job, Prompt, PromptVersion
 from benchpress_api.tenancy import OrgContext
 
 
@@ -74,42 +74,21 @@ async def cells(
     return list(rows.all())
 
 
-async def result_counts(db: AsyncSession, ctx: OrgContext, cell_id: uuid.UUID) -> dict[str, int]:
-    rows = await db.execute(
-        select(Result.status, func.count())
-        .where(Result.org_id == ctx.org_id, Result.cell_id == cell_id)
-        .group_by(Result.status)
-    )
-    return {status: count for status, count in rows}
-
-
-async def results_page(
-    db: AsyncSession, ctx: OrgContext, cell_id: uuid.UUID, *, offset: int, limit: int
-) -> list[Result]:
+async def prompt_versions_in_project(
+    db: AsyncSession, ctx: OrgContext, version_ids: tuple[uuid.UUID, ...], project_id: uuid.UUID
+) -> dict[uuid.UUID, PromptVersion]:
     rows = await db.scalars(
-        select(Result)
-        .where(Result.org_id == ctx.org_id, Result.cell_id == cell_id)
-        .order_by(Result.item_idx)
-        .offset(offset)
-        .limit(limit)
-    )
-    return list(rows.all())
-
-
-async def prompt_version_in_project(
-    db: AsyncSession, ctx: OrgContext, version_id: uuid.UUID, project_id: uuid.UUID
-) -> PromptVersion | None:
-    return await db.scalar(
         select(PromptVersion)
         .join(
             Prompt, (Prompt.org_id == PromptVersion.org_id) & (Prompt.id == PromptVersion.prompt_id)
         )
         .where(
             PromptVersion.org_id == ctx.org_id,
-            PromptVersion.id == version_id,
+            PromptVersion.id.in_(version_ids),
             Prompt.project_id == project_id,
         )
     )
+    return {row.id: row for row in rows}
 
 
 async def set_status(

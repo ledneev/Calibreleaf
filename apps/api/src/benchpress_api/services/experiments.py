@@ -1,7 +1,7 @@
 """Experiments: create and launch, read, cancel (ADR-0008 sections 4 and 10; ADR-0003).
 
 Members create and read; the author or an admin/owner cancels (the rule of
-`projects.can_modify`). Launching writes the experiment, its cell and the job in the
+`projects.can_modify`). Launching writes the experiment, its cells and their jobs in the
 request's transaction, so there is never one without the others. Result rows are created
 by the worker when it first claims the job.
 """
@@ -9,7 +9,6 @@ by the worker when it first claims the job.
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
 from typing import Literal
 
 from sqlalchemy import delete, select, text
@@ -20,29 +19,27 @@ from benchpress_api.db import violated_constraint
 from benchpress_api.errors import (
     BudgetInsufficient,
     Conflict,
+    DomainError,
     ExperimentsRunning,
     Forbidden,
-    MaxOutputTokensTooLarge,
-    ModelUnavailable,
     NotFound,
-    PromptColumnMissing,
     ProviderKeyUnavailable,
-    RequestExceedsTpm,
     StorageQuotaExceeded,
 )
 from benchpress_api.models import (
     BudgetEntry,
-    Dataset,
     Experiment,
     ExperimentCell,
     ProviderKey,
     Result,
 )
 from benchpress_api.repositories import datasets as datasets_repo
+from benchpress_api.repositories import experiment_views
 from benchpress_api.repositories import experiments as repo
 from benchpress_api.repositories import projects as project_repo
+from benchpress_api.repositories.experiment_views import ExperimentView
 from benchpress_api.run_settings import RunSettings
-from benchpress_api.services import budget, models_catalog, projects
+from benchpress_api.services import budget, matrix, projects
 from benchpress_api.tenancy import OrgContext
 
 TERMINAL = ("cancelled", "completed", "completed_with_errors", "failed")
@@ -59,20 +56,9 @@ _PARENT_FKS = {
 class LaunchRequest:
     experiment_id: uuid.UUID
     name: str
-    dataset_id: uuid.UUID
-    prompt_version_id: uuid.UUID
-    provider: str
-    model: str
-    max_output_tokens: int
-
-
-@dataclass(frozen=True, slots=True)
-class ExperimentView:
-    experiment: Experiment
-    cell: ExperimentCell
-    counts: dict[str, int]
-    total: int
-    finance: dict[str, Decimal | None] | None = None
+    selection: matrix.Selection
+    fingerprint: str | None
+    legacy: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,72 +67,26 @@ class Launched:
     created: bool  # False: a repeat of a launch that already happened
 
 
-def _same_launch(cell: ExperimentCell, experiment: Experiment, request: LaunchRequest) -> bool:
-    return (
-        experiment.dataset_id,
-        cell.prompt_version_id,
-        cell.provider,
-        cell.model,
-        cell.max_output_tokens,
-    ) == (
-        request.dataset_id,
-        request.prompt_version_id,
-        request.provider,
-        request.model,
-        request.max_output_tokens,
-    )
-
-
-@dataclass(frozen=True)
-class Estimate:
-    terms: budget.ReservationTerms
-    reserve: Decimal
-    count: int
-    limiter_total: int
-    limiter_largest: int
-
-
-async def estimate(
+async def preview_launch(
     db: AsyncSession,
     ctx: OrgContext,
     project_id: uuid.UUID,
     request: LaunchRequest,
     environment: Literal["dev", "prod"],
     settings: RunSettings,
-) -> Estimate:
-    await projects.get(db, ctx, project_id)
-    dataset = await datasets_repo.get(db, ctx, request.dataset_id)
-    version = await repo.prompt_version_in_project(db, ctx, request.prompt_version_id, project_id)
-    if not dataset or dataset.project_id != project_id or not version:
-        raise NotFound
-    if not set(version.variables) <= set(dataset.columns):
-        raise PromptColumnMissing
-    spec = models_catalog.find(environment, request.provider, request.model, settings)
-    if not spec or not spec.price:
-        raise ModelUnavailable
-    price = spec.price
-    if request.max_output_tokens > models_catalog.output_limit(spec, settings):
-        raise MaxOutputTokensTooLarge
-    if not price.tpm or request.max_output_tokens > price.tpm:
-        raise RequestExceedsTpm
-    terms = budget.ReservationTerms(
-        version=spec.version,
-        model=price,
-        max_output=request.max_output_tokens,
-        overhead=settings.budget_overhead_tokens_default
-        if price.budget_overhead_tokens is None
-        else price.budget_overhead_tokens,
-        limiter_overhead=settings.limiter_overhead_tokens_default
-        if price.limiter_overhead_tokens is None
-        else price.limiter_overhead_tokens,
-        output_bytes=settings.stored_output_max_bytes,
-        input_bytes=settings.rendered_prompt_max_bytes,
-        max_calls=settings.max_calls_per_experiment,
-    )
-    reserve, limiter_total, limiter_largest = await budget.estimate_rows(
-        db, ctx, dataset.id, dataset.row_count, version.system, version.user_template, terms
-    )
-    return Estimate(terms, reserve, dataset.row_count, limiter_total, limiter_largest)
+) -> matrix.Estimate | DomainError | None:
+    # Do the dataset pass outside the org lock. A concurrent repeat takes precedence
+    # over any later catalog/admission failure, even a failed preliminary estimate.
+    if not any(provider == "groq" for provider, _ in request.selection.models):
+        return None
+    if await repo.get(db, ctx, request.experiment_id) or await was_reserved(
+        db, ctx, request.experiment_id
+    ):
+        return None
+    try:
+        return await matrix.estimate(db, ctx, project_id, request.selection, environment, settings)
+    except DomainError as exc:
+        return exc
 
 
 async def was_reserved(db: AsyncSession, ctx: OrgContext, experiment_id: uuid.UUID) -> bool:
@@ -171,7 +111,7 @@ async def launch(
     environment: Literal["dev", "prod"],
     run_settings: RunSettings,
     now: datetime,
-    quote: Estimate | None = None,
+    quote: matrix.Estimate | DomainError | None,
 ) -> Launched:
     if await project_repo.get_for_update(db, ctx, project_id) is None:
         raise NotFound
@@ -179,28 +119,22 @@ async def launch(
         return Launched(await _repeat(db, ctx, project_id, request), False)
     if await was_reserved(db, ctx, request.experiment_id):
         raise Conflict
-    spec = models_catalog.find(environment, request.provider, request.model, run_settings)
-    if spec is None:
-        raise ModelUnavailable
-    if request.max_output_tokens > models_catalog.output_limit(spec, run_settings):
-        raise MaxOutputTokensTooLarge
-    dataset = await datasets_repo.get_for_update(db, ctx, request.dataset_id)
-    if dataset is None or dataset.project_id != project_id:
+    if isinstance(quote, DomainError):
+        raise quote
+    selection = request.selection
+    dataset = await datasets_repo.get_for_update(db, ctx, selection.dataset_id)
+    if not dataset:
         raise NotFound
-    version = await repo.prompt_version_in_project(db, ctx, request.prompt_version_id, project_id)
-    if version is None:
-        raise NotFound
-    if not set(version.variables) <= set(dataset.columns):
-        raise PromptColumnMissing
-
-    if spec.price:
-        if (
-            not quote
-            or quote.count != dataset.row_count
-            or quote.terms.model != spec.price
-            or quote.terms.version != spec.version
-        ):
+    _, catalog = await matrix.validate(
+        db, ctx, project_id, selection, dataset, environment, run_settings
+    )
+    priced = catalog[selection.models[0]].price is not None
+    if priced:
+        if not quote or (not request.legacy and request.fingerprint != quote.fingerprint):
             raise Conflict
+        matrix.verify(
+            quote, ctx.org_id, project_id, selection, run_settings, dataset.row_count, catalog
+        )
         if (
             not await budget.lock_pool(db, ctx.org_id)
             or (await budget.summary(db, ctx.org_id)).available_usd < quote.reserve
@@ -219,24 +153,25 @@ async def launch(
             or (ctx.org_id, key.id, key.revision) not in run_settings.groq_free_revisions
         ):
             raise ProviderKeyUnavailable
-    if quote or run_settings.groq_launch_enabled:
-        used = await db.scalar(
-            text("""
-            SELECT coalesce(sum(CASE WHEN e.status IN ('queued','running','cancelling') THEN
-                d.row_count::bigint * coalesce((c.snapshot->>'output_bytes')::bigint,:cap)
-                ELSE (SELECT coalesce(sum(octet_length(r.output_text)),0) FROM results r
-                      WHERE r.org_id=e.org_id AND r.cell_id=c.id) END),0)
-            FROM experiments e JOIN datasets d ON (d.org_id,d.id)=(e.org_id,e.dataset_id)
-            JOIN experiment_cells c ON (c.org_id,c.experiment_id)=(e.org_id,e.id) WHERE
-                e.org_id=:org
-        """),
-            {"org": ctx.org_id, "cap": run_settings.stored_output_max_bytes},
-        )
-        if (
-            (used or 0) + dataset.row_count * run_settings.stored_output_max_bytes
-            > run_settings.org_storage_quota_bytes
-        ):
-            raise StorageQuotaExceeded
+    elif quote is not None or request.fingerprint is not None:
+        raise Conflict
+    used = await db.scalar(
+        text("""
+        SELECT coalesce(sum(CASE WHEN e.status IN ('queued','running','cancelling') THEN
+            d.row_count::bigint * coalesce((c.snapshot->>'output_bytes')::bigint,:cap)
+            ELSE (SELECT coalesce(sum(octet_length(r.output_text)),0) FROM results r
+                  WHERE r.org_id=e.org_id AND r.cell_id=c.id) END),0)
+        FROM experiments e JOIN datasets d ON (d.org_id,d.id)=(e.org_id,e.dataset_id)
+        JOIN experiment_cells c ON (c.org_id,c.experiment_id)=(e.org_id,e.id) WHERE
+            e.org_id=:org
+    """),
+        {"org": ctx.org_id, "cap": run_settings.stored_output_max_bytes},
+    )
+    if (
+        (used or 0) + dataset.row_count * selection.size * run_settings.stored_output_max_bytes
+        > run_settings.org_storage_quota_bytes
+    ):
+        raise StorageQuotaExceeded
     experiment = Experiment(
         id=request.experiment_id,
         org_id=ctx.org_id,
@@ -251,37 +186,39 @@ async def launch(
         inserted = await repo.insert_experiment(db, ctx, experiment)
         if not inserted:
             return Launched(view=await _repeat(db, ctx, project_id, request), created=False)
-        cell = ExperimentCell(
-            id=uuid.uuid4(),
-            org_id=ctx.org_id,
-            experiment_id=experiment.id,
-            prompt_version_id=version.id,
-            reservation_id=uuid.uuid4() if quote else None,
-            reserved_usd=quote.reserve if quote else None,
-            snapshot=quote.terms.model_dump(mode="json") if quote else None,
-            provider=spec.provider,
-            model=spec.model,
-            max_output_tokens=request.max_output_tokens,
-            status="queued",
-            created_at=now,
-        )
-        await repo.insert_cell(db, ctx, cell)
-        if quote:
-            await db.execute(
-                text("""INSERT INTO budget_ledger
-                (id,org_id,kind,subtype,amount_usd,actor_user_id,reservation_id,experiment_id,cell_id,snapshot)
-                SELECT reservation_id,org_id,'reserve','original',reserved_usd,:actor,
-                    reservation_id,experiment_id,id,snapshot
-                FROM experiment_cells WHERE org_id=:org AND id=:cell"""),
-                {"org": ctx.org_id, "actor": ctx.user_id, "cell": cell.id},
+        for provider, model, version_id in selection.combinations:
+            estimated = quote.cells[provider, model, version_id] if quote else None
+            cell = ExperimentCell(
+                id=uuid.uuid4(),
+                org_id=ctx.org_id,
+                experiment_id=experiment.id,
+                prompt_version_id=version_id,
+                reservation_id=uuid.uuid4() if estimated else None,
+                reserved_usd=estimated.reserve if estimated else None,
+                snapshot=estimated.terms.model_dump(mode="json") if estimated else None,
+                provider=provider,
+                model=model,
+                max_output_tokens=selection.max_output_tokens,
+                status="queued",
+                created_at=now,
             )
-        await repo.enqueue(db, ctx, cell.id)
+            await repo.insert_cell(db, ctx, cell)
+            if estimated:
+                await db.execute(
+                    text("""INSERT INTO budget_ledger
+                    (id,org_id,kind,subtype,amount_usd,actor_user_id,reservation_id,experiment_id,cell_id,snapshot)
+                    SELECT reservation_id,org_id,'reserve','original',reserved_usd,:actor,
+                        reservation_id,experiment_id,id,snapshot
+                    FROM experiment_cells WHERE org_id=:org AND id=:cell"""),
+                    {"org": ctx.org_id, "actor": ctx.user_id, "cell": cell.id},
+                )
+            await repo.enqueue(db, ctx, cell.id)
     except IntegrityError as exc:
         if violated_constraint(exc) in _PARENT_FKS:
             raise NotFound from None
         raise
     return Launched(
-        view=await _view(db, ctx, experiment),
+        view=await experiment_views.read(db, ctx, experiment.id),
         created=True,
     )
 
@@ -294,54 +231,21 @@ async def _repeat(
     existing = await repo.get(db, ctx, request.experiment_id)
     if existing is None or existing.project_id != project_id:
         raise Conflict
-    view = await _view(db, ctx, existing)
-    if not _same_launch(view.cell, existing, request):
+    view = await experiment_views.read(db, ctx, existing.id)
+    selection = request.selection
+    expected = [(p, m, v, selection.max_output_tokens) for p, m, v in selection.combinations]
+    actual = sorted(
+        (
+            item.cell.provider,
+            item.cell.model,
+            item.cell.prompt_version_id,
+            item.cell.max_output_tokens,
+        )
+        for item in view.cells
+    )
+    if existing.dataset_id != selection.dataset_id or expected != actual:
         raise Conflict
     return view
-
-
-async def _view(db: AsyncSession, ctx: OrgContext, experiment: Experiment) -> ExperimentView:
-    cells = await repo.cells(db, ctx, experiment.id)
-    if len(cells) != 1:  # one cell per experiment in this stage
-        raise RuntimeError(f"experiment has {len(cells)} cells")
-    dataset: Dataset | None = await datasets_repo.get(db, ctx, experiment.dataset_id)
-    if dataset is None:  # the composite key makes this impossible while the row exists
-        raise NotFound
-    counts = await repo.result_counts(db, ctx, cells[0].id)
-    finance = None
-    if cells[0].reservation_id:
-        rows = await db.execute(
-            text("""SELECT
-            sum(amount_usd) FILTER(WHERE kind='release') released_usd,
-            coalesce(sum(amount_usd) FILTER(WHERE subtype='overrun'),0) overrun_usd,
-            coalesce(sum(amount_usd) FILTER(WHERE basis='measured'),0) measured_usd,
-            coalesce(sum(amount_usd) FILTER(WHERE basis='estimated'),0) estimated_usd
-            FROM budget_ledger WHERE org_id=:org AND reservation_id=:res"""),
-            {"org": ctx.org_id, "res": cells[0].reservation_id},
-        )
-        finance = dict(rows.mappings().one())
-    return ExperimentView(
-        experiment=experiment,
-        cell=cells[0],
-        counts=counts,
-        total=dataset.row_count,
-        finance=finance,
-    )
-
-
-async def get(db: AsyncSession, ctx: OrgContext, experiment_id: uuid.UUID) -> ExperimentView:
-    experiment = await repo.get(db, ctx, experiment_id)
-    if experiment is None:
-        raise NotFound
-    return await _view(db, ctx, experiment)
-
-
-async def results_page(
-    db: AsyncSession, ctx: OrgContext, experiment_id: uuid.UUID, *, offset: int, limit: int
-) -> tuple[ExperimentView, list[Result]]:
-    view = await get(db, ctx, experiment_id)
-    page = await repo.results_page(db, ctx, view.cell.id, offset=offset, limit=limit)
-    return view, page
 
 
 async def cancel(
@@ -390,8 +294,7 @@ async def cancel(
         )
     else:
         await repo.set_status(db, ctx, experiment_id, from_statuses=("running",), to="cancelling")
-    await db.refresh(experiment)
-    return await _view(db, ctx, experiment)
+    return await experiment_views.read(db, ctx, experiment.id)
 
 
 async def delete_terminal(db: AsyncSession, ctx: OrgContext, experiment_id: uuid.UUID) -> None:

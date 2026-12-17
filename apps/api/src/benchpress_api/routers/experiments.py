@@ -1,4 +1,4 @@
-"""Experiments: launch one cell, read its status and rows, cancel (ADR-0008).
+"""Experiments: launch a matrix, read its status and rows, cancel (ADR-0008).
 
 Statuses and row codes are closed sets (Literal), so the generated client types them.
 """
@@ -6,24 +6,28 @@ Statuses and row codes are closed sets (Literal), so the generated client types 
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from math import ceil
+from itertools import groupby
 from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
+from sqlalchemy import func, select
 
 from benchpress_api.auth import CsrfProtectedSession, CurrentSessionDep, RunSettingsDep, SettingsDep
 from benchpress_api.clock import utc_now
-from benchpress_api.db import DbSession
+from benchpress_api.db import DbSession, ReadOnlySession
 from benchpress_api.models import Result
-from benchpress_api.org_access import MemberContext
-from benchpress_api.repositories import experiments as repo
+from benchpress_api.org_access import MemberContext, MemberPrecheck, enter_checked
+from benchpress_api.repositories import experiment_views as views
+from benchpress_api.repositories.experiment_views import ExperimentView
+from benchpress_api.request_body import body_schema, read_json
 from benchpress_api.routers.budget import check_session, lock_writer
+from benchpress_api.services import budget, experiments, matrix, models_catalog
 from benchpress_api.services import experiment_history as history
-from benchpress_api.services import experiments, models_catalog
-from benchpress_api.services.experiments import ExperimentView, LaunchRequest
+from benchpress_api.services.experiments import LaunchRequest
 from benchpress_api.services.pricing import Prices
+from benchpress_api.tenancy import Role
 from benchpress_api.validation import DisplayName
 
 router = APIRouter(prefix="/api/orgs/{org_id}", tags=["experiments"])
@@ -89,21 +93,80 @@ class ModelOut(BaseModel):
     max_output_tokens: int = Field(description="The highest max_output_tokens allowed.")
 
 
-class ExperimentIn(BaseModel):
-    id: uuid.UUID = Field(
-        description="Chosen by the client (a random UUID), once per launch: sending the "
-        "same launch again with it is safe and answers 200 with the experiment; a "
-        "different launch with it is 409 conflict."
-    )
-    name: DisplayName
-    dataset_id: uuid.UUID
-    prompt_version_id: uuid.UUID
+class ModelKey(BaseModel, extra="forbid"):
     provider: str = Field(max_length=100)
     model: str = Field(max_length=200)
+
+
+class LegacySelection(ModelKey):
+    dataset_id: uuid.UUID
+    prompt_version_id: uuid.UUID
     max_output_tokens: int = Field(ge=1, le=2**31 - 1)
+
+    def selection(self) -> matrix.Selection:
+        return matrix.Selection(
+            self.dataset_id,
+            ((self.provider, self.model),),
+            (self.prompt_version_id,),
+            self.max_output_tokens,
+        )
+
+
+class LegacyEstimate(LegacySelection):
+    # Existing API users also submit the complete scalar launch payload for an estimate.
+    id: uuid.UUID | None = None
+    name: DisplayName | None = None
+
+
+class MatrixSelection(BaseModel, extra="forbid"):
+    dataset_id: uuid.UUID
+    models: list[ModelKey] = Field(min_length=1, max_length=12)
+    prompt_version_ids: list[uuid.UUID] = Field(min_length=1, max_length=12)
+    max_output_tokens: int = Field(ge=1, le=2**31 - 1, strict=True)
+
+    def selection(self) -> matrix.Selection:
+        return matrix.Selection(
+            self.dataset_id,
+            tuple((m.provider, m.model) for m in self.models),
+            tuple(self.prompt_version_ids),
+            self.max_output_tokens,
+        )
+
+
+class ExperimentIn(LegacySelection):
+    id: uuid.UUID
+    name: DisplayName
+
+
+class MatrixLaunch(MatrixSelection):
+    id: uuid.UUID = Field(description="Client UUID. A matching replay returns 200, a change 409.")
+    name: DisplayName
+    estimate_fingerprint: str | None = Field(
+        default=None,
+        pattern="^[a-f0-9]{64}$",
+        description="Required for priced models. Use the reviewed estimate for this selection.",
+    )
+
+
+LAUNCH_BODY: TypeAdapter[ExperimentIn | MatrixLaunch] = TypeAdapter(ExperimentIn | MatrixLaunch)
+ESTIMATE_BODY: TypeAdapter[LegacyEstimate | MatrixSelection] = TypeAdapter(
+    LegacyEstimate | MatrixSelection
+)
+
+
+class CellEstimateOut(ModelKey):
+    prompt_version_id: uuid.UUID
+    max_calls: int
+    max_tokens: int
+    nominal_reserve_usd: Decimal
 
 
 class EstimateOut(BaseModel):
+    fingerprint: str
+    cell_count: int
+    base_calls: int
+    row_authorization_cap: int
+    cells: list[CellEstimateOut]
     rows: int
     max_calls: int
     max_tokens: int
@@ -113,7 +176,22 @@ class EstimateOut(BaseModel):
     warnings: list[str]
 
 
+class ExperimentListCost(BaseModel):
+    state: history.CostState
+    nominal_usd: Decimal | None
+    measured_usd: Decimal | None
+    estimated_usd: Decimal | None
+    has_unavailable_cost: bool
+
+
 class CellOut(BaseModel):
+    prompt_name: str
+    version: int
+    total: int
+    counts: dict[ResultStatus, int]
+    unstarted_rows: int
+    cost: ExperimentListCost
+
     reserved_usd: Decimal | None = None
     measured_usd: Decimal | None = None
     estimated_usd: Decimal | None = None
@@ -138,24 +216,25 @@ class ExperimentOut(BaseModel):
     created_by: uuid.UUID | None
     created_at: datetime
     finished_at: datetime | None
-    cell: CellOut
-    total: int = Field(description="Rows the run will have: the dataset's row count.")
-    counts: dict[ResultStatus, int] = Field(
-        description="Rows by status; rows appear when a worker starts the run."
-    )
+    cell: CellOut | None = Field(description="Legacy projection for a one-cell run.")
+    cells: list[CellOut]
+    dataset_rows: int
+    cell_count: int
+    total: int = Field(description="Planned result positions across all cells.")
+    counts: dict[ResultStatus, int]
+    resolved_rows: int
+    unstarted_rows: int = Field(description="Positions cancelled before row initialization.")
+    cost: ExperimentListCost
+    reserved_usd: Decimal | None
+    released_usd: Decimal | None
+    overrun_usd: Decimal | None
+    open_reserved_usd: Decimal | None
+    open_reservations: int
 
 
 class ExperimentListAuthor(BaseModel):
     kind: history.AuthorKind
     label: str | None
-
-
-class ExperimentListCost(BaseModel):
-    state: history.CostState
-    nominal_usd: Decimal | None
-    measured_usd: Decimal | None
-    estimated_usd: Decimal | None
-    has_unavailable_cost: bool
 
 
 class ExperimentListItem(BaseModel):
@@ -166,8 +245,15 @@ class ExperimentListItem(BaseModel):
     dataset_id: uuid.UUID
     dataset_name: str
     author: ExperimentListAuthor
-    provider: str
-    model: str
+    provider: str | None
+    model: str | None
+    models: list[ModelKey]
+    dataset_rows: int
+    model_count: int
+    version_count: int
+    cell_count: int
+    unstarted_rows: int
+    open_reservations: int
     resolved_rows: int
     total_rows: int
     cost: ExperimentListCost
@@ -208,12 +294,55 @@ class ResultOut(BaseModel):
 
 class ResultsPage(BaseModel):
     experiment: ExperimentOut
+    selected_cell_id: uuid.UUID
     offset: int
     items: list[ResultOut]
 
 
+def _cost(cost: history.HistoryCost) -> ExperimentListCost:
+    return ExperimentListCost(
+        state=cost.state,
+        nominal_usd=cost.nominal_usd,
+        measured_usd=cost.measured_usd,
+        estimated_usd=cost.estimated_usd,
+        has_unavailable_cost=cost.has_unavailable_cost,
+    )
+
+
+def _cell(item: views.CellView) -> CellOut:
+    c, stats = item.cell, item.stats
+    priced = c.reservation_id is not None
+    return CellOut(
+        id=c.id,
+        prompt_version_id=c.prompt_version_id,
+        prompt_name=item.prompt_name,
+        version=item.version,
+        provider=c.provider,
+        model=c.model,
+        max_output_tokens=c.max_output_tokens,
+        status=cast(CellStatus, c.status),
+        error_code=cast(CellErrorCode | None, c.error_code),
+        finished_at=c.finished_at,
+        total=stats.total_rows,
+        unstarted_rows=stats.unstarted,
+        counts={s: item.counts[s] for s in RESULT_STATUSES},
+        cost=_cost(history.cost_of(stats)),
+        reserved_usd=c.reserved_usd,
+        released_usd=stats.released_usd,
+        overrun_usd=(stats.overrun_usd or Decimal(0)) if priced else None,
+        measured_usd=(stats.measured_usd or Decimal(0)) if priced else None,
+        estimated_usd=(stats.estimated_usd or Decimal(0)) if priced else None,
+    )
+
+
 def _out(view: ExperimentView) -> ExperimentOut:
-    e, c = view.experiment, view.cell
+    e = view.experiment
+    cells = [_cell(item) for item in view.cells]
+    stats = [item.stats for item in view.cells]
+    reserved = [c.reserved_usd for c in cells if c.reserved_usd is not None]
+    opened = [
+        c.reserved_usd for c in cells if c.reserved_usd is not None and c.released_usd is None
+    ]
     return ExperimentOut(
         id=e.id,
         project_id=e.project_id,
@@ -223,26 +352,30 @@ def _out(view: ExperimentView) -> ExperimentOut:
         created_by=e.created_by,
         created_at=e.created_at,
         finished_at=e.finished_at,
-        cell=CellOut(
-            id=c.id,
-            prompt_version_id=c.prompt_version_id,
-            provider=c.provider,
-            model=c.model,
-            max_output_tokens=c.max_output_tokens,
-            status=cast(CellStatus, c.status),
-            error_code=cast(CellErrorCode | None, c.error_code),
-            finished_at=c.finished_at,
-            reserved_usd=c.reserved_usd,
-            **(view.finance or {}),
-        ),
-        total=view.total,
-        counts={s: view.counts.get(s, 0) for s in RESULT_STATUSES},
+        cell=cells[0] if len(cells) == 1 else None,
+        cells=cells,
+        cell_count=len(cells),
+        dataset_rows=cells[0].total,
+        total=sum(c.total for c in cells),
+        counts={s: sum(c.counts[s] for c in cells) for s in RESULT_STATUSES},
+        resolved_rows=sum(r.resolved_rows for r in stats),
+        unstarted_rows=sum(r.unstarted for r in stats),
+        cost=_cost(history.combined_cost(stats)),
+        reserved_usd=sum(reserved, Decimal(0)) if reserved else None,
+        open_reservations=len(opened),
+        open_reserved_usd=sum(opened, Decimal(0)) if reserved else None,
+        overrun_usd=sum((c.overrun_usd or Decimal(0) for c in cells), Decimal(0))
+        if reserved
+        else None,
+        released_usd=sum((c.released_usd or Decimal(0) for c in cells), Decimal(0))
+        if reserved
+        else None,
     )
 
 
 def _result_out(r: Result, view: ExperimentView) -> ResultOut:
-    snapshot = view.cell.snapshot or {}
-    fake = view.cell.provider == "fake"
+    snapshot = view.selected.cell.snapshot or {}
+    fake = view.selected.cell.provider == "fake"
     return ResultOut(
         nominal_cost_usd=Decimal(0) if fake else r.cost_usd,
         cost_basis="fake"
@@ -340,29 +473,32 @@ async def list_project_experiments(
         else (first.has_more, first.has_opposite)
     )
     items: list[ExperimentListItem] = []
-    for row in rows:
+    for _, group in groupby(rows, key=lambda row: row.id):
+        cells = list(group)
+        row = cells[0]
         kind, label = history.author_of(row, ctx.user_id)
-        cost = history.cost_of(row)
+        models = sorted({(c.provider, c.model) for c in cells})
         items.append(
             ExperimentListItem(
                 id=row.id,
                 name=row.name,
-                status=cast(ExperimentStatus, row.status),
+                status=cast(ExperimentStatus, row.experiment_status),
                 created_at=row.created_at,
                 dataset_id=row.dataset_id,
                 dataset_name=row.dataset_name,
                 author=ExperimentListAuthor(kind=kind, label=label),
-                provider=row.provider,
-                model=row.model,
-                resolved_rows=row.resolved_rows,
-                total_rows=row.total_rows,
-                cost=ExperimentListCost(
-                    state=cost.state,
-                    nominal_usd=cost.nominal_usd,
-                    measured_usd=cost.measured_usd,
-                    estimated_usd=cost.estimated_usd,
-                    has_unavailable_cost=cost.has_unavailable_cost,
-                ),
+                provider=row.provider if len(models) == 1 else None,
+                model=row.model if len(models) == 1 else None,
+                models=[ModelKey(provider=p, model=m) for p, m in models],
+                dataset_rows=row.total_rows,
+                model_count=len(models),
+                cell_count=len(cells),
+                version_count=len({c.prompt_version_id for c in cells}),
+                resolved_rows=sum(c.resolved_rows for c in cells),
+                total_rows=sum(c.total_rows for c in cells),
+                unstarted_rows=sum(c.unstarted for c in cells),
+                open_reservations=sum(c.reserved_usd is not None and not c.released for c in cells),
+                cost=_cost(history.combined_cost(list(cells))),
             )
         )
     return ExperimentListPage(
@@ -375,38 +511,33 @@ async def list_project_experiments(
 @router.post(
     "/projects/{project_id}/experiments",
     status_code=status.HTTP_201_CREATED,
+    openapi_extra=body_schema(LAUNCH_BODY),
     responses={200: {"model": ExperimentOut, "description": "A repeat of the same launch."}},
 )
 async def create_experiment(
     project_id: uuid.UUID,
-    body: ExperimentIn,
+    org_id: uuid.UUID,
     response: Response,
     request: Request,
-    ctx: MemberContext,
     current: CsrfProtectedSession,
+    _member: MemberPrecheck,
     db: DbSession,
     settings: SettingsDep,
     run_settings: RunSettingsDep,
 ) -> ExperimentOut:
-    """Create an experiment with one cell and queue it. Members launch."""
+    """Atomically queue the Cartesian product. Members launch."""
+    body = await read_json(request, LAUNCH_BODY)
+    ctx = await enter_checked(db, current.user, org_id, Role.MEMBER)
     spec = LaunchRequest(
-        experiment_id=body.id,
-        name=body.name,
-        dataset_id=body.dataset_id,
-        prompt_version_id=body.prompt_version_id,
-        provider=body.provider,
-        model=body.model,
-        max_output_tokens=body.max_output_tokens,
+        body.id,
+        body.name,
+        body.selection(),
+        body.estimate_fingerprint if isinstance(body, MatrixLaunch) else None,
+        isinstance(body, ExperimentIn),
     )
-    quote = None
-    if (
-        body.provider == "groq"
-        and not await repo.get(db, ctx, body.id)
-        and not await experiments.was_reserved(db, ctx, body.id)
-    ):
-        quote = await experiments.estimate(
-            db, ctx, project_id, spec, settings.environment, run_settings
-        )
+    quote = await experiments.preview_launch(
+        db, ctx, project_id, spec, settings.environment, run_settings
+    )
     ctx = await lock_writer(db, request, current, ctx)
     launched = await experiments.launch(
         db,
@@ -428,7 +559,7 @@ async def create_experiment(
 async def get_experiment(
     experiment_id: uuid.UUID, ctx: MemberContext, db: DbSession
 ) -> ExperimentOut:
-    return _out(await experiments.get(db, ctx, experiment_id))
+    return _out(await views.read(db, ctx, experiment_id))
 
 
 @router.get("/experiments/{experiment_id}/results")
@@ -436,13 +567,17 @@ async def list_experiment_results(
     experiment_id: uuid.UUID,
     ctx: MemberContext,
     db: DbSession,
+    cell_id: uuid.UUID | None = None,
     offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> ResultsPage:
     """Rows in dataset order. The experiment comes along, so one poll shows both."""
-    view, page = await experiments.results_page(db, ctx, experiment_id, offset=offset, limit=limit)
+    view = await views.read(db, ctx, experiment_id, cell_id=cell_id, offset=offset, limit=limit)
     return ResultsPage(
-        experiment=_out(view), offset=offset, items=[_result_out(r, view) for r in page]
+        experiment=_out(view),
+        selected_cell_id=view.selected.cell.id,
+        offset=offset,
+        items=[_result_out(r, view) for r in view.items],
     )
 
 
@@ -456,7 +591,9 @@ async def cancel_experiment(
 ) -> ExperimentOut:
     """The author or an admin/owner. Safe to repeat: a finished experiment stays as it is."""
     ctx = await lock_writer(db, request, current, ctx)
-    view = await experiments.cancel(db, ctx, experiment_id, now=utc_now())
+    view = await experiments.cancel(
+        db, ctx, experiment_id, now=(await db.execute(select(func.clock_timestamp()))).scalar_one()
+    )
     await check_session(db, request, current)
     return _out(view)
 
@@ -474,50 +611,46 @@ async def delete_experiment(
     await check_session(db, request, current)
 
 
-class EstimateIn(BaseModel):
-    dataset_id: uuid.UUID
-    prompt_version_id: uuid.UUID
-    provider: str = Field(max_length=100)
-    model: str = Field(max_length=200)
-    max_output_tokens: int = Field(ge=1, le=2**31 - 1)
-
-
-@router.post("/projects/{project_id}/experiments/estimate")
+@router.post(
+    "/projects/{project_id}/experiments/estimate", openapi_extra=body_schema(ESTIMATE_BODY)
+)
 async def estimate_experiment(
+    org_id: uuid.UUID,
     project_id: uuid.UUID,
-    body: EstimateIn,
-    ctx: MemberContext,
-    _csrf: CsrfProtectedSession,
-    db: DbSession,
+    request: Request,
+    current: CsrfProtectedSession,
+    _member: MemberPrecheck,
+    db: ReadOnlySession,
     settings: SettingsDep,
     run_settings: RunSettingsDep,
 ) -> EstimateOut:
-    quote = await experiments.estimate(
-        db,
-        ctx,
-        project_id,
-        LaunchRequest(uuid.UUID(int=0), "", **body.model_dump()),
-        settings.environment,
-        run_settings,
+    body = await read_json(request, ESTIMATE_BODY)
+    ctx = await enter_checked(db, current.user, org_id, Role.MEMBER)
+    quote = await matrix.estimate(
+        db, ctx, project_id, body.selection(), settings.environment, run_settings
     )
-    t = quote.terms
-    model = t.model
-    assert model.rpm and model.tpm
-    warnings = ["tpd_unconfirmed"] if model.tpd is None else []
-    if model.tpd is not None and quote.limiter_total > model.tpd:
-        warnings.append("estimate_exceeds_tpd")
-    if quote.limiter_largest > model.context_window:
-        warnings.append("estimate_exceeds_context_window")
-    if quote.limiter_largest > model.tpm:
-        warnings.append("estimate_exceeds_tpm")
+    cells = [
+        CellEstimateOut(
+            provider=p,
+            model=m,
+            prompt_version_id=v,
+            max_calls=c.terms.max_calls,
+            max_tokens=c.terms.max_tokens,
+            nominal_reserve_usd=c.reserve,
+        )
+        for (p, m, v), c in quote.cells.items()
+    ]
     return EstimateOut(
-        rows=quote.count,
-        max_calls=t.max_calls,
-        max_tokens=t.max_tokens,
+        rows=quote.rows,
+        cell_count=len(cells),
+        cells=cells,
+        base_calls=quote.rows * len(cells),
+        row_authorization_cap=budget.ROW_CAP,
+        max_calls=quote.max_calls,
+        max_tokens=quote.max_tokens,
         nominal_reserve_usd=quote.reserve,
-        price_table_version=t.version,
-        warnings=warnings,
-        estimated_seconds=max(
-            ceil(60 * quote.count / model.rpm), ceil(60 * quote.limiter_total / model.tpm)
-        ),
+        price_table_version=next(iter(quote.cells.values())).terms.version,
+        warnings=quote.warnings,
+        estimated_seconds=quote.seconds,
+        fingerprint=quote.fingerprint,
     )

@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.errors import BudgetInsufficient, Conflict, RunCapExceeded
 from benchpress_api.models import BudgetEntry, BudgetPool
-from benchpress_api.repositories import datasets
 from benchpress_api.services.pricing import ModelPrice
 from benchpress_api.services.prompt_template import PromptSize
 from benchpress_api.tenancy import OrgContext
@@ -29,6 +28,10 @@ class ReservationTerms(BaseModel):
     input_bytes: int
     max_calls: int
     max_tokens: int = 0
+    # Snapshots created before matrix launches contain only the local limits.
+    cell_count: int = 1
+    experiment_max_calls: int | None = None
+    experiment_max_tokens: int | None = None
 
     def limiter_tokens(self, estimated_input: int) -> int:
         return (estimated_input - self.overhead + 3) // 4 + self.limiter_overhead + self.max_output
@@ -37,45 +40,16 @@ class ReservationTerms(BaseModel):
 def row_estimate(
     terms: ReservationTerms, layout: PromptSize, data: Mapping[str, Any]
 ) -> tuple[int, Decimal]:
-    size = layout.rendered_bytes(data)
+    return estimate_size(terms, layout.rendered_bytes(data))
+
+
+def estimate_size(terms: ReservationTerms, size: int) -> tuple[int, Decimal]:
     tokens = size + terms.overhead
     if size > terms.input_bytes or tokens > 2**31 - 1:
         raise RunCapExceeded
     price = terms.model.prices.upper_cost(tokens, terms.max_output)
     assert price is not None
     return tokens, price
-
-
-async def estimate_rows(
-    db: AsyncSession,
-    ctx: OrgContext,
-    dataset_id: uuid.UUID,
-    count: int,
-    system: str,
-    template: str,
-    terms: ReservationTerms,
-) -> tuple[Decimal, int, int]:
-    if count > terms.max_calls:
-        raise RunCapExceeded
-    total = Decimal(0)
-    largest = 0
-    limiter_total = 0
-    limiter_largest = 0
-    layout = PromptSize.compile(system, template)
-    for offset in range(0, count, 64):
-        rows = await datasets.list_items(db, ctx, dataset_id, offset=offset, limit=64)
-        if len(rows) != min(64, count - offset):
-            raise Conflict
-        for row in rows:
-            tokens, price = row_estimate(terms, layout, row)
-            largest = max(largest, tokens + terms.max_output)
-            total += price
-            limiter = terms.limiter_tokens(tokens)
-            limiter_total += limiter
-            limiter_largest = max(limiter_largest, limiter)
-    terms.max_calls = min(count * ROW_CAP, terms.max_calls)
-    terms.max_tokens = terms.max_calls * largest
-    return total, limiter_total, limiter_largest
 
 
 class Summary(BaseModel):

@@ -31,6 +31,11 @@ def test_history_never_turns_unavailable_rows_into_zero() -> None:
         measured_usd=None,
         estimated_usd=None,
         released=False,
+        released_usd=None,
+        overrun_usd=None,
+        prompt_version_id=uuid.uuid4(),
+        experiment_status="running",
+        reserved_usd=Decimal("1"),
         has_more=False,
         has_opposite=False,
     )

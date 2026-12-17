@@ -5,8 +5,7 @@ import base64
 import logging
 import multiprocessing
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -16,7 +15,8 @@ import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
-from fastapi import FastAPI
+from financial_support import CANARY, Demo, deliver, expire, next_send
+from financial_support import demo as demo
 from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
@@ -39,164 +39,6 @@ from benchpress_worker.runner import execute
 from world import SET_ORG, World, sign_in
 
 pytestmark = pytest.mark.anyio
-CANARY = "offline-only-finance-canary-one"
-
-
-@dataclass
-class Demo:
-    client: AsyncClient
-    org: uuid.UUID
-    worker: AsyncEngine
-    settings: RunSettings
-    runtime: Runtime
-    methods: list[str]
-    headers: dict[str, str]
-    budget_url: str
-    url: str
-    body: dict[str, Any]
-    reply: list[httpx2.Response | Callable[[httpx2.Request], Awaitable[httpx2.Response]]]
-    keys: set[str]
-
-    async def launch(self) -> dict[str, Any]:
-        response = await self.client.post(self.url, json=self.body, headers=self.headers)
-        assert response.status_code == 201, response.text
-        return response.json()
-
-    async def history(self) -> dict[str, Any]:
-        response = await self.client.get(self.url)
-        assert response.status_code == 200, response.text
-        assert CANARY not in response.text
-        (item,) = response.json()["items"]
-        assert item["id"] == self.body["id"]
-        return item
-
-    async def take(self) -> FinancialExecution:
-        job = await claim(self.worker, self.settings)
-        assert job is not None
-        return FinancialExecution(self.worker, job, self.settings, Fake("dev", self.settings))
-
-    async def ledger(self) -> list[tuple[Any, ...]]:
-        async with self.worker.begin() as conn:
-            await conn.execute(SET_ORG, {"v": str(self.org)})
-            return [
-                tuple(r)
-                for r in (
-                    await conn.execute(
-                        text("""SELECT kind,subtype,amount_usd,basis FROM budget_ledger
-                WHERE org_id=:org ORDER BY created_at,kind"""),
-                        {"org": self.org},
-                    )
-                )
-            ]
-
-    @property
-    def experiment(self) -> str:
-        return f"/api/orgs/{self.org}/experiments/{self.body['id']}"
-
-
-@pytest.fixture
-async def demo(
-    app: FastAPI,
-    everyone: World,
-    client: AsyncClient,
-    worker_engine: AsyncEngine,
-    monkeypatch: pytest.MonkeyPatch,
-    request: pytest.FixtureRequest,
-) -> AsyncIterator[Demo]:
-    snapshot = PriceSnapshot.model_validate_json(
-        (Path(__file__).parents[1] / "fixtures/prices-synthetic.json").read_bytes()
-    )
-    entry = snapshot.models[0].model_copy(update={"rpm": 1000, "rpd": 100_000, "tpm": 100_000})
-    monkeypatch.setattr(
-        models_catalog,
-        "load_price_snapshot",
-        lambda: snapshot.model_copy(update={"models": (entry,)}),
-    )
-    options = getattr(request, "param", {})
-    if options.get("dollars"):
-        entry = entry.model_copy(
-            update={
-                "budget_overhead_tokens": 2000,
-                "prices": Prices.model_validate(
-                    {"input_usd_per_token": "0.001", "output_usd_per_token": "0.001"}
-                ),
-            }
-        )
-    settings = RunSettings(groq_launch_enabled=True)
-    monkeypatch.setattr(app.state, "run_settings", settings)
-    methods: list[str] = []
-    reply: list[httpx2.Response | Callable[[httpx2.Request], Awaitable[httpx2.Response]]] = []
-    keys = {CANARY}
-
-    async def respond(req: httpx2.Request) -> httpx2.Response:
-        assert req.url.host == "api.groq.com" and "cookie" not in req.headers
-        assert req.headers["authorization"].removeprefix("Bearer ") in keys
-        methods.append(req.method)
-        if req.method == "GET":
-            return httpx2.Response(200)
-        result = reply.pop(0) if reply else httpx2.Response(200, json=response_data())
-        return await result(req) if callable(result) else result
-
-    async with open_groq(settings, transport=httpx2.MockTransport(respond)) as adapter:
-        monkeypatch.setattr(app.state, "provider_key_checker", adapter)
-        runtime = Runtime(adapter, app.state.key_cipher)
-        org = everyone.org_a
-        prefix = f"/api/orgs/{org}"
-        owner = await sign_in(client, "alice@example.com")
-        saved = await client.post(
-            prefix + "/provider-keys", json={"provider": "groq", "api_key": CANARY}, headers=owner
-        )
-        assert saved.status_code == 201, saved.text
-        settings.groq_free_revisions = frozenset({(org, uuid.UUID(saved.json()["id"]), 1)})
-        funded = await client.put(
-            prefix + "/budget",
-            headers=owner,
-            json={
-                "operation_id": str(uuid.uuid4()),
-                "amount_usd": "10" if options.get("dollars") else "1",
-            },
-        )
-        assert funded.status_code == 200, funded.text
-        member = await sign_in(client, "carol@example.com")
-
-        async def create(url: str, data: dict[str, Any]) -> dict[str, Any]:
-            result = await client.post(url, headers=member, json=data)
-            assert result.status_code == 201, result.text
-            return result.json()
-
-        project = await create(prefix + "/projects", {"name": "Offline finance"})
-        base = prefix + "/projects/" + project["id"]
-        dataset = await create(
-            base + "/datasets",
-            {
-                "name": "Questions",
-                "items": [{"q": "question"} for _ in range(options.get("rows", 1))],
-            },
-        )
-        prompt = await create(base + "/prompts", {"name": "Question", "user_template": "{{q}}"})
-        body = dict(
-            id=str(uuid.uuid4()),
-            name="Offline run",
-            provider="groq",
-            model=entry.model,
-            max_output_tokens=16,
-            dataset_id=dataset["id"],
-            prompt_version_id=prompt["version"]["id"],
-        )
-        yield Demo(
-            client,
-            org,
-            worker_engine,
-            settings,
-            runtime,
-            methods,
-            member,
-            prefix + "/budget",
-            base + "/experiments",
-            body,
-            reply,
-            keys,
-        )
 
 
 async def test_offline_financial_execution(demo: Demo) -> None:
@@ -231,26 +73,6 @@ async def test_offline_financial_execution(demo: Demo) -> None:
     assert replay.status_code == 200 and replay.json()["status"] == "completed"
     assert await demo.ledger() == before
     assert demo.methods == ["GET", "POST"]
-
-
-async def next_send(demo: Demo, worker: FinancialExecution) -> Send:
-    row = await worker.candidate()
-    assert isinstance(row, Candidate)
-    authorized = await worker.authorize(row, demo.runtime)
-    assert authorized
-    return authorized
-
-
-async def deliver(demo: Demo, worker: FinancialExecution, send: Send) -> None:
-    result = await demo.runtime.adapter.complete(send.row.request, send.secret)
-    await worker.record_outcome(send, result, 1)
-
-
-async def expire(demo: Demo, job: uuid.UUID) -> None:
-    async with demo.worker.begin() as conn:
-        await conn.execute(
-            text("UPDATE job_queue SET lease_until=clock_timestamp() WHERE id=:job"), {"job": job}
-        )
 
 
 @pytest.mark.parametrize("demo", [{"rows": 3, "dollars": True}], indirect=True)

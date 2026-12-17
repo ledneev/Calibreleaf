@@ -26,6 +26,7 @@ class RunSettings(BaseSettings):
 
     groq_launch_enabled: bool = False
     groq_free_revisions: frozenset[tuple[uuid.UUID, uuid.UUID, int]] = frozenset()
+    max_cells_per_experiment: int = Field(default=12, ge=1, le=12)
     max_calls_per_experiment: int = Field(default=20_000, ge=1, le=20_000)
     budget_overhead_tokens_default: int = Field(default=512, ge=0, le=2**31 - 1)
     limiter_overhead_tokens_default: int = Field(default=128, ge=0, le=2**31 - 1)
