@@ -153,6 +153,20 @@ Use the isolated setup in [CI](.github/workflows/ci.yml) and run
 `pnpm --filter web e2e:financial`. It checks every position and ledger entry against
 fixed expectations, including a partial Stop and a control without checks.
 
+### Compare configurations
+
+Open a matrix from Experiment History. Set Minimum quality (default 85%) and sort by
+quality, nominal cost or p50. Best value marks every lowest measured nominal cost among
+fully evaluated configurations meeting the threshold in this experiment. A prompt
+version filter only changes which rows are visible. Use View rows to inspect individual
+answers and check outcomes. See [eligibility and sampling](docs/adr/0008-experiments-and-runs.md#4-entities-statuses-and-job-granularity).
+
+The offline financial suite also checks a change of winner between 60% and 61%.
+For the separate PostgreSQL read benchmark, set `BENCHPRESS_TEST_MATRIX_PERF=1` for
+`uv run pytest -sv apps/api/tests/test_evaluation_performance.py -k checked_results_plan`
+only. This loads 4 × 5,000 and 12 × 1,666 results with four checks each. Each page has
+three warmups and twenty measured reads. The Results p95 target is below two seconds.
+
 ### Nominal experiment budgets
 
 Members can preview the entire priced matrix at the project's `experiments/estimate` endpoint
