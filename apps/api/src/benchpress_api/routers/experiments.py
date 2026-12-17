@@ -329,7 +329,18 @@ class ResultOut(BaseModel):
     finished_at: datetime | None
 
 
+class CellLatencyOut(BaseModel):
+    cell_id: uuid.UUID
+    observed: int = Field(ge=0, description="Succeeded rows with a recorded duration.")
+    p50_ms: int | None = Field(
+        ge=0, description="Lower median in ms over these rows, null without observations."
+    )
+
+
 class ResultsPage(BaseModel):
+    latencies: list[CellLatencyOut] = Field(
+        description="One summary per configuration across all pages in this snapshot."
+    )
     experiment: ExperimentOut
     selected_cell_id: uuid.UUID
     offset: int
@@ -622,7 +633,18 @@ async def list_experiment_results(
 ) -> ResultsPage:
     """Rows in dataset order. The experiment comes along, so one poll shows both."""
     view = await views.read(db, ctx, experiment_id, cell_id=cell_id, offset=offset, limit=limit)
+    latencies = []
+    for item in view.cells:
+        assert item.latency is not None
+        latencies.append(
+            CellLatencyOut(
+                cell_id=item.cell.id,
+                observed=item.latency.observed,
+                p50_ms=item.latency.p50_ms,
+            )
+        )
     return ResultsPage(
+        latencies=latencies,
         experiment=_out(view),
         selected_cell_id=view.selected.cell.id,
         offset=offset,

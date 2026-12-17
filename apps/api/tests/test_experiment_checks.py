@@ -268,6 +268,17 @@ async def test_fake_quality_rows_and_legacy_na(demo: Demo) -> None:
     ]
     assert pages[0]["experiment"] == pages[1]["experiment"]
     run = pages[0]["experiment"]
+    assert (
+        pages[0]["latencies"]
+        == pages[1]["latencies"]
+        == [
+            dict(
+                cell_id=run["cell"]["id"],
+                observed=2,
+                p50_ms=min(page["items"][0]["latency_ms"] for page in pages),
+            )
+        ]
+    )
     assert run["status"] == "completed"
     assert run["cell"]["quality"] == dict(
         planned=2,
@@ -350,6 +361,10 @@ async def test_priced_partial_coverage_and_no_effect_on_execution_or_cost(
         "succeeded",
     ]
     assert run["status"] == "completed_with_errors" and run["open_reservations"] == 0
+    durations = sorted(r["latency_ms"] for r in items if r["status"] == "succeeded")
+    assert page.json()["latencies"] == [
+        dict(cell_id=run["cell"]["id"], observed=3, p50_ms=durations[1])
+    ]
     assert run["cell"]["quality"] == dict(
         planned=5,
         evaluated=2,

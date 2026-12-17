@@ -197,6 +197,7 @@ function setup({
           max_output_tokens: 256,
         }),
         offset: 0,
+        latencies: [{ cell_id: "00000000-0000-4000-8000-0000000000c1", observed: 0, p50_ms: null }],
         selected_cell_id: "00000000-0000-4000-8000-0000000000c1",
         items: [],
       }),

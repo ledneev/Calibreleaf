@@ -71,6 +71,12 @@ class Outcome:
 
 
 @dataclass(frozen=True, slots=True)
+class Latency:
+    observed: int
+    p50_ms: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class CellView:
     cell: ExperimentCell
     prompt_name: str
@@ -78,6 +84,7 @@ class CellView:
     stats: CellStats
     counts: dict[str, int]
     quality: Quality | None
+    latency: Latency | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,11 +97,17 @@ class ExperimentView:
     verdicts: dict[uuid.UUID, list[Outcome]]
 
 
-def stats_sql(*, details: bool) -> str:
+def stats_sql(*, details: bool, include_latency: bool = False) -> str:
     """The two independent aggregates are correlated to e (experiment) and c (cell)."""
     counts = ""
     if details:
         counts = "".join(f"count(*) FILTER (WHERE status='{s}') AS n_{s}," for s in RESULT_STATUSES)
+    # Only paged Results reads need a sort. Keep launch, Stop and History lightweight.
+    if include_latency:
+        observed = "status='succeeded' AND latency_ms IS NOT NULL AND latency_ms >= 0"
+        counts += f"""count(*) FILTER (WHERE {observed}) AS observed,
+                      percentile_disc(0.5) WITHIN GROUP (ORDER BY latency_ms)
+                          FILTER (WHERE {observed}) AS p50_ms,"""
     return f"""SELECT r.*, a.* FROM LATERAL (
             SELECT {counts} count(*) AS result_rows,
                    count(*) FILTER (WHERE status IN
@@ -187,14 +200,16 @@ async def read(
         for f in fields(CellStats)
         if f.name not in {"provider", "model", "status", "total_rows"}
     ]
+    include_latency = limit > 0
     stats = (
-        text(stats_sql(details=True))
+        text(stats_sql(details=True, include_latency=include_latency))
         .columns(
             **{
                 n: Numeric() if n.endswith("_usd") else Boolean() if n == "released" else Integer()
                 for n in names
             },
             **{f"n_{s}": Integer() for s in RESULT_STATUSES},
+            **({"observed": Integer(), "p50_ms": Integer()} if include_latency else {}),
         )
         .lateral("stats")
     )
@@ -323,6 +338,7 @@ async def read(
                 )
                 if experiment.check_count
                 else None,
+                Latency(data["observed"], data["p50_ms"]) if include_latency else None,
             )
         if result is not None:
             items.append(result)

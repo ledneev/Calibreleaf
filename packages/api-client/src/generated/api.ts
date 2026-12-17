@@ -64,6 +64,17 @@ export interface CellEstimateOut {
   nominal_reserve_usd: string;
 }
 
+export interface CellLatencyOut {
+  cell_id: string;
+  /**
+   * Succeeded rows with a recorded duration.
+   * @minimum 0
+   */
+  observed: number;
+  /** Lower median in ms over these rows, null without observations. */
+  p50_ms: number | null;
+}
+
 export type CellOutStatus = (typeof CellOutStatus)[keyof typeof CellOutStatus];
 
 export const CellOutStatus = {
@@ -758,6 +769,8 @@ export interface ResultOut {
 }
 
 export interface ResultsPage {
+  /** One summary per configuration across all pages in this snapshot. */
+  latencies: CellLatencyOut[];
   experiment: ExperimentOut;
   selected_cell_id: string;
   offset: number;

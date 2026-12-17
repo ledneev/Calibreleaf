@@ -103,6 +103,7 @@ const row = (overrides: Partial<ResultOut> & Pick<ResultOut, "item_idx">): Resul
 
 const page = (meta: ExperimentOut, items: ResultOut[] = []): ResultsPage => ({
   experiment: meta,
+  latencies: meta.cells.map(cell => ({ cell_id: cell.id, observed: 0, p50_ms: null })),
   selected_cell_id: meta.cells[0]?.id ?? "",
   offset: 0,
   items,
