@@ -489,8 +489,11 @@ test("cell navigation resets the page and never labels the old outputs as new on
   expect(selected?.get("offset")).toBe("0");
   expect(address()).toBe(PATH + "?cell=" + second.id);
   expect(screen.queryByText("v1 row 51")).not.toBeInTheDocument();
+  const prompt = screen.getByRole("combobox", { name: "Prompt version" });
+  prompt.focus();
   resolve?.();
   expect(await screen.findByText("v2 row 1")).toBeVisible();
+  expect(prompt).toHaveFocus();
   expect(screen.getByRole("button", { name: /View rows for .*Prompt v2/ })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -643,6 +646,19 @@ test("an unchecked legacy experiment has no quality score", async () => {
   setup();
   expect(await screen.findByText(/coverage and pass rate are N\/A/)).toBeVisible();
   expect(screen.queryByText("0%")).not.toBeInTheDocument();
+});
+
+test("filtering out the winner preserves the global decision without refetching", async () => {
+  const { polls } = setup({ answers: [() => HttpResponse.json(privateRun())] });
+  expect(await screen.findByText("Best value", { exact: true })).toBeVisible();
+  const select = screen.getByRole("combobox", { name: "Prompt version" });
+  await userEvent.selectOptions(select, second.prompt_version_id);
+  expect(await screen.findByText(/1 best value hidden/)).toBeVisible();
+  expect(screen.queryByText("Best value", { exact: true })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Show all" }));
+  expect(await screen.findByText("Best value", { exact: true })).toBeVisible();
+  expect(select).toHaveFocus();
+  expect(polls()).toBe(1);
 });
 
 function privateRun() {

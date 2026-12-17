@@ -137,15 +137,15 @@ function Experiment({ experimentId }: { experimentId: string }) {
     void cache.invalidateQueries({ queryKey: getListProjectExperimentsQueryKey(org.id, project) });
   }, [cache, org.id, priced, project, terminal, open]);
   const heading = useRef<HTMLHeadingElement>(null);
-  const focusCell = useRef<string | null>(null);
+  const focusCell = useRef<{ id: string; trigger: Element | null } | null>(null);
   useLayoutEffect(() => {
     if (
       focusCell.current &&
       !page.isPlaceholderData &&
-      page.data?.selected_cell_id === focusCell.current &&
+      page.data?.selected_cell_id === focusCell.current.id &&
       !page.error
     ) {
-      heading.current?.focus();
+      if (document.activeElement === focusCell.current.trigger) heading.current?.focus();
       focusCell.current = null;
     }
   }, [page.data, page.isPlaceholderData, page.error, requested]);
@@ -226,7 +226,7 @@ function Experiment({ experimentId }: { experimentId: string }) {
           choose={(id) => {
             if (id === cell.id && !page.isPlaceholderData) heading.current?.focus();
             else {
-              focusCell.current = id;
+              focusCell.current = { id, trigger: document.activeElement };
               show(id, id === cell.id ? offset : 0);
             }
           }}
