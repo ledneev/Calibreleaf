@@ -11,7 +11,7 @@ from benchpress_api.run_settings import RunSettings
 from benchpress_worker.queue import Claim
 
 from worker_support import set_lease, take
-from world import SET_ORG, Run, World, seed_run
+from world import SET_ORG, Run, World, add_results, seed_run
 
 pytestmark = pytest.mark.anyio
 Sessions = async_sessionmaker[AsyncSession]
@@ -103,6 +103,8 @@ async def test_complete_fake_outcomes_are_immutable_even_under_a_replacement_cla
     worker_engine: AsyncEngine,
 ) -> None:
     run = await seed_run(app_sessions, world.org_a, world.alice, checks=RULES)
+    with pytest.raises(IntegrityError, match="invalid checked success transition"):
+        await add_results(worker_engine, run, status="succeeded")
     settings = RunSettings()
     worker = await take(worker_engine, settings)
     assert await worker.initialize()
@@ -160,6 +162,7 @@ async def test_complete_fake_outcomes_are_immutable_even_under_a_replacement_cla
         await conn.execute(INSERT, [values, values | dict(i=2)])
     for engine in (app_engine, worker_engine):
         async with engine.begin() as conn:
+            assert await conn.scalar(text("select count(*) from check_results")) == 0
             for org, n in [(world.org_b, 0), (run.org_id, 2)]:
                 await conn.execute(SET_ORG, {"v": str(org)})
                 assert (
@@ -172,6 +175,9 @@ async def test_complete_fake_outcomes_are_immutable_even_under_a_replacement_cla
                 with pytest.raises(ProgrammingError, match="permission denied"):
                     async with conn.begin_nested():
                         await conn.execute(text(sql))
+            # Clear the local GUC while the same physical connection still has a visible pair.
+            await conn.execute(SET_ORG, {"v": ""})
+            assert await conn.scalar(text("select count(*) from check_results")) == 0
     async with worker_engine.begin() as conn:
         await set_lease(conn, run, -1)
     replacement = await take(worker_engine, settings)

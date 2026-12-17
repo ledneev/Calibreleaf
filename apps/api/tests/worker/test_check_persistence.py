@@ -403,3 +403,36 @@ async def test_fake_expiry_during_record_rolls_back(
         event.remove(worker_engine.sync_engine, "after_cursor_execute", delay)
     assert hit and (await result_rows(worker_engine, run)) == [(0, "running", 1, None)]
     assert await persisted(worker_engine, run.org_id) == []
+
+
+@pytest.mark.parametrize("changed", ["answer", "verdict"])
+async def test_fake_receipt_must_match_the_answer_and_every_check(
+    world: World,
+    app_sessions: Sessions,
+    worker_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    changed: str,
+) -> None:
+    run = await seed_run(app_sessions, world.org_a, world.alice, checks=({"kind": "json_valid"},))
+    worker = await take(worker_engine, RunSettings())
+    assert await worker.initialize()
+    call = await worker.next_call()
+    assert call
+    answer = await worker.fake(call.input)
+    record = worker.record
+
+    async def lose(original: AuthorizedCall, result: Answer | None, latency: int) -> None:
+        assert result and original.verdicts == (evaluation.Verdict(False, "json_invalid"),)
+        if changed == "answer":
+            result = replace(result, text="different answer")
+        else:
+            original = replace(original, verdicts=(evaluation.ERROR,))
+        await record(original, result, latency)
+        raise lost_ack()
+
+    monkeypatch.setattr(worker, "record", lose)
+    error = "Fake receipt differs" if changed == "answer" else "Evaluation receipt differs"
+    with pytest.raises(RuntimeError, match=error):
+        await worker.finish_fake(call, answer, 17)
+    assert len(await persisted(worker_engine, run.org_id)) == 1
+    assert (await result_rows(worker_engine, run))[1][1] == "pending"

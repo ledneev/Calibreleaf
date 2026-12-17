@@ -33,11 +33,26 @@ from world import SET_ORG, sign_in
 pytestmark = pytest.mark.anyio
 
 
-async def matrix(demo: Demo, patch: pytest.MonkeyPatch) -> dict[str, Any]:
-    quote = await estimate_matrix(demo, await configure_matrix(demo, patch))
+async def matrix(demo: Demo, patch: pytest.MonkeyPatch, *, checked: bool = False) -> dict[str, Any]:
+    selection = await configure_matrix(demo, patch)
+    if checked:
+        selection["checks"] = [{"kind": "json_valid"}, {"kind": "json_schema", "schema_text": "{}"}]
+    quote = await estimate_matrix(demo, selection)
     assert quote["cell_count"] == 4
     await demo.launch()
     return quote
+
+
+async def check_coverage(demo: Demo, view: dict[str, Any], evaluated: int) -> None:
+    for cell in view["cells"]:
+        quality = cell["quality"]
+        assert quality["evaluated"] == cell["counts"]["succeeded"]
+        assert quality["passed"] + quality["failed"] == quality["evaluated"]
+        assert quality["not_evaluated"] == view["dataset_rows"] - quality["evaluated"]
+    assert sum(c["quality"]["evaluated"] for c in view["cells"]) == evaluated
+    async with demo.worker.begin() as conn:
+        await conn.execute(SET_ORG, {"v": str(demo.org)})
+        assert await conn.scalar(text("select count(*) from check_results")) == 2 * evaluated
 
 
 async def run_next(demo: Demo) -> None:
@@ -131,10 +146,11 @@ async def test_full_dataset_in_every_cell(demo: Demo, monkeypatch: pytest.Monkey
 
 
 @pytest.mark.parametrize("demo", [{"rows": 2}], indirect=True)
+@pytest.mark.parametrize("with_checks", [False, True])
 async def test_mixed_stop_preserves_authorized_and_absent_positions(
-    demo: Demo, monkeypatch: pytest.MonkeyPatch
+    demo: Demo, monkeypatch: pytest.MonkeyPatch, with_checks: bool
 ) -> None:
-    await matrix(demo, monkeypatch)
+    await matrix(demo, monkeypatch, checked=with_checks)
     await run_next(demo)
     a, b = await demo.take(), await demo.take()
     assert await a.initialize() and await b.initialize()
@@ -163,13 +179,16 @@ async def test_mixed_stop_preserves_authorized_and_absent_positions(
     assert end["counts"]["not_run"] == end["counts"]["cancelled"] == 1
     assert end["counts"]["succeeded"] == 4
     assert demo.methods == ["GET"] + ["POST"] * 4
+    if with_checks:
+        await check_coverage(demo, end, 4)
     await check_closed(demo, 4)
 
 
+@pytest.mark.parametrize("with_checks", [False, True])
 async def test_lost_release_ack_and_takeover_with_live_sibling(
-    demo: Demo, monkeypatch: pytest.MonkeyPatch
+    demo: Demo, monkeypatch: pytest.MonkeyPatch, with_checks: bool
 ) -> None:
-    await matrix(demo, monkeypatch)
+    await matrix(demo, monkeypatch, checked=with_checks)
     a, b = await demo.take(), await demo.take()
     original = a.record_outcome
     calls = 0
@@ -201,12 +220,15 @@ async def test_lost_release_ack_and_takeover_with_live_sibling(
         and Decimal(end["cost"]["estimated_usd"]) == stale.row.estimate
     )
     assert demo.methods == ["GET", "POST", "POST", "POST"]
+    if with_checks:
+        await check_coverage(demo, end, 3)
     await check_closed(demo, 4)
 
 
 @pytest.mark.parametrize("demo", [{"rows": 5000}], indirect=True)
+@pytest.mark.parametrize("with_checks", [False, True])
 async def test_last_slot_across_cells_and_restart(
-    demo: Demo, monkeypatch: pytest.MonkeyPatch
+    demo: Demo, monkeypatch: pytest.MonkeyPatch, with_checks: bool
 ) -> None:
     owner = await sign_in(demo.client, "alice@example.com")
     assert (
@@ -217,7 +239,7 @@ async def test_last_slot_across_cells_and_restart(
         )
     ).status_code == 200
     demo.headers = await sign_in(demo.client, "carol@example.com")
-    quote = await matrix(demo, monkeypatch)
+    quote = await matrix(demo, monkeypatch, checked=with_checks)
     assert quote["base_calls"] == quote["max_calls"] == 20_000
     a, b = await last_slot(demo)
     first, second = await asyncio.gather(a.candidate(), b.candidate())
@@ -242,6 +264,8 @@ async def test_last_slot_across_cells_and_restart(
     assert [c["error_code"] for c in end["cells"] if c["error_code"]] == ["cap_exhausted"]
     assert demo.methods == ["GET"]
     assert await debits(demo) == committed
+    if with_checks:
+        await check_coverage(demo, end, 0)
     await check_closed(demo, 1)
 
 
@@ -417,8 +441,11 @@ async def test_matrix_close_policy_checks_live_parent_claim_and_amount(
     assert (await detail(demo))["open_reservations"] == 4
 
 
-async def test_claimed_queued_stop(demo: Demo, monkeypatch: pytest.MonkeyPatch) -> None:
-    await matrix(demo, monkeypatch)
+@pytest.mark.parametrize("with_checks", [False, True])
+async def test_claimed_queued_stop(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch, with_checks: bool
+) -> None:
+    await matrix(demo, monkeypatch, checked=with_checks)
     a, b = await demo.take(), await demo.take()
     end = await cancel(demo)
     assert end["status"] == "cancelled" and end["unstarted_rows"] == 4
@@ -426,6 +453,8 @@ async def test_claimed_queued_stop(demo: Demo, monkeypatch: pytest.MonkeyPatch) 
     await run_next(demo)
     await run_next(demo)
     assert await detail(demo) == end
+    if with_checks:
+        await check_coverage(demo, end, 0)
     await check_closed(demo, 0)
 
 

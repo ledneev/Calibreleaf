@@ -2,7 +2,7 @@
 
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from test_groq_completion import response_data
 
+from benchpress_api.providers.base import CompletionResult
 from benchpress_api.providers.groq import open_groq
 from benchpress_api.run_settings import RunSettings
 from benchpress_api.services import models_catalog
@@ -194,6 +195,11 @@ async def next_send(demo: Demo, worker: FinancialExecution) -> Send:
 
 async def deliver(demo: Demo, worker: FinancialExecution, send: Send) -> None:
     result = await demo.runtime.adapter.complete(send.row.request, send.secret)
+    if isinstance(result, CompletionResult) and worker.specs:
+        send = replace(
+            send,
+            verdicts=await worker.evaluate(send.row.expected, result.text, result.output_truncated),
+        )
     await worker.record_outcome(send, result, 1)
 
 
