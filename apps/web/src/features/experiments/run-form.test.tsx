@@ -220,6 +220,37 @@ async function fillAndRun(template = "Q: {{question}}") {
 }
 
 describe("the run form on the dataset page", () => {
+  test("reports unavailable limits and retries without losing the prompt or launching", async () => {
+    const { launches, prompts } = setup();
+    let fail: (() => void) | undefined;
+    const pending = new Promise<void>((ready) => {
+      fail = ready;
+    });
+    // A definitive response avoids the query client's automatic 5xx retry.
+    const unavailable = async () => {
+      await pending;
+      const error = { code: "synthetic-private-diagnostic" };
+      return HttpResponse.json({ error }, { status: 404 });
+    };
+    server.use(http.get("/api/limits", unavailable, { once: true }));
+    const run = await form();
+    const prompt = within(run).getByRole("textbox", { name: "Prompt" });
+    try {
+      expect(within(run).getByText("Loading check limits…")).toBeVisible();
+      await typeText(prompt, "{{question}}");
+    } finally {
+      fail?.();
+    }
+    const retry = await within(run).findByRole("button", { name: "Retry limits" });
+    expect(within(run).getByText(/Quality checks are unavailable/)).toBeVisible();
+    expect(screen.queryByText(/synthetic-private/)).toBeNull();
+    await userEvent.click(retry);
+    expect(await within(run).findByRole("button", { name: "Add check" })).toBeEnabled();
+    expect(prompt).toHaveValue("{{question}}");
+    expect(launches).toHaveLength(0);
+    expect(prompts).toHaveLength(0);
+  });
+
   test("no models (production today): says so, offers no form", async () => {
     setup({ models: [] });
 

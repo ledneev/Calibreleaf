@@ -102,7 +102,7 @@ function ScopedRunForm(props: Props) {
           {...props}
           first={firstModel}
           models={models.data ?? []}
-          limits={limits.data}
+          limitsQuery={limits}
           launch={launch}
         />
       ) : models.isPending ? (
@@ -134,15 +134,16 @@ function Form({
   columns,
   first,
   models,
-  limits,
+  limitsQuery,
   launch,
   projectId,
 }: Props & {
   first: ModelOut;
   models: ModelOut[];
-  limits: LimitsOut | undefined;
+  limitsQuery: ReturnType<typeof useGetLimits<LimitsOut>>;
   launch: ReturnType<typeof useRun>;
 }) {
+  const limits = limitsQuery.data;
   const [name, setName] = useState(datasetName + " run");
   const [checks, setChecks] = useState<Check[]>([]);
   const [checkAttempted, setCheckAttempted] = useState(false);
@@ -445,6 +446,27 @@ function Form({
           )}
         </div>
 
+        {limitsQuery.isPending && (
+          <p role="status" className="text-label text-muted-foreground">
+            Loading check limits…
+          </p>
+        )}
+        {limitsQuery.isError && (
+          <Alert variant="destructive" className="flex-wrap">
+            <span>
+              {run ? "Check limits may be out of date." : "Quality checks are unavailable."}{" "}
+              {errorMessage(limitsQuery.error)}
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              busy={limitsQuery.isFetching}
+              onClick={() => void limitsQuery.refetch()}
+            >
+              Retry limits
+            </Button>
+          </Alert>
+        )}
         {run && (run.max_checks_per_experiment > 0 || checks.length > 0) && (
           <CheckEditor
             checks={checks}
