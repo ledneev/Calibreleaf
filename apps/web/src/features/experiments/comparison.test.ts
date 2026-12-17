@@ -1,5 +1,5 @@
 import type { CellOut, ExperimentOut, ResultsPage } from "api-client";
-import { decide, latencyFor, present, usdUnits } from "./comparison";
+import { decide, latencyFor, present, ratio, usdUnits } from "./comparison";
 import { readView, viewParams, parseThreshold } from "./comparison-search";
 
 function cell(id: string, passed: number, amount: string, planned = 50): CellOut {
@@ -145,6 +145,9 @@ test("global ties are invariant under every permutation, sort and filter", () =>
 });
 
 test("compare fractions before formatting and include endpoints", () => {
+  expect(ratio(5499, 9999)).toBe("54.9955%");
+  expect(ratio(8499, 9999)).toBe("84.9985%");
+  expect(ratio(2, 3)).toBe("66.67%");
   const below = cell("1", 5499, "0", 9999);
   const above = cell("2", 5500, "1", 9999);
   expect(decide(snapshot([below, above]), 55, true).winners).toEqual([above]);

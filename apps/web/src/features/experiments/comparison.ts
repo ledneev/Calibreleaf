@@ -163,6 +163,13 @@ export function present(rows: Row[], view: ComparisonView) {
 
 const percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 2 });
 
+const precise = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 5 });
+
 export function ratio(count: number, total: number) {
-  return total ? percent.format(count / total) : "N/A";
+  if (!total) return "N/A";
+  const label = percent.format(count / total);
+  // Avoid rounding a fractional score across a whole-percent decision boundary.
+  return (count * 100) % total !== 0 && !label.includes(".")
+    ? precise.format(count / total)
+    : label;
 }
