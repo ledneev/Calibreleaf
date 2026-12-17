@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain
 from time import monotonic
 from typing import Literal
@@ -18,21 +18,28 @@ from benchpress_api.services import models_catalog, prompt_template
 from benchpress_api.services.datasets import Scalar
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class Call:
     system: str
     template: str
     item: Mapping[str, Scalar]
     max_output_tokens: int
+    defer_storage: bool = False
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class Answer:
     text: str
     truncated: bool
     input_tokens: int
     output_tokens: int
     finish_reason: Literal["stop", "length"]
+
+    def stored(self, cap: int) -> "Answer":
+        raw = self.text.encode()
+        if len(raw) <= cap:
+            return self
+        return replace(self, text=raw[:cap].decode(errors="ignore"), truncated=True)
 
 
 class Fake:
@@ -50,10 +57,13 @@ class Fake:
         if not self.supports("fake", "fake", call.max_output_tokens):
             raise ValueError("Fake model is unavailable for this call")
         await asyncio.sleep(self.settings.fake_delay_seconds)
-        return self._answer(
+        result = self._answer(
             call.system,
             prompt_template.render_parts(call.template, call.item),
             call.max_output_tokens,
+        )
+        return (
+            result if call.defer_storage else result.stored(self.settings.stored_output_max_bytes)
         )
 
     async def complete(
@@ -64,6 +74,7 @@ class Fake:
         started = monotonic()
         await asyncio.sleep(self.settings.fake_delay_seconds)
         answer = self._answer(request.system, (request.user,), request.max_output_tokens)
+        answer = answer.stored(self.settings.stored_output_max_bytes)
         return CompletionResult(
             answer.text,
             answer.finish_reason,
@@ -86,11 +97,9 @@ class Fake:
                 kept = part[:remaining]
                 parts.append(kept)
                 remaining -= len(kept)
-        output = "".join(parts).encode("utf-8")
-        cap = self.settings.stored_output_max_bytes
         return Answer(
-            text=output[:cap].decode("utf-8", errors="ignore"),
-            truncated=len(output) > cap,
+            text="".join(parts),
+            truncated=False,
             input_tokens=len(system) + answer_tokens - len(prefix),
             output_tokens=max_output_tokens - remaining,
             finish_reason="length" if answer_tokens > max_output_tokens else "stop",

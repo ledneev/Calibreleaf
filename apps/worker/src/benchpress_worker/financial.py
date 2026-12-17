@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from time import monotonic
@@ -28,7 +28,8 @@ from benchpress_api.services import models_catalog
 from benchpress_api.services.budget import ROW_CAP, ReservationTerms, row_estimate
 from benchpress_api.services.prompt_template import PromptSize, render
 from benchpress_worker import settlement
-from benchpress_worker.execution import Execution, LeaseLost, Target
+from benchpress_worker.evaluation import Verdict
+from benchpress_worker.execution import VERDICTS_SQL, Execution, LeaseLost, Target, verify_verdicts
 from benchpress_worker.limiter import Limiter, Permit, reset_seconds
 from benchpress_worker.queue import owned
 
@@ -53,6 +54,7 @@ class Candidate:
     network_retries: int
     refusal_retries: int
     wait_seconds: int
+    expected: dict[str, object] = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,7 @@ class Send:
     row: Candidate
     key: KeySnapshot
     secret: SecretStr = field(repr=False)
+    verdicts: tuple[Verdict, ...] = ()
 
 
 class FinancialExecution(Execution):
@@ -139,6 +142,7 @@ class FinancialExecution(Execution):
             row.network_retries or 0,
             row.refusal_retries or 0,
             row.wait_seconds or 0,
+            self.expected_values(row.data),
         )
 
     async def key_for(
@@ -491,6 +495,8 @@ class FinancialExecution(Execution):
             )
             if changed.rowcount != 1:
                 return
+            if isinstance(outcome, CompletionResult):
+                await self._save_checks(conn, target, row.id, generation, send.verdicts)
             if usage:
                 await settlement.measured(conn, self.job, row.id)
             await self.key_effect(
@@ -509,8 +515,9 @@ class FinancialExecution(Execution):
             await conn.execute(SET_LOCAL, {"name": "app.org_id", "value": str(self.job.org_id)})
             row = (
                 await conn.execute(
-                    text("""
-                SELECT r.status,r.attempts,r.cost_usd,r.cost_basis,r.http_status,r.error_code,
+                    text(f"""
+                SELECT {VERDICTS_SQL},
+                    r.status,r.attempts,r.cost_usd,r.cost_basis,r.http_status,r.error_code,
                     r.input_tokens,r.output_tokens,r.cached_input_tokens,r.reasoning_tokens,
                     a.amount_usd,a.generation,a.basis,a.result_status,
                     c.status cell_status,l.amount_usd released,j.claim_token owner_generation,
@@ -542,6 +549,7 @@ class FinancialExecution(Execution):
             and row.error_code == "outcome_unknown"
         ):
             raise LeaseLost
+        verify_verdicts(row.verdicts, row.attempts, send.verdicts)
         if outcome.usage:
             u = outcome.usage
             cost = send.row.terms.model.prices.usage_cost(u)
@@ -620,11 +628,19 @@ class FinancialExecution(Execution):
                 outcome.rate_limits,
                 rate_limited=isinstance(outcome, ProviderFailure) and outcome.status == 429,
             )
+            latency = round((monotonic() - start) * 1000)
+            if isinstance(outcome, CompletionResult) and self.specs:
+                send = replace(
+                    send,
+                    verdicts=await self.evaluate(
+                        row.expected, outcome.text, outcome.output_truncated
+                    ),
+                )
             try:
-                await self.record_outcome(send, outcome, round((monotonic() - start) * 1000))
+                await self.record_outcome(send, outcome, latency)
             except DBAPIError as exc:
                 if not exc.connection_invalidated:
                     raise
                 if not await self.receipt(send, outcome):
-                    await self.record_outcome(send, outcome, round((monotonic() - start) * 1000))
+                    await self.record_outcome(send, outcome, latency)
         await self.requeue()
