@@ -935,9 +935,21 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
   await test.step("inspect each configuration and return from project history", async () => {
     phase = "results";
     await member.reload();
-    for (const [index, cell] of end.cells.entries()) {
+    for (const cell of end.cells) {
       await member
-        .getByRole("button", { name: new RegExp("Show configuration " + String(index + 1)) })
+        .getByRole("button", {
+          name:
+            "View rows for " +
+            cell.provider +
+            " / " +
+            cell.model +
+            " · " +
+            cell.prompt_name +
+            " v" +
+            String(cell.version) +
+            " · " +
+            cell.prompt_version_id.slice(0, 8),
+        })
         .click();
       const label =
         "Model " + cell.model.slice(-1) + " · version " + String(cell.version) + " · row ";
@@ -964,7 +976,7 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
         window.scrollBy(0, -180);
       });
       await member.screenshot({
-        path: info.outputPath("matrix-cell-" + String(index + 1) + ".png"),
+        path: info.outputPath("matrix-cell-" + cell.model + "-v" + String(cell.version) + ".png"),
       });
     }
     await member.evaluate(() => {
@@ -1090,10 +1102,12 @@ async function checkedScreens(page: Page, info: TestInfo, step: string) {
     [1440, "dark"],
     [390, "dark"],
     [360, "light"],
+    [320, "dark"],
+    [768, "light"],
   ] as const) {
     const mobile = width < 768;
     const dialog = step === "details";
-    const top = step === "complete" || step === "cancelled";
+    const top = step === "complete" || step === "ties" || step === "cancelled";
     await page.setViewportSize({
       width,
       height: mobile ? (dialog ? 844 : top ? 2320 : 1220) : 1120,
@@ -1372,10 +1386,83 @@ test("deterministic checks on real 2x2x50 launches, cancellation and unchecked c
   await test.step("review every configuration and failed checks after reloading", async () => {
     await member.reload();
     await expect(summary).toBeVisible();
+    const table = member.getByRole("table", { name: "Configurations" });
+    const best = table.getByText("Best value", { exact: true });
+    const minimum = member.getByRole("spinbutton", { name: "Minimum quality percent" });
+    await expect(minimum).toHaveValue("85");
+    await expect(table.getByRole("button", { name: /View rows for/ })).toHaveCount(4);
+    await expect(best).toHaveCount(0);
+    const setMinimum = async (t: number) => {
+      await minimum.fill(String(t));
+      await minimum.press("Enter");
+      await expect(member.getByRole("slider", { name: "Minimum quality" })).toHaveValue(String(t));
+    };
+    const requests: string[] = [];
+    const watch = (request: import("@playwright/test").Request) => {
+      if (new URL(request.url()).pathname.endsWith("/results")) requests.push(request.url());
+    };
+    member.on("request", watch);
+    await setMinimum(55);
+    await expect(best).toHaveCount(1);
+    const winner = table
+      .getByRole("row")
+      .filter({ has: member.getByText("Best value", { exact: true }) });
+    await expect(winner).toContainText("offline-1");
+    await expect(winner).toContainText("v1");
     await checkedScreens(member, info, "complete");
-    for (const [index, cell] of end.cells.entries()) {
+    const version2 = end.cells.find((cell) => cell.version === 2);
+    if (!version2) throw Error("Missing version");
+    const filter = member.getByRole("combobox", { name: "Prompt version" });
+    await filter.selectOption(version2.prompt_version_id);
+    await expect(best).toHaveCount(0);
+    await expect(member.getByText(/1 best value hidden/)).toBeVisible();
+    await member.getByRole("button", { name: "Show all" }).click();
+    await expect(best).toHaveCount(1);
+    await setMinimum(50);
+    await expect(best).toHaveCount(2);
+    await expect(winner.filter({ hasText: "offline-1" })).toHaveCount(2);
+    await table.getByRole("button", { name: /Nominal cost/ }).press("Enter");
+    await expect(table.getByRole("columnheader", { name: /Nominal cost/ })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+    await checkedScreens(member, info, "ties");
+    await filter.selectOption(version2.prompt_version_id);
+    await expect(best).toHaveCount(1);
+    await expect(member.getByText(/1 best value hidden/)).toBeVisible();
+    await member.getByRole("button", { name: "Show all" }).click();
+    await expect(filter).toHaveValue("");
+    await expect(best).toHaveCount(2);
+    await setMinimum(65);
+    await expect(best).toHaveCount(0);
+    await expect(member.getByText(/0 meet the 65% minimum/)).toBeVisible();
+    await setMinimum(55);
+    await expect(best).toHaveCount(1);
+    expect(new URL(member.url()).searchParams.get("promptVersion")).toBeNull();
+    member.off("request", watch);
+    expect(requests).toEqual([]);
+    await member.reload();
+    await expect(minimum).toHaveValue("55");
+    await expect(filter).toHaveValue("");
+    await member.screenshot({ path: info.outputPath("comparison-reload.png") });
+    await expect(best).toHaveCount(1);
+    await expect(table.getByRole("columnheader", { name: /Nominal cost/ })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+    for (const cell of end.cells) {
       const button = member.getByRole("button", {
-        name: new RegExp("Show configuration " + String(index + 1)),
+        name:
+          "View rows for " +
+          cell.provider +
+          " / " +
+          cell.model +
+          " · " +
+          cell.prompt_name +
+          " v" +
+          String(cell.version) +
+          " · " +
+          cell.prompt_version_id.slice(0, 8),
       });
       await button.click();
       await expect(button).toHaveAttribute("aria-pressed", "true");
@@ -1451,9 +1538,21 @@ test("deterministic checks on real 2x2x50 launches, cancellation and unchecked c
       );
       expect(calls("CHECKS-STOP")).toBe(4);
       await checkedScreens(member, info, "cancelled");
-      for (const [index, cell] of run.cells.entries()) {
+      for (const cell of run.cells) {
         await member
-          .getByRole("button", { name: new RegExp("Show configuration " + String(index + 1)) })
+          .getByRole("button", {
+            name:
+              "View rows for " +
+              cell.provider +
+              " / " +
+              cell.model +
+              " · " +
+              cell.prompt_name +
+              " v" +
+              String(cell.version) +
+              " · " +
+              cell.prompt_version_id.slice(0, 8),
+          })
           .click();
         await expect(summary).toContainText(cell.unstarted_rows ? "N/A" : "100%");
         await expect(

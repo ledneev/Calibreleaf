@@ -79,7 +79,7 @@ function blocked(run: ExperimentOut, current: boolean) {
   return null;
 }
 
-export function latencyFor(page: ResultsPage, cell: CellOut) {
+export function latencyFor(page: Partial<Pick<ResultsPage, "latencies">>, cell: CellOut) {
   const summaries = page.latencies?.filter((l) => l.cell_id === cell.id);
   const latency = summaries?.[0];
   return summaries?.length === 1 &&
@@ -159,4 +159,10 @@ export function present(rows: Row[], view: ComparisonView) {
   return rows
     .filter(({ cell }) => !view.version || cell.prompt_version_id === view.version)
     .sort((a, b) => primary(a, b) || stable(a.cell, b.cell));
+}
+
+const percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 2 });
+
+export function ratio(count: number, total: number) {
+  return total ? percent.format(count / total) : "N/A";
 }

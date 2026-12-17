@@ -103,7 +103,7 @@ const row = (overrides: Partial<ResultOut> & Pick<ResultOut, "item_idx">): Resul
 
 const page = (meta: ExperimentOut, items: ResultOut[] = []): ResultsPage => ({
   experiment: meta,
-  latencies: meta.cells.map(cell => ({ cell_id: cell.id, observed: 0, p50_ms: null })),
+  latencies: meta.cells.map((cell) => ({ cell_id: cell.id, observed: 0, p50_ms: null })),
   selected_cell_id: meta.cells[0]?.id ?? "",
   offset: 0,
   items,
@@ -481,7 +481,7 @@ test("cell navigation resets the page and never labels the old outputs as new on
   await userEvent.click(next);
   await screen.findByText("v1 row 51");
   expect(address()).toBe(PATH + "?offset=50");
-  await userEvent.click(screen.getByRole("button", { name: /Show configuration 2/ }));
+  await userEvent.click(screen.getByRole("button", { name: /View rows for .*Prompt v2/ }));
   await waitFor(() => {
     expect(selected?.get("cell_id")).toBe(second.id);
   });
@@ -490,7 +490,7 @@ test("cell navigation resets the page and never labels the old outputs as new on
   expect(screen.queryByText("v1 row 51")).not.toBeInTheDocument();
   resolve?.();
   expect(await screen.findByText("v2 row 1")).toBeVisible();
-  expect(screen.getByRole("button", { name: /Show configuration 2/ })).toHaveAttribute(
+  expect(screen.getByRole("button", { name: /View rows for .*Prompt v2/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -504,7 +504,7 @@ test("a missing configuration can be cleared without losing the experiment", asy
       () => HttpResponse.json(page(matrix())),
     ],
   });
-  await userEvent.click(await screen.findByRole("button", { name: /Show configuration 2/ }));
+  await userEvent.click(await screen.findByRole("button", { name: /View rows for .*Prompt v2/ }));
   await userEvent.click(await screen.findByRole("button", { name: "Open experiment" }));
   await heading();
   expect(address()).toBe(PATH);

@@ -52,7 +52,8 @@ import {
 } from "@/shared/ui/table";
 import { ResultDetails } from "./ResultDetails";
 import { QualitySummary, QualityBadge } from "./Quality";
-import { Configurations } from "./Configurations";
+import { ComparisonTable, Latency } from "./ComparisonTable";
+import { readView, viewParams } from "./comparison-search";
 import { RowCost, RunFinance, TotalFinance } from "./RunFinance";
 import { usage } from "./usage";
 import { canCancel } from "./permissions";
@@ -135,7 +136,23 @@ function Experiment({ experimentId }: { experimentId: string }) {
     if (priced) void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
     void cache.invalidateQueries({ queryKey: getListProjectExperimentsQueryKey(org.id, project) });
   }, [cache, org.id, priced, project, terminal, open]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusCell = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (
+      focusCell.current &&
+      !page.isPlaceholderData &&
+      page.data?.selected_cell_id === focusCell.current &&
+      !page.error
+    ) {
+      heading.current?.focus();
+      focusCell.current = null;
+    }
+  }, [page.data, page.isPlaceholderData, page.error, requested]);
   const { error } = page;
+  if (error instanceof IdentityChanged || (error instanceof ApiError && error.status === 401))
+    return <Loading />;
+
   if (!valid || (requested && error instanceof ApiError && error.status === 404))
     return (
       <div className={PAGE_PADDING}>
@@ -155,8 +172,7 @@ function Experiment({ experimentId }: { experimentId: string }) {
 
   if (error instanceof ApiError && error.status === 404) return <NotFoundPage kind="experiment" />;
   if (page.data === undefined) {
-    if (page.isPending || (error instanceof ApiError && error.status === 401)) return <Loading />;
-    if (error instanceof IdentityChanged) return <Loading />;
+    if (page.isPending) return <Loading />;
     return (
       <div className={PAGE_PADDING}>
         <Alert variant="destructive">
@@ -176,6 +192,18 @@ function Experiment({ experimentId }: { experimentId: string }) {
     (!page.isPlaceholderData && cell.id !== page.data.selected_cell_id)
   )
     return <NotFoundPage kind="experiment" />;
+  if (error instanceof ApiError && error.status === 403) {
+    // Retain pending Stop feedback without displaying private data from the cache.
+    return (
+      <section className={PAGE_PADDING}>
+        <Header experiment={experiment} restricted onStopped={() => void page.refetch()} />
+        <Alert role="status">{EXPERIMENT_MESSAGES.status_stale}</Alert>
+        <Button variant="secondary" onClick={() => void page.refetch()}>
+          Try again
+        </Button>
+      </section>
+    );
+  }
   const multi = experiment.cell_count > 1;
   const switching = page.isPlaceholderData && cell.id !== page.data.selected_cell_id;
 
@@ -186,17 +214,48 @@ function Experiment({ experimentId }: { experimentId: string }) {
     >
       <Header experiment={experiment} onStopped={() => void page.refetch()} />
       {page.isRefetchError && <Alert role="status">{EXPERIMENT_MESSAGES.status_stale}</Alert>}
-      {multi && priced && <TotalFinance run={experiment} />}
       {multi && (
-        <Configurations
-          experiment={experiment}
+        <ComparisonTable
+          page={page.data}
           selected={cell}
+          current={!page.isPlaceholderData && !page.isRefetchError && page.data.offset === offset}
+          view={readView(params, experiment.cells)}
+          change={(view) => {
+            setParams(viewParams(params, view), { replace: true, preventScrollReset: true, state });
+          }}
           choose={(id) => {
-            show(id, 0);
+            if (id === cell.id && !page.isPlaceholderData) heading.current?.focus();
+            else {
+              focusCell.current = id;
+              show(id, id === cell.id ? offset : 0);
+            }
           }}
         />
       )}
-      {multi && <h2 className="text-title wrap-anywhere">{cellLabel(cell)}</h2>}
+      {multi && priced && <TotalFinance run={experiment} />}
+      {multi ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 tabIndex={-1} ref={heading} className="text-title wrap-anywhere">
+            {cell.provider} / {cellLabel(cell)}
+          </h2>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              (
+                document.getElementById("rows-" + cell.id) ??
+                document.getElementById("comparison-heading")
+              )?.focus()
+            }
+          >
+            Back to comparison
+          </Button>
+        </div>
+      ) : (
+        <div className="text-label">
+          Successful call p50 · <Latency page={page.data} cell={cell} />
+        </div>
+      )}
       <QualitySummary cell={cell} experiment={experiment} />
       {priced && <RunFinance cell={cell} terminal={isTerminal(cell.status)} />}
       {switching ? (
@@ -218,7 +277,15 @@ function Experiment({ experimentId }: { experimentId: string }) {
   );
 }
 
-function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStopped: () => void }) {
+function Header({
+  experiment,
+  onStopped,
+  restricted,
+}: {
+  experiment: ExperimentOut;
+  onStopped: () => void;
+  restricted?: boolean;
+}) {
   const org = useOrg();
   const me = useSessionData()?.user.id;
   const queryClient = useQueryClient();
@@ -292,6 +359,11 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
       },
     });
   };
+
+  if (restricted)
+    return unconfirmed ? (
+      <Alert role="status">{EXPERIMENT_MESSAGES.cancel_unconfirmed}</Alert>
+    ) : null;
 
   return (
     <>
