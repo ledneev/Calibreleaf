@@ -1,4 +1,4 @@
-import type { CellOut, ExperimentOut, ResultsPage } from "api-client";
+import { type CellOut, type ExperimentOut, type ResultsPage, ResultOutStatus } from "api-client";
 import { isTerminal } from "./status";
 import type { ComparisonView } from "./comparison-search";
 
@@ -59,6 +59,19 @@ function exclusion(cell: CellOut, rows: number, amount: bigint | null) {
   return null;
 }
 
+function consistentCounts(run: ExperimentOut) {
+  let resolved = 0;
+  for (const status of Object.values(ResultOutStatus)) {
+    const count = run.cells.reduce((n, c) => n + (c.counts[status] ?? 0), 0);
+    if ((run.counts[status] ?? 0) !== count) return false;
+    if (status !== "pending" && status !== "running") resolved += count;
+  }
+  return (
+    run.resolved_rows === resolved &&
+    run.unstarted_rows === run.cells.reduce((n, c) => n + c.unstarted_rows, 0)
+  );
+}
+
 function blocked(run: ExperimentOut, current: boolean) {
   const { cells, status, cell_count } = run;
   if (!current) return "Waiting for current results";
@@ -68,6 +81,7 @@ function blocked(run: ExperimentOut, current: boolean) {
   if (status === "cancelled" || status === "failed") return "Run " + status;
   if (!isTerminal(status) || cells.some((c) => !isTerminal(c.status))) return "Run in progress";
   if (
+    !consistentCounts(run) ||
     run.total !== cell_count * run.dataset_rows ||
     run.cost.state === "fake" ||
     cells.some((c) => c.total !== run.dataset_rows) ||

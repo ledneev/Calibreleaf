@@ -1031,3 +1031,48 @@ test("a cached recommendation waits for a successful revalidation", async () => 
   await screen.findByText(EXPERIMENT_MESSAGES.status_stale);
   expect(screen.queryByText("Private answer")).toBeNull();
 });
+
+test.each(["resolved", "succeeded", "both"])(
+  "disables the recommendation when %s counts contradict the cells",
+  async (problem) => {
+    const data = privateRun();
+    if (problem !== "succeeded") data.experiment.resolved_rows = 5;
+    if (problem !== "resolved") data.experiment.counts.succeeded = 5;
+    setup({ answers: [() => HttpResponse.json(data)] });
+    await screen.findByText("Private answer");
+    expect(screen.queryByText("Best value", { exact: true })).toBeNull();
+    expect(screen.getAllByText("Incomplete results").length).toBeGreaterThan(0);
+  },
+);
+
+test("an unexpected offset conceals the response and allows a fresh read", async () => {
+  const wrong = { ...privateRun(), offset: 50 };
+  setup({ answers: [() => HttpResponse.json(wrong), () => HttpResponse.json(privateRun())] });
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.queryByText("Private answer")).toBeNull();
+  await userEvent.click(retry);
+  expect(await screen.findByText("Private answer")).toBeVisible();
+});
+
+test.each(["gap", "short failed cell"])(
+  "a missing response position suppresses the decision (%s)",
+  async (problem) => {
+    const data = privateRun();
+    const [cell, sibling] = data.experiment.cells;
+    const last = data.items[2];
+    if (!cell || !sibling || !last || !sibling.quality) throw Error();
+    if (problem === "gap") last.item_idx = 3;
+    else {
+      data.experiment.status = "completed_with_errors";
+      data.experiment.counts = { succeeded: 5, failed: 1 };
+      cell.status = "failed";
+      cell.counts = { succeeded: 2, failed: 1 };
+      sibling.quality = { ...sibling.quality, passed: 3, failed: 0 };
+      data.items.pop();
+    }
+    setup({ answers: [() => HttpResponse.json(data)] });
+    await screen.findByText("Private answer");
+    expect(screen.queryByText("Best value", { exact: true })).toBeNull();
+    expect(screen.getByText(/Incomplete response page/)).toBeVisible();
+  },
+);

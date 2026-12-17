@@ -205,6 +205,16 @@ function Experiment({ experimentId }: { experimentId: string }) {
     (!page.isPlaceholderData && cell.id !== page.data.selected_cell_id)
   )
     return <NotFoundPage kind="experiment" />;
+  if (page.isSuccess && !page.isPlaceholderData && page.data.offset !== offset) {
+    return (
+      <Alert variant="destructive">
+        Unexpected response page.
+        <Button variant="secondary" onClick={() => void page.refetch()}>
+          Try again
+        </Button>
+      </Alert>
+    );
+  }
   if (!confirmed) {
     if (!error) return <Loading />;
     // Retain pending Stop feedback without displaying private data from the cache.
@@ -220,10 +230,11 @@ function Experiment({ experimentId }: { experimentId: string }) {
     );
   }
   const multi = experiment.cell_count > 1;
+  const materialized = Object.values(cell.counts).reduce((n, count) => n + count, 0);
   const incompletePage =
     current &&
-    cell.status === "completed" &&
-    items.length !== Math.max(0, Math.min(PAGE_SIZE, cell.total - offset));
+    (items.length !== Math.max(0, Math.min(PAGE_SIZE, materialized - offset)) ||
+      items.some((item, index) => item.item_idx !== offset + index));
   const switching = page.isPlaceholderData && cell.id !== page.data.selected_cell_id;
 
   return (

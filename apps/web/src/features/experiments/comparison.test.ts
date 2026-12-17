@@ -198,7 +198,11 @@ test("reject incomplete coverage and uncertain or non-measured amounts", () => {
       },
     })),
   ];
-  for (const bad of invalid) expect(decide(snapshot([bad, c]), 0, true).winners).toEqual([c]);
+  for (const bad of invalid) {
+    const page = snapshot([bad, c]);
+    if (bad.counts.not_run) page.experiment.counts = { succeeded: 99, not_run: 1 };
+    expect(decide(page, 0, true).winners).toEqual([c]);
+  }
 });
 
 test("missing metrics stay last both ways, including on a twelve-cell matrix", () => {
