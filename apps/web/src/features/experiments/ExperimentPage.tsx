@@ -3,6 +3,7 @@ import {
   ApiError,
   cancelExperiment,
   type CellOut,
+  type CheckOut,
   type ExperimentOut,
   getListProjectExperimentsQueryKey,
   getGetBudgetQueryKey,
@@ -50,6 +51,7 @@ import {
   TableRow,
 } from "@/shared/ui/table";
 import { ResultDetails } from "./ResultDetails";
+import { QualitySummary, QualityBadge } from "./Quality";
 import { Configurations } from "./Configurations";
 import { RowCost, RunFinance, TotalFinance } from "./RunFinance";
 import { usage } from "./usage";
@@ -175,7 +177,9 @@ function Experiment({ experimentId }: { experimentId: string }) {
   )
     return <NotFoundPage kind="experiment" />;
   const multi = experiment.cell_count > 1;
-  const switching = page.isPlaceholderData && cell.id !== page.data.selected_cell_id;
+  const switching =
+    page.isPlaceholderData &&
+    (cell.id !== page.data.selected_cell_id || offset !== page.data.offset);
 
   return (
     <section
@@ -195,12 +199,14 @@ function Experiment({ experimentId }: { experimentId: string }) {
         />
       )}
       {multi && <h2 className="text-title wrap-anywhere">{cellLabel(cell)}</h2>}
+      <QualitySummary cell={cell} experiment={experiment} />
       {priced && <RunFinance cell={cell} terminal={isTerminal(cell.status)} />}
       {switching ? (
         <Loading />
       ) : (
         <Rows
-          key={cell.id}
+          key={cell.id + ":" + String(page.data.offset)}
+          checks={experiment.checks}
           cell={cell}
           items={items}
           offset={page.data.offset}
@@ -410,12 +416,14 @@ function stopErrorMessage(error: unknown): string {
 }
 
 function Rows({
+  checks,
   cell,
   items,
   offset,
   loadingMore,
   onPage,
 }: {
+  checks: CheckOut[];
   cell: CellOut;
   items: ResultOut[];
   offset: number;
@@ -460,7 +468,7 @@ function Rows({
         </TableHeader>
         <TableBody>
           {items.map((row) => (
-            <Row key={row.item_idx} row={row} priced={priced} />
+            <Row key={row.item_idx} row={row} priced={priced} checks={checks} />
           ))}
         </TableBody>
       </Table>
@@ -496,7 +504,7 @@ function Rows({
   );
 }
 
-function Row({ row, priced }: { row: ResultOut; priced: boolean }) {
+function Row({ row, priced, checks }: { row: ResultOut; priced: boolean; checks: CheckOut[] }) {
   const status = RESULT_STATUS[row.status];
   const tokens =
     row.input_tokens === null && row.output_tokens === null
@@ -517,28 +525,39 @@ function Row({ row, priced }: { row: ResultOut; priced: boolean }) {
         {row.item_idx + 1}
       </TableCell>
       <TableCell className={cn("align-top", priced && FROM_MD)}>
-        <Badge variant={status.variant}>{status.label}</Badge>
+        <div className="flex flex-wrap gap-1">
+          <Badge variant={status.variant}>{status.label}</Badge>
+          <QualityBadge row={row} />
+        </div>
       </TableCell>
       <TableCell className={cn(MAIN_CELL, "align-top")}>
         {priced && (
-          <div className="mb-1 md:hidden">
+          <div className="mb-1 flex flex-wrap gap-1 md:hidden">
             <Badge variant={status.variant}>{status.label}</Badge>
+            <QualityBadge row={row} />
           </div>
         )}
         {row.output_text !== null && (
           <span className="line-clamp-3 whitespace-pre-wrap">{row.output_text}</span>
+        )}
+        {row.empty_truncated && (
+          <span className="block text-caption text-muted-foreground">
+            Empty answer at the output limit.
+          </span>
         )}
         {row.output_truncated && (
           <span className="block text-caption text-muted-foreground">Answer cut for storage.</span>
         )}
         {problem !== null && <span className="block text-caption text-destructive">{problem}</span>}
         <TableMeta values={[`Tokens ${tokens}`, latency]} />
-        {priced && (
+        {(priced || checks.length > 0) && (
           <div className="flex flex-col items-start gap-1">
-            <div className="text-caption md:hidden">
-              <RowCost row={row} />
-            </div>
-            <ResultDetails row={row} />
+            {priced && (
+              <div className="text-caption md:hidden">
+                <RowCost row={row} />
+              </div>
+            )}
+            <ResultDetails row={row} checks={checks} priced={priced} />
           </div>
         )}
       </TableCell>

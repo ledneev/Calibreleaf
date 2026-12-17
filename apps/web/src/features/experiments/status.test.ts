@@ -1,11 +1,15 @@
 import {
   CellOutErrorCode,
+  CheckResultOutDetailCode,
+  ResultOutEvaluationState,
   ExperimentOutStatus,
   ResultOutErrorCode,
   ResultOutStatus,
 } from "api-client";
 import {
   CELL_ERROR,
+  CHECK_DETAIL,
+  EVALUATION,
   EXPERIMENT_STATUS,
   isStoppable,
   isTerminal,
@@ -20,6 +24,8 @@ test.each([
   ["row statuses", RESULT_STATUS, ResultOutStatus],
   ["row codes", RESULT_ERROR, ResultOutErrorCode],
   ["run codes", CELL_ERROR, CellOutErrorCode],
+  ["checks", CHECK_DETAIL, CheckResultOutDetailCode],
+  ["evaluations", EVALUATION, ResultOutEvaluationState],
 ])("every one of the %s has a text", (_name, texts, values) => {
   expect(Object.keys(texts).sort()).toEqual(Object.values(values).sort());
 });

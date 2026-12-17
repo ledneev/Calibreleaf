@@ -7,7 +7,7 @@ import {
   useListModels,
 } from "api-client";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
-import { Navigate } from "react-router";
+import { Link, Navigate } from "react-router";
 import { errorMessage } from "@/shared/api/errors";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { textProblem } from "@/shared/lib/text-limit";
@@ -31,6 +31,8 @@ import { useVersions, versionLabel } from "./use-versions";
 import { Spinner } from "@/shared/ui/spinner";
 import { Textarea } from "@/shared/ui/textarea";
 import { EstimatePanel } from "./EstimatePanel";
+import { CheckEditor } from "./CheckEditor";
+import { checkProblems, requestSizes, type Check } from "./checks";
 import { templateVariables, utf8Bytes } from "./template";
 import { RUN_MESSAGES } from "./messages";
 import { useRun } from "./use-run";
@@ -127,6 +129,7 @@ function ScopedRunForm(props: Props) {
 
 function Form({
   datasetName,
+  datasetId,
   rows,
   columns,
   first,
@@ -141,6 +144,8 @@ function Form({
   launch: ReturnType<typeof useRun>;
 }) {
   const [name, setName] = useState(datasetName + " run");
+  const [checks, setChecks] = useState<Check[]>([]);
+  const [checkAttempted, setCheckAttempted] = useState(false);
   const [picked, setPicked] = useState<ModelOut[]>(first.provider === "fake" ? [first] : []);
   const [tokens, setTokens] = useState(
     String(Math.min(DEFAULT_MAX_OUTPUT_TOKENS, first.max_output_tokens)),
@@ -168,6 +173,30 @@ function Form({
     run && (cells > run.max_cells_per_experiment || calls > run.max_calls_per_experiment);
   const quote = launch.quote?.estimate;
   const label = name.normalize("NFC").trim();
+  const criteriaProblems = checkProblems(
+    checks,
+    versions.needsSave
+      ? templateVariables(template)
+      : versions.selected.flatMap((v) => v.variables),
+    columns,
+    run,
+  );
+  const modelKeys = picked.map(({ model, provider }) => ({ model, provider }));
+  const sizes = requestSizes(
+    {
+      dataset_id: datasetId,
+      models: modelKeys,
+      prompt_version_ids: versions.needsSave
+        ? ["00000000-0000-0000-0000-000000000000"]
+        : versions.selected.map((v) => v.id),
+      max_output_tokens: Number(tokens),
+      ...(checks.length ? { checks } : {}),
+    },
+    label,
+    priced,
+  );
+  const tooLarge = run && Math.max(sizes.estimate, sizes.launch) > run.experiment_body_max_bytes;
+  const checksBlocked = checks.length > (run?.max_checks_per_experiment ?? 0);
   const choose = (entry: ModelOut) => {
     if (locked) return;
     clear();
@@ -195,11 +224,14 @@ function Form({
   };
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (locked || !picked.length || missing.length || oversized || !validate(false)) return;
+    if (locked || !canSubmit) return;
+    setCheckAttempted(true);
+    if (!validate(false) || criteriaProblems.some(Boolean)) return;
     if ((versions.needsSave && !versions.canQuick) || !versionCount) return;
     const input = {
       name: label,
-      models: picked.map(({ model, provider }) => ({ model, provider })),
+      models: modelKeys,
+      checks,
       versions: () => versions.ids(label),
       maxOutputTokens: Number(tokens),
     };
@@ -217,17 +249,21 @@ function Form({
     !!picked.length &&
     !missing.length &&
     !oversized &&
+    !tooLarge &&
+    !checksBlocked &&
+    launch.check !== "different_launch" &&
     versionCount > 0 &&
     (!versions.needsSave || versions.canQuick);
   const hintColumns = columns.length ? columns.map((c) => "{{" + c + "}}").join(", ") : "none";
   return (
-    <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-      <form
-        noValidate
-        aria-labelledby="run-heading"
-        onSubmit={submit}
-        className="flex w-full min-w-0 flex-col gap-4"
-      >
+    <form
+      noValidate
+      aria-labelledby="run-heading"
+      onSubmit={submit}
+      aria-busy={launch.busy || versions.busy !== null}
+      className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]"
+    >
+      <div className="flex w-full min-w-0 flex-col gap-4">
         <Field label="Name" error={problems.name} hint="New prompts use the run name.">
           {(c) => (
             <Input
@@ -392,6 +428,51 @@ function Form({
             />
           )}
         </Field>
+      </div>
+      <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex flex-col gap-1 rounded-md bg-muted p-4">
+          <p className="font-data text-title">
+            {picked.length} models × {versionCount} versions × {rows} rows
+          </p>
+          <p className="text-label">
+            {cells} cells · {calls} {priced ? "base calls" : "local runs · $0.00"}
+          </p>
+          {run && (
+            <p className="text-label text-muted-foreground">
+              Experiment limits of {run.max_cells_per_experiment} cells and{" "}
+              {run.max_calls_per_experiment} authorizations
+            </p>
+          )}
+        </div>
+
+        {run && (run.max_checks_per_experiment > 0 || checks.length > 0) && (
+          <CheckEditor
+            checks={checks}
+            columns={columns}
+            locked={locked}
+            limits={run}
+            problems={checkAttempted ? criteriaProblems : []}
+            onChange={(next) => {
+              if (!locked) {
+                clear();
+                setChecks(next);
+              }
+            }}
+          />
+        )}
+        {checksBlocked && (
+          <Alert variant="destructive">
+            The check limit changed. Remove extra checks or reload the form.
+          </Alert>
+        )}
+        {tooLarge && (
+          <Alert variant="destructive">
+            Shorten the run name or schemas. Each request can use {run.experiment_body_max_bytes}{" "}
+            UTF-8 bytes.
+            {priced && <> Estimate uses {sizes.estimate} bytes.</>} Launch uses {sizes.launch}{" "}
+            bytes.
+          </Alert>
+        )}
         {oversized && (
           <Alert variant="destructive">
             Reduce the selection to at most {run.max_cells_per_experiment} cells and{" "}
@@ -426,25 +507,10 @@ function Form({
             </span>
           )}
         </div>
-      </form>
-      <div className="flex min-w-0 flex-col gap-3">
-        <div className="flex flex-col gap-1 rounded-md bg-muted p-4">
-          <p className="font-data text-title">
-            {picked.length} models × {versionCount} versions × {rows} rows
-          </p>
-          <p className="text-label">
-            {cells} cells · {calls} {priced ? "base calls" : "local runs · $0.00"}
-          </p>
-          {run && (
-            <p className="text-label text-muted-foreground">
-              Experiment limits of {run.max_cells_per_experiment} cells and{" "}
-              {run.max_calls_per_experiment} authorizations
-            </p>
-          )}
-        </div>
         {priced && picked.length > 0 && (
           <EstimatePanel
             quote={quote}
+            checks={launch.quote?.body.checks ?? []}
             busy={locked}
             versions={versions.selected}
             error={launch.error}
@@ -452,11 +518,12 @@ function Form({
           />
         )}
       </div>
-    </div>
+    </form>
   );
 }
 
 function RecoverRun({ run }: { run: ReturnType<typeof useRun> }) {
+  const org = useOrg();
   const title = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!run.busy) title.current?.focus();
@@ -469,18 +536,32 @@ function RecoverRun({ run }: { run: ReturnType<typeof useRun> }) {
       <p>
         {run.busy || run.recovered.isFetching
           ? "Checking whether this run started…"
-          : "Run not confirmed yet. Check again before starting a new run."}
+          : run.mismatch
+            ? RUN_MESSAGES.different_launch
+            : run.inspectionId
+              ? "A run with this ID was found. The original settings could not be verified."
+              : "Run not confirmed yet. Check again before starting a new run."}
       </p>
+      {run.inspectionId && (
+        <Link
+          className="text-primary-text underline underline-offset-2"
+          to={"/orgs/" + org.id + "/experiments/" + run.inspectionId}
+        >
+          Open saved run
+        </Link>
+      )}
       {run.check === "session_unavailable" && <p>{RUN_MESSAGES.session_unavailable}</p>}
       {run.error instanceof ApiError && run.error.status < 500 && <p>{errorMessage(run.error)}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button
-          variant="secondary"
-          busy={run.busy || run.recovered.isFetching}
-          onClick={run.checkAgain}
-        >
-          Check again
-        </Button>
+        {!run.mismatch && !run.inspectionId && (
+          <Button
+            variant="secondary"
+            busy={run.busy || run.recovered.isFetching}
+            onClick={run.checkAgain}
+          >
+            Check again
+          </Button>
+        )}
         {run.canReplay && (
           <Button
             variant="secondary"

@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { getListModelsQueryKey } from "api-client";
+import { getGetExperimentQueryKey, getListModelsQueryKey } from "api-client";
 import type {
   DatasetOut,
   EstimateOut,
@@ -22,6 +22,7 @@ import { routes } from "@/router";
 import { renderRoutes, sessionOf, settle, USER_A, USER_B } from "@/test/harness";
 import { server } from "@/test/msw-server";
 import { RUN_MESSAGES } from "./messages";
+import { sameLaunch } from "./checks";
 
 type ExperimentIn = Extract<CreateExperimentBody, { models: unknown }>;
 const ORG_ID = "0a000000-0000-4000-8000-00000000000a";
@@ -30,6 +31,18 @@ const DATASET_ID = "00000000-0000-4000-8000-0000000000d1";
 const VERSION_ID = "00000000-0000-4000-8000-0000000000f1";
 const PATH = `/orgs/${ORG_ID}/projects/${PROJECT_ID}/datasets/${DATASET_ID}`;
 const FAKE: ModelOut = { provider: "fake", model: "fake", max_output_tokens: 16384 };
+
+const CHECK_LIMITS = {
+  max_checks_per_experiment: 4,
+  experiment_body_max_bytes: 65536,
+  check_profile: {
+    version: 1,
+    schema_max_bytes: 16384,
+    schema_max_depth: 10,
+    json_check_max_bytes: 65536,
+  },
+  schema_keywords: ["type", "required", "properties"],
+} as const;
 
 const dataset: DatasetOut = {
   id: DATASET_ID,
@@ -50,6 +63,7 @@ function experimentOf(body: ExperimentIn): ExperimentOut {
     has_unavailable_cost: false,
   };
   const cell: CellOut = {
+    quality: null,
     id: "00000000-0000-4000-8000-0000000000c1",
     prompt_version_id: body.prompt_version_ids[0] ?? "",
     provider: body.models[0]?.provider ?? "",
@@ -66,6 +80,8 @@ function experimentOf(body: ExperimentIn): ExperimentOut {
     cost,
   };
   return {
+    check_profile: body.checks?.length ? CHECK_LIMITS.check_profile : null,
+    checks: (body.checks ?? []).map((spec, i) => ({ spec, position: i + 1 })),
     id: body.id,
     project_id: PROJECT_ID,
     dataset_id: body.dataset_id,
@@ -102,7 +118,7 @@ function setup({
   models?: ModelOut[];
   startPath?: string;
   launch?: Answer[];
-  lookup?: (id: string) => Response;
+  lookup?: (id: string) => Response | Promise<Response>;
 } = {}) {
   const prompts: PromptIn[] = [];
   const launches: ExperimentIn[] = [];
@@ -128,6 +144,7 @@ function setup({
       HttpResponse.json({
         names: { dataset_name: { max_chars: 200, max_bytes: 600 } },
         run: {
+          ...CHECK_LIMITS,
           max_output_tokens_cap: 16384,
           prompt_text_max_bytes: 20,
           max_calls_per_experiment: 20000,
@@ -576,7 +593,7 @@ test("a deferred estimate cannot restore a draft after leaving the dataset", asy
   expect(launches).toHaveLength(0);
 });
 
-test("a pending URL uses the original run even when the deployment catalog is empty", async () => {
+test("a reloaded pending URL offers unverified inspection even with an empty catalog", async () => {
   const original = experimentOf({
     id: "00000000-0000-4000-8000-000000000033",
     name: "Recovered",
@@ -590,6 +607,11 @@ test("a pending URL uses the original run even when the deployment catalog is em
     startPath: PATH + "?pendingRun=" + original.id,
     lookup: () => HttpResponse.json(original),
   });
+  const inspect = await screen.findByRole("link", { name: "Open saved run" });
+  expect(await screen.findByText(/original settings could not be verified/)).toBeVisible();
+  expect(screen.queryByText("Retry original launch")).not.toBeInTheDocument();
+  expect(address()).toBe(PATH + "?pendingRun=" + original.id);
+  await userEvent.click(inspect);
   await waitFor(() => {
     expect(address()).toBe(`/orgs/${ORG_ID}/experiments/${original.id}`);
   });
@@ -643,6 +665,7 @@ function matrixForm({ cells = 4, calls = 8 } = {}) {
       HttpResponse.json({
         names: { dataset_name: { max_chars: 200, max_bytes: 600 } },
         run: {
+          ...CHECK_LIMITS,
           max_output_tokens_cap: 512,
           prompt_text_max_bytes: 40,
           max_calls_per_experiment: calls,
@@ -1002,3 +1025,271 @@ test("leaving recovery clears a transient identity preflight warning", async () 
   expect(screen.queryByText("Retry original launch")).not.toBeInTheDocument();
   expect(launches).toHaveLength(1);
 });
+
+async function addSchema(text: string) {
+  await userEvent.click(await screen.findByRole("button", { name: "Add check" }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Check 1" }), "json_schema");
+  const field = screen.getByRole("textbox", { name: "Schema for check 1" });
+  await typeText(field, text);
+  return field;
+}
+
+test("keyboard adds a check and keeps focus on a surviving rule or Add after removal", async () => {
+  const { launches, prompts } = setup();
+  const add = await screen.findByRole("button", { name: "Add check" });
+  await typeText(screen.getByRole("textbox", { name: "Prompt" }), "{{question}}");
+  add.focus();
+  await userEvent.keyboard("{Enter}");
+  const first = screen.getByRole("combobox", { name: "Check 1" });
+  expect(first).toHaveFocus();
+  const choose = screen.getByRole("combobox", { name: "Expected column for check 1" });
+  await userEvent.selectOptions(choose, "question");
+  const run = screen.getByRole("button", { name: "Run" });
+  await userEvent.click(run);
+  expect(await screen.findByText(/A selected prompt uses this column/)).toBeVisible();
+  expect(prompts).toEqual([]);
+  await userEvent.selectOptions(choose, "score");
+  await userEvent.click(add);
+  await userEvent.selectOptions(
+    screen.getByRole("combobox", { name: "Expected column for check 2" }),
+    "score",
+  );
+  expect(screen.getByText(/already included/)).toBeVisible();
+  await userEvent.click(run);
+  expect(launches).toEqual([]);
+  await userEvent.click(screen.getByRole("button", { name: "Remove check 1" }));
+  expect(screen.getByRole("combobox", { name: "Check 1" })).toHaveFocus();
+  await userEvent.click(screen.getByRole("button", { name: "Remove check 1" }));
+  expect(add).toHaveFocus();
+});
+
+test("estimate and launch bind the same immutable specs and whitespace invalidates a quote", async () => {
+  const { selections, launches } = matrixForm();
+  await selectMatrix();
+  const schema = await addSchema('{"type":"object"}');
+  const get = () => screen.getByRole("button", { name: "Get estimate" });
+  await userEvent.click(get());
+  expect(await screen.findByRole("list", { name: "Quality checks" })).toBeVisible();
+  await userEvent.type(schema, " ");
+  expect(screen.queryByRole("button", { name: "Run experiment" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Add check" }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Check 2" }), "contains");
+  const col = screen.getByRole("combobox", { name: "Expected column for check 2" });
+  await userEvent.selectOptions(col, "question");
+  await userEvent.click(get());
+  expect(await screen.findByText(/A selected prompt uses this column/)).toBeVisible();
+  expect(selections).toHaveLength(1);
+  await userEvent.selectOptions(col, "score");
+  await userEvent.click(get());
+  await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+  await screen.findByRole("heading", { level: 1, name: "Tickets run" });
+  const checks = [
+    { kind: "json_schema", schema_text: '{"type":"object"} ' },
+    { kind: "contains", expected_column: "score" },
+  ];
+  expect(selections[1]).toMatchObject({ checks });
+  expect(launches).toHaveLength(1);
+  expect(launches[0]).toMatchObject({ checks, estimate_fingerprint: QUOTE.fingerprint });
+});
+
+test("the configured request limit includes escaping, name, UUID and fingerprint", async () => {
+  pricedEndpoints();
+  const { prompts, launches } = setup({ models: [GROQ] });
+  server.use(
+    http.get("/api/limits", () =>
+      HttpResponse.json({
+        names: { dataset_name: { max_chars: 200, max_bytes: 600 } },
+        run: {
+          ...CHECK_LIMITS,
+          max_checks_per_experiment: 1,
+          experiment_body_max_bytes: 410,
+          max_output_tokens_cap: 512,
+          prompt_text_max_bytes: 40,
+          max_calls_per_experiment: 8,
+          max_cells_per_experiment: 4,
+        },
+      }),
+    ),
+  );
+  await userEvent.click(await screen.findByRole("checkbox", { name: "groq / synthetic-model" }));
+  await typeText(screen.getByRole("textbox", { name: "Prompt" }), "{{question}}");
+  await addSchema(JSON.stringify({ title: '"🔥'.repeat(12) }));
+  expect(screen.getByRole("button", { name: "Add check" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Get estimate" })).toBeDisabled();
+  expect(screen.getByText(/Each request can use 410/)).toHaveTextContent(
+    "Estimate uses 359 bytes. Launch uses 514 bytes.",
+  );
+  expect(prompts).toEqual([]);
+  expect(launches).toEqual([]);
+});
+
+test.each([true, false])(
+  "a fresh recovery GET compares the exact schema, priced=%s",
+  async (priced) => {
+    if (priced) pricedEndpoints();
+    let resolve!: (value: Response) => void;
+    const wait = new Promise<Response>((ready) => {
+      resolve = ready;
+    });
+    let winner!: ExperimentOut;
+    const { address, queryClient, launches, lookups } = setup({
+      models: [priced ? GROQ : FAKE],
+      launch: [
+        (body) => {
+          const stale = experimentOf(body);
+          queryClient.setQueryData(getGetExperimentQueryKey(ORG_ID, body.id), stale);
+          winner = {
+            ...stale,
+            checks: [{ position: 1, spec: { kind: "json_schema", schema_text: "{} " } }],
+          };
+          return HttpResponse.error();
+        },
+      ],
+      lookup: () => wait,
+    });
+    const panel = within(await form());
+    if (priced)
+      await userEvent.click(panel.getByRole("checkbox", { name: "groq / synthetic-model" }));
+    await typeText(panel.getByRole("textbox", { name: "Prompt" }), "{{question}}");
+    await addSchema("{}");
+    await userEvent.click(panel.getByRole("button", { name: priced ? "Get estimate" : "Run" }));
+    if (priced)
+      await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+    await waitFor(() => {
+      expect(lookups).toHaveLength(1);
+    });
+    expect(address()).toContain(PATH);
+    expect(screen.queryByText("Retry original launch")).toBeNull();
+    act(() => {
+      resolve(HttpResponse.json(winner));
+    });
+    expect(await screen.findByText(RUN_MESSAGES.different_launch)).toBeVisible();
+    expect(screen.queryByText("Retry original launch")).toBeNull();
+    expect(screen.queryByText("Open saved run")).toBeNull();
+    expect(address()).toBe(priced ? PATH + "?pendingRun=" + winner.id : PATH);
+    if (!priced) expect(panel.getByRole("button", { name: "Run" })).toBeDisabled();
+    expect(launches).toHaveLength(1);
+  },
+);
+
+test.each([true, false])(
+  "a checked launch can be confirmed only with the original input, priced=%s",
+  async (priced) => {
+    if (priced) pricedEndpoints();
+    let saved!: ExperimentOut;
+    const { launches, lookups, address } = setup({
+      models: [priced ? GROQ : FAKE],
+      launch: [
+        (body) => {
+          saved = experimentOf(body);
+          return new HttpResponse(null, { status: 502 });
+        },
+      ],
+      lookup: () => HttpResponse.json(saved),
+    });
+    const panel = within(await form());
+    if (priced)
+      await userEvent.click(panel.getByRole("checkbox", { name: "groq / synthetic-model" }));
+    await typeText(panel.getByRole("textbox", { name: "Prompt" }), "{{question}}");
+    await addSchema('{"type":"object"}');
+    await userEvent.click(panel.getByRole("button", { name: priced ? "Get estimate" : "Run" }));
+    if (priced)
+      await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+    await screen.findByRole("heading", { level: 1, name: "Tickets run" });
+    expect(launches).toHaveLength(1);
+    expect(lookups).toEqual([saved.id]);
+    expect(address()).toBe("/orgs/" + ORG_ID + "/experiments/" + saved.id);
+  },
+);
+
+test("fake changes after an ambiguous response rotate the UUID and the rules", async () => {
+  const { launches, lookups } = setup({
+    launch: [() => HttpResponse.error(), (body) => HttpResponse.json(experimentOf(body))],
+  });
+  await typeText(within(await form()).getByRole("textbox", { name: "Prompt" }), "{{question}}");
+  const schema = await addSchema("{}");
+  const run = screen.getByRole("button", { name: "Run" });
+  await userEvent.click(run);
+  await screen.findByText(RUN_MESSAGES.not_created);
+  await userEvent.type(schema, " ");
+  await userEvent.click(run);
+  await screen.findByRole("heading", { level: 1, name: "Tickets run" });
+  expect(launches[0]?.id).not.toBe(launches[1]?.id);
+  expect(launches[1]?.checks).toEqual([{ kind: "json_schema", schema_text: "{} " }]);
+  expect(lookups).toEqual([launches[0]?.id]);
+});
+
+test("recovery requires exactly the Cartesian product, shared H and ordered criteria", () => {
+  const body: ExperimentIn = {
+    id: "00000000-0000-4000-8000-000000000033",
+    name: "Recovery",
+    dataset_id: DATASET_ID,
+    prompt_version_ids: [OLD.id, NEW.id],
+    models: [GROQ, SECOND],
+    max_output_tokens: 16,
+    checks: [{ kind: "contains", expected_column: "score" }, { kind: "json_valid" }],
+  };
+  const initial = experimentOf(body);
+  const first = initial.cell;
+  if (!first) throw new Error("Missing cell");
+  const cells = body.models
+    .flatMap((model) =>
+      body.prompt_version_ids.map((version) => ({
+        ...first,
+        model: model.model,
+        prompt_version_id: version,
+      })),
+    )
+    .reverse();
+  const run = { ...initial, cells, cell_count: 4, cell: null };
+  expect(sameLaunch(body, run)).toBe(true);
+  for (const edited of [
+    { checks: [] },
+    { checks: run.checks.map((item, i) => ({ ...item, position: 2 - i })) },
+    {
+      checks: run.checks.map((item, i) => ({
+        ...item,
+        spec: run.checks[1 - i]?.spec ?? item.spec,
+      })),
+    },
+    { cell_count: 3 },
+    { cells: cells.slice(0, 3) },
+    { cells: cells.map(() => first) },
+    ...[
+      { model: "changed" },
+      { provider: "changed" },
+      { prompt_version_id: "changed" },
+      { max_output_tokens: 8 },
+    ].map((change) => ({ cells: cells.map((c, i) => (i === 1 ? { ...c, ...change } : c)) })),
+  ])
+    expect(sameLaunch(body, { ...run, ...edited })).toBe(false);
+});
+
+test.each([true, false])(
+  "first definitive validation refusal issues zero recovery GETs, priced=%s",
+  async (priced) => {
+    if (priced) pricedEndpoints();
+    const { launches, lookups } = setup({
+      models: [priced ? GROQ : FAKE],
+      launch: [
+        () =>
+          HttpResponse.json(
+            { error: { code: "invalid_schema", reason: "private-canary" } },
+            { status: 422 },
+          ),
+      ],
+    });
+    const panel = within(await form());
+    if (priced)
+      await userEvent.click(panel.getByRole("checkbox", { name: "groq / synthetic-model" }));
+    await typeText(panel.getByRole("textbox", { name: "Prompt" }), "{{question}}");
+    await addSchema('{"type":"oops"}');
+    await userEvent.click(panel.getByRole("button", { name: priced ? "Get estimate" : "Run" }));
+    if (priced)
+      await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+    expect(await screen.findByText(/Review the JSON schema/)).toBeVisible();
+    expect(screen.queryByText(/private-canary/)).toBeNull();
+    expect(lookups).toEqual([]);
+    expect(launches).toHaveLength(1);
+  },
+);

@@ -4,7 +4,7 @@ import {
   createExperiment,
   getSession,
   getSessionGeneration,
-  type CreateExperimentBody,
+  getGetExperimentQueryKey,
   type ModelKey,
   estimateExperiment,
   type EstimateOut,
@@ -22,19 +22,27 @@ import { isCanonicalUuid } from "@/shared/lib/uuid";
 import { useOrg } from "@/shared/org/org-context";
 import { useOrgRequest } from "@/shared/org/use-org-request";
 
+import { inContext, sameLaunch, type Check, type Launch } from "./checks";
+
 export const REQUEST_TIMEOUT_MS = 15_000;
 
-type Launch = Extract<CreateExperimentBody, { models: ModelKey[] }>;
 type RunInput = {
   name: string;
   models: ModelKey[];
   versions: () => Promise<string[] | null>;
   maxOutputTokens: number;
+  checks: Check[];
 };
 type BoundLaunch = { body: Launch; csrfScope: object; current: () => boolean };
 
 type RunCheck =
-  "session_unavailable" | "unreached" | "checking" | "not_created" | "unconfirmed" | null;
+  | "session_unavailable"
+  | "unreached"
+  | "checking"
+  | "not_created"
+  | "unconfirmed"
+  | "different_launch"
+  | null;
 const PENDING = "pendingRun";
 
 export function noAnswer(error: unknown): boolean {
@@ -74,7 +82,8 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
   const [quote, setQuote] = useState<
     (BoundLaunch & { estimate: EstimateOut; catalog: string }) | null
   >(null);
-  const [replay, setReplay] = useState<BoundLaunch | null>(null);
+  const [original, setOriginal] = useState<BoundLaunch | null>(null);
+  const [retryAllowed, setRetryAllowed] = useState(false);
   const inFlight = useRef(false);
   const fakeId = useRef<string | null>(null);
   const currentPending = useRef(pendingId);
@@ -82,22 +91,37 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
     currentPending.current = pendingId;
   }, [pendingId]);
   if (quote && (quote.catalog !== catalog || pendingId !== null)) setQuote(null);
-  if (replay && pendingId !== replay.body.id) setReplay(null);
+  if (original && pendingId !== original.body.id) setOriginal(null);
 
+  // A GET is evidence only after this recovery has obtained its own fresh response.
+  // Never reuse the ordinary experiment cache to infer what a lost POST committed.
   const recovered = useGetExperiment(org.id, pendingId ?? "", {
-    query: { enabled: pendingId !== null && !busy, retry: false },
+    request: { cache: "no-store" },
+    query: {
+      queryKey: [...getGetExperimentQueryKey(org.id, pendingId ?? ""), "recovery", location.key],
+      enabled: pendingId !== null && !busy && check !== "session_unavailable",
+      retry: false,
+      staleTime: 0,
+      gcTime: 0,
+      refetchOnMount: "always",
+      refetchOnWindowFocus: false,
+    },
   });
-  const result = recovered.data;
-  const recoveredId =
-    pendingId !== null &&
+  const result =
+    pendingId &&
     !busy &&
-    !recovered.isError &&
-    result?.id === pendingId &&
-    result.project_id === projectId &&
-    result.dataset_id === datasetId &&
-    result.created_by === me
-      ? result.id
+    recovered.isSuccess &&
+    !recovered.isFetching &&
+    recovered.isFetchedAfterMount
+      ? recovered.data
       : null;
+  const mine =
+    result && pendingId && inContext(result, pendingId, projectId, datasetId, me) ? result : null;
+  const bound = original?.body.id === pendingId && original.current() ? original : null;
+  const recoveredId = mine && bound && sameLaunch(bound.body, mine) ? mine.id : null;
+  const inspectionId = mine && !bound ? mine.id : null;
+  const mismatch = !!(bound && result && !recoveredId);
+  const canReplay = bound !== null && retryAllowed && !result && !busy && !recovered.isFetching;
 
   const replacePending = useCallback(
     (id: string | null) => {
@@ -145,11 +169,11 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
         body = input.body;
         if (retry) {
           // An ambiguous POST can only be repeated by its original tab and identity.
-          setReplay(null);
+          setRetryAllowed(false);
           if (currentPending.current !== body.id) return;
           const session = await getSession({ signal: signal() }).catch((failure: unknown) => {
             if (uncertain(failure) && input.current() && currentPending.current === body.id) {
-              setReplay(input);
+              setRetryAllowed(true);
               setCheck("session_unavailable");
               return null;
             }
@@ -176,6 +200,7 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
           models: input.models,
           prompt_version_ids: ids,
           max_output_tokens: input.maxOutputTokens,
+          ...(input.checks.length ? { checks: input.checks } : {}),
         };
         body = {
           ...selection,
@@ -221,16 +246,17 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
         }
         setCheck("checking");
         try {
-          const run = await getExperiment(org.id, submitted.id, { signal: signal() });
+          const run = await getExperiment(org.id, submitted.id, {
+            signal: signal(),
+            cache: "no-store",
+          });
           if (
-            scope.current() &&
-            run.id === submitted.id &&
-            run.created_by === me &&
-            run.dataset_id === datasetId &&
-            run.project_id === projectId
+            stillEditing() &&
+            inContext(run, submitted.id, projectId, datasetId, me) &&
+            sameLaunch(submitted, run)
           )
             void navigate("/orgs/" + org.id + "/experiments/" + run.id);
-          else if (scope.current()) setCheck("unconfirmed");
+          else if (stillEditing()) setCheck("different_launch");
         } catch (reason) {
           if (scope.current())
             setCheck(
@@ -240,8 +266,10 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
         return;
       }
       if ((kind === "launch" || retry) && submitted !== null) {
-        if (uncertain(failure)) setReplay({ body: submitted, csrfScope, current });
-        else if (!retry) setRefusal({ id: submitted.id, from: location.key });
+        if (uncertain(failure)) {
+          setOriginal({ body: submitted, csrfScope, current });
+          setRetryAllowed(true);
+        } else if (!retry) setRefusal({ id: submitted.id, from: location.key });
         void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
         void cache.invalidateQueries({ queryKey: getListProviderKeysQueryKey(org.id) });
       }
@@ -271,14 +299,17 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
     pendingId,
     recovered,
     recoveredId,
-    canReplay: replay !== null && replay.body.id === pendingId,
+    inspectionId,
+    mismatch,
+    canReplay,
     checkAgain: () => void recovered.refetch(),
     retry: () => {
-      if (replay !== null && replay.body.id === pendingId) void act("retry", replay);
+      if (bound && canReplay) void act("retry", bound);
     },
     dismiss: () => {
       setCheck(null);
-      setReplay(null);
+      setOriginal(null);
+      setRetryAllowed(false);
       setQuote(null);
       setError(null);
       void replacePending(null);

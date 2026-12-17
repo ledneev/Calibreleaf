@@ -15,6 +15,8 @@ import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 
+import type { Check } from "./checks";
+import { CheckList } from "./CheckList";
 import { versionLabel } from "./use-versions";
 
 const WARNINGS: Record<string, string> = {
@@ -28,12 +30,14 @@ const WARNINGS: Record<string, string> = {
 };
 
 export function EstimatePanel({
+  checks,
   quote,
   error,
   busy,
   onLaunch,
   versions,
 }: {
+  checks: Check[];
   quote: EstimateOut | undefined;
   error: unknown;
   busy: boolean;
@@ -135,6 +139,7 @@ export function EstimatePanel({
               })}
             </ul>
           )}
+          <CheckList checks={checks} />
           {budget.isError && (
             <div className="flex flex-wrap items-center gap-2 text-label text-muted-foreground">
               <span>{errorMessage(budget.error)}</span>
@@ -144,8 +149,8 @@ export function EstimatePanel({
             </div>
           )}
           <p>
-            BenchPress recalculates the reserve at launch. This estimate holds no funds. External
-            Groq costs may exceed it.
+            The reserve is recalculated at launch. This estimate holds no funds. External Groq costs
+            may exceed it.
           </p>
           {quote.warnings.length > 0 && (
             <Alert variant="info">

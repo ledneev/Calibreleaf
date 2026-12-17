@@ -9,6 +9,12 @@ export const MESSAGES = {
   experiments_running: "Stop the active runs before deleting this item.",
   storage_quota_exceeded: "The run would exceed the organization’s output storage quota.",
   request_exceeds_tpm: "The output limit exceeds the model’s tokens per minute.",
+  invalid_check: "Review the checks. Remove duplicates and choose separate answer columns.",
+  invalid_expected_value: "Every row needs a nonblank text value in each expected column.",
+  check_column_missing: "An expected column is missing. Choose a column from this dataset.",
+  invalid_schema: "Review the JSON schema and its keyword values.",
+  schema_too_large: "The schema exceeds the size or nesting limit. Shorten or simplify it.",
+  schema_keyword_not_allowed: "Remove unsupported schema keywords and references.",
   run_cap_exceeded: "The input or dataset exceeds the run limits.",
   provider_key_unavailable: "An approved provider key is required.",
   already_member: "This person is already a member of the organization.",
@@ -94,6 +100,16 @@ export function messageForCode(code: string): string {
   return Object.hasOwn(MESSAGES, code) ? MESSAGES[code as keyof typeof MESSAGES] : MESSAGES.unknown;
 }
 
+const EXPECTED_ERRORS = {
+  missing: "An expected column is missing from some rows. Fill every row or choose another column.",
+  null: "An expected column contains null. Use nonblank text in every row.",
+  blank: "An expected answer is blank. Use nonblank text in every row.",
+  boolean: "An expected answer is a boolean. Use text in every row.",
+  number: "An expected answer is a number. Use text in every row.",
+  combining_limit:
+    "An expected answer has too many consecutive combining marks. Simplify the text.",
+};
+
 /** "Try again" with a rough time, never an exact number of seconds. */
 export function retryAfterText(seconds: number | undefined): string {
   if (seconds === undefined) return "Try again later.";
@@ -109,6 +125,14 @@ export function errorMessage(error: unknown): string {
   if (error instanceof ReauthenticationCancelled) return MESSAGES.reauthentication_cancelled;
   if (error instanceof IdentityChanged) return MESSAGES.identity_changed;
   if (error instanceof ApiError) {
+    if (
+      error.code === "invalid_expected_value" &&
+      error.reason &&
+      Object.hasOwn(EXPECTED_ERRORS, error.reason)
+    )
+      return EXPECTED_ERRORS[error.reason as keyof typeof EXPECTED_ERRORS];
+    if (error.code === "invalid_check" && error.reason === "prompt_variable")
+      return "A prompt uses an expected column. Choose a separate column or change the prompt.";
     if (error.code === "weak_password" && error.reason !== undefined) {
       if (Object.hasOwn(WEAK_PASSWORD_MESSAGES, error.reason)) {
         return WEAK_PASSWORD_MESSAGES[error.reason as keyof typeof WEAK_PASSWORD_MESSAGES];

@@ -34,6 +34,7 @@ const experiment = (overrides: Partial<ExperimentOut> = {}): ExperimentOut & { c
     has_unavailable_cost: false,
   };
   const cell: CellOut = {
+    quality: null,
     id: "00000000-0000-4000-8000-0000000000c1",
     prompt_version_id: "00000000-0000-4000-8000-0000000000f1",
     prompt_name: "Prompt",
@@ -51,6 +52,8 @@ const experiment = (overrides: Partial<ExperimentOut> = {}): ExperimentOut & { c
     counts,
   };
   return {
+    check_profile: null,
+    checks: [],
     id: EXPERIMENT_ID,
     project_id: PROJECT_ID,
     dataset_id: DATASET_ID,
@@ -82,6 +85,8 @@ const experiment = (overrides: Partial<ExperimentOut> = {}): ExperimentOut & { c
 };
 
 const row = (overrides: Partial<ResultOut> & Pick<ResultOut, "item_idx">): ResultOut => ({
+  evaluation_state: null,
+  check_results: [],
   status: "pending",
   attempts: 0,
   output_text: null,
@@ -509,4 +514,103 @@ test("a shared cap is visible even when the affected cell is not selected", asyn
   await heading();
   expect(screen.getByText(CELL_ERROR.cap_exhausted)).toBeVisible();
   expect(screen.getByText(/102 of 102 rows resolved .* 51 succeeded .* 51 not run/)).toBeVisible();
+});
+
+test("checked fake answers separate evaluation, coverage and execution and escape the schema", async () => {
+  const text = '{"title":"<img src=x onerror=alert(1)>"}';
+  const base = experiment({ status: "completed", counts: { succeeded: 3 } });
+  const meta = experiment({
+    ...base,
+    check_profile: {
+      version: 1,
+      schema_max_bytes: 1024,
+      json_check_max_bytes: 16384,
+      schema_max_depth: 8,
+    },
+    checks: [
+      { position: 1, spec: { kind: "exact", expected_column: "answer" } },
+      { position: 2, spec: { kind: "json_schema", schema_text: text } },
+    ],
+    cell: {
+      ...base.cell,
+      status: "completed",
+      quality: {
+        planned: 3,
+        passed: 1,
+        evaluated: 2,
+        failed: 1,
+        not_evaluated: 1,
+        evaluator_error_rows: 1,
+        limit_rows: 0,
+        incomplete_rows: 0,
+      },
+    },
+  });
+  const items = [
+    row({
+      item_idx: 0,
+      status: "succeeded",
+      output_text: "partial",
+      output_truncated: true,
+      evaluation_state: "passed",
+      check_results: [
+        { position: 1, passed: true, detail_code: null },
+        { position: 2, passed: true, detail_code: null },
+      ],
+    }),
+    row({
+      item_idx: 1,
+      status: "succeeded",
+      output_text: "",
+      empty_truncated: true,
+      finish_reason: "length",
+      evaluation_state: "failed",
+      check_results: [
+        { position: 1, passed: false, detail_code: "empty_output" },
+        { position: 2, passed: false, detail_code: "json_invalid" },
+      ],
+    }),
+    row({
+      item_idx: 2,
+      status: "succeeded",
+      output_text: "ok",
+      evaluation_state: "not_evaluated",
+      check_results: [
+        { position: 1, passed: false, detail_code: "exact_mismatch" },
+        { position: 2, passed: null, detail_code: "evaluator_error" },
+      ],
+    }),
+  ];
+  setup({ answers: [() => HttpResponse.json(page(meta, items))] });
+  const summary = await screen.findByRole("region", { name: "Quality summary" });
+  expect(summary).toHaveTextContent("33.33%");
+  expect(summary).toHaveTextContent("66.67%");
+  expect(summary).toHaveTextContent("50%");
+  expect(summary).toHaveTextContent("1 passed · 1 failed · 1 not evaluated");
+  await userEvent.click(within(summary).getByText("View schema"));
+  expect(within(summary).getByText(text)).toBeVisible();
+  expect(within(summary).queryByRole("img")).not.toBeInTheDocument();
+  const rows = screen.getByRole("table", { name: "Rows" });
+  expect(within(rows).getAllByText("Succeeded")).toHaveLength(3);
+  expect(within(rows).getByText("Not evaluated")).toBeVisible();
+  for (const [index, detail] of [
+    "Checks used the full answer",
+    "without returning text",
+    "evaluator could not finish",
+  ].entries()) {
+    await userEvent.click(
+      within(rows).getByRole("button", { name: "Details for row " + String(index + 1) }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(detail);
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
+    expect(dialog).not.toHaveTextContent("Nominal cost");
+    await userEvent.keyboard("{Escape}");
+  }
+});
+
+test("an unchecked legacy experiment has no quality score", async () => {
+  setup();
+  expect(await screen.findByText(/coverage and pass rate are N\/A/)).toBeVisible();
+  expect(screen.queryByText("0%")).not.toBeInTheDocument();
 });
