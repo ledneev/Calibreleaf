@@ -15,8 +15,8 @@ import {
   getListModelsQueryKey,
   useGetExperiment,
 } from "api-client";
-import { useLayoutEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { UNSAFE_DataRouterContext, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useSessionData } from "@/shared/auth/use-session-data";
 import { isCanonicalUuid } from "@/shared/lib/uuid";
 import { useOrg } from "@/shared/org/org-context";
@@ -58,10 +58,16 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
   const request = useOrgRequest();
   const cache = useQueryClient();
   const location = useLocation();
+  // useLocation can lag behind a committed navigation while React renders a transition.
+  const router = useContext(UNSAFE_DataRouterContext)?.router;
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const candidate = params.get(PENDING) ?? undefined;
-  const pendingId = isCanonicalUuid(candidate) ? candidate : null;
+  const [refusal, setRefusal] = useState<{ id: string; from: string } | null>(null);
+  const refused = refusal !== null && candidate === refusal.id;
+  // A fast rejection may arrive before the router renders the initial pending URL.
+  if (refusal && !refused && location.key !== refusal.from) setRefusal(null);
+  const pendingId = !refused && isCanonicalUuid(candidate) ? candidate : null;
   const [busy, setBusy] = useState(false);
   const [check, setCheck] = useState<RunCheck>(null);
   const [error, setError] = useState<unknown>(null);
@@ -93,18 +99,26 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
       ? result.id
       : null;
 
-  const replacePending = (id: string | null) => {
-    const next = new URLSearchParams(location.search);
-    if (id === null) next.delete(PENDING);
-    else next.set(PENDING, id);
-    return navigate(
-      { pathname: location.pathname, search: next.toString() },
-      {
-        replace: true,
-        preventScrollReset: true,
-      },
-    );
-  };
+  const replacePending = useCallback(
+    (id: string | null) => {
+      const next = new URLSearchParams(location.search);
+      if (id === null) next.delete(PENDING);
+      else next.set(PENDING, id);
+      return navigate(
+        { pathname: location.pathname, search: next.toString() },
+        {
+          replace: true,
+          preventScrollReset: true,
+        },
+      );
+    },
+    [location.pathname, location.search, navigate],
+  );
+
+  // Clean up only the refused URL. A later navigation may already be recovering another run.
+  useEffect(() => {
+    if (refused && router?.state.location.key === location.key) void replacePending(null);
+  }, [refused, location.key, router, replacePending]);
 
   const act = async (
     kind: "estimate" | "launch" | "fake" | "retry",
@@ -227,7 +241,7 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
       }
       if ((kind === "launch" || retry) && submitted !== null) {
         if (uncertain(failure)) setReplay({ body: submitted, csrfScope, current });
-        else if (!retry) void replacePending(null);
+        else if (!retry) setRefusal({ id: submitted.id, from: location.key });
         void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
         void cache.invalidateQueries({ queryKey: getListProviderKeysQueryKey(org.id) });
       }
@@ -237,6 +251,10 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
       if (failure instanceof ApiError && failure.code === "model_unavailable") {
         setQuote(null);
         void cache.invalidateQueries({ queryKey: getListModelsQueryKey() });
+      }
+      if (submitted && router) {
+        const active = new URLSearchParams(router.state.location.search).get(PENDING);
+        if (active && active !== submitted.id) return;
       }
       setError(failure);
     } finally {

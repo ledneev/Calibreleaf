@@ -448,6 +448,68 @@ async function requestEstimate() {
   await userEvent.click(within(panel).getByRole("button", { name: "Get estimate" }));
 }
 
+test.each(["marker", "cleanup", "other run", "transition"])("refusal during %s", async (step) => {
+  pricedEndpoints();
+  const path = PATH + "?from=history";
+  let refuse!: () => void;
+  const response = new Promise<Response>((resolve) => {
+    refuse = () => {
+      resolve(HttpResponse.json({ error: { code: "conflict" } }, { status: 409 }));
+    };
+  });
+  const { address, router, lookups, launches, navigations } = setup({
+    models: [GROQ],
+    startPath: path,
+    launch: [() => response],
+  });
+  // Delay either URL commit beyond the first idle render after the 409.
+  if (step === "marker")
+    router.getBlocker(step, ({ nextLocation }) => nextLocation.search.includes("pendingRun="));
+  await requestEstimate();
+  await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+  await waitFor(() => {
+    expect(launches).toHaveLength(1);
+  });
+  const marker = path + "&pendingRun=" + String(launches[0]?.id);
+  expect(address()).toBe(step === "marker" ? path : marker);
+  const other = path + "&pendingRun=" + VERSION_ID;
+  if (step === "other run") await act(() => router.navigate(other));
+  if (step === "cleanup") router.getBlocker(step, () => true);
+  if (step === "transition") {
+    await act(async () => {
+      await router.navigate(other);
+      expect(address()).toBe(other);
+      refuse();
+      await settle();
+    });
+  } else act(refuse);
+  if (step === "other run" || step === "transition") {
+    await screen.findByText(/Run not confirmed yet/);
+    expect(address()).toBe(other);
+    expect(screen.queryByText(/conflicts with a recent change/)).not.toBeInTheDocument();
+    expect(lookups).toEqual([VERSION_ID]);
+  } else {
+    const blocker = () => router.state.blockers.get(step);
+    await waitFor(() => {
+      expect(blocker()?.state).toBe("blocked");
+    });
+    await act(settle);
+    expect(lookups).toEqual([]);
+    expect(screen.getByText(RUN_MESSAGES.conflict)).toBeVisible();
+    act(() => {
+      blocker()?.proceed?.();
+    });
+    await waitFor(() => {
+      expect(navigations).toEqual([marker, path]);
+    });
+    router.deleteBlocker(step);
+    await userEvent.click(screen.getByRole("button", { name: "Get estimate" }));
+    expect(await screen.findByRole("button", { name: "Run experiment" })).toBeEnabled();
+    expect(lookups).toEqual([]);
+  }
+  expect(launches).toHaveLength(1);
+});
+
 test("a rejected replay after an ambiguous launch leaves the original UUID recoverable", async () => {
   let committed: ExperimentOut | undefined;
   let found = false;
