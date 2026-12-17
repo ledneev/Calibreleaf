@@ -728,6 +728,9 @@ test("a lost prompt save reloads the list and blocks an accidental second save",
   expect(panel.getByRole("button", { name: "Run" })).toBeDisabled();
   await userEvent.click(panel.getByRole("button", { name: "Clear editor" }));
   await userEvent.click(await screen.findByRole("button", { name: "Discard edits" }));
+  await waitFor(() => {
+    expect(panel.getByRole("textbox", { name: "Prompt" })).toHaveFocus();
+  });
   expect(panel.queryByText(/save was not confirmed/)).not.toBeInTheDocument();
   expect(writes).toBe(1);
   expect(launches).toEqual([]);
@@ -898,6 +901,7 @@ test("opening a shared version asks before replacing a draft after an append con
   await userEvent.click(screen.getByRole("button", { name: "Discard edits" }));
   await waitFor(() => {
     expect(template).toHaveValue("Original {{question}}");
+    expect(template).toHaveFocus();
   });
 });
 

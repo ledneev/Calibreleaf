@@ -1,4 +1,4 @@
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, type RefObject, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -75,6 +75,7 @@ export function VersionPicker({
                   }
                 />
                 <ReplaceDraft
+                  editor={v.editor}
                   dirty={v.dirty}
                   aria-label={"Open " + versionLabel(item)}
                   busy={v.busy === item.id}
@@ -117,15 +118,18 @@ export function VersionPicker({
 }
 
 export function ReplaceDraft({
+  editor,
   dirty,
   action,
   ...props
 }: Pick<ComponentProps<"button">, "aria-label" | "children" | "disabled"> & {
+  editor: RefObject<HTMLTextAreaElement | null>;
   busy?: boolean;
   dirty: boolean;
   action: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const discarded = useRef(false);
   const control = (
     <Button
       {...props}
@@ -141,12 +145,21 @@ export function ReplaceDraft({
       <AlertDialogTrigger asChild>{control}</AlertDialogTrigger>
       <AlertDialogContent
         title="Discard unsaved edits?"
+        onCloseAutoFocus={(event) => {
+          // A confirmed replacement may remove the trigger. Escape still returns to it.
+          if (discarded.current && editor.current) {
+            event.preventDefault();
+            editor.current.focus();
+          }
+          discarded.current = false;
+        }}
         description="The current draft will be lost. This cannot be undone. Saved versions stay unchanged."
       >
         <AlertDialogFooter>
           <AlertDialogCancel />
           <AlertDialogDestructive
             onClick={() => {
+              discarded.current = true;
               setOpen(false);
               action();
             }}

@@ -282,7 +282,12 @@ function Form({
               {versions.dirty && " · Unsaved"}
             </h3>
             {(source || versions.dirty) && (
-              <ReplaceDraft dirty={versions.dirty} disabled={locked} action={versions.reset}>
+              <ReplaceDraft
+                editor={versions.editor}
+                dirty={versions.dirty}
+                disabled={locked}
+                action={versions.reset}
+              >
                 Clear editor
               </ReplaceDraft>
             )}
@@ -298,6 +303,7 @@ function Form({
             {(c) => (
               <Textarea
                 {...c}
+                ref={versions.editor}
                 rows={3}
                 readOnly={locked}
                 value={template}

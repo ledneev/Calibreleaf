@@ -36,6 +36,7 @@ export function useVersions(projectId: string, changed: () => void) {
   const [problem, setProblem] = useState<string | null>(null);
   const [ambiguous, setAmbiguous] = useState(false);
   const flight = useRef(false);
+  const editor = useRef<HTMLTextAreaElement>(null);
   const refresh = () => {
     void cache.invalidateQueries({ queryKey: getListPromptVersionsQueryKey(orgId, projectId) });
   };
@@ -159,6 +160,7 @@ export function useVersions(projectId: string, changed: () => void) {
   const needsSave = dirty || (!source && selected.length === 0);
   const canQuick = quick && !ambiguous;
   return {
+    editor,
     list,
     offset,
     previous: () => {
