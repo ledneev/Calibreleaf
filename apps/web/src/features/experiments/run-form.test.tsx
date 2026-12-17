@@ -851,3 +851,23 @@ test("replay cannot borrow a new session of the same account", async () => {
   expect(address()).toBe(marker);
   expect(screen.queryByText("Retry original launch")).not.toBeInTheDocument();
 });
+
+test("a failed identity preflight can be retried with the original launch after reconnection", async () => {
+  pricedEndpoints();
+  const { launches } = setup({
+    models: [GROQ],
+    launch: [() => HttpResponse.error(), (body) => HttpResponse.json(experimentOf(body))],
+  });
+  await requestEstimate();
+  await userEvent.click(await screen.findByRole("button", { name: "Run experiment" }));
+  await screen.findByText(/Run not confirmed yet/);
+  const retry = () => screen.getByRole("button", { name: "Retry original launch" });
+  server.use(http.get("/api/auth/session", () => HttpResponse.error(), { once: true }));
+  await userEvent.click(retry());
+  expect(await screen.findByText(/Could not verify the session/)).toBeVisible();
+  expect(launches).toHaveLength(1);
+  await userEvent.click(retry());
+  await screen.findByRole("heading", { level: 1, name: "Tickets run" });
+  expect(launches).toHaveLength(2);
+  expect(launches[1]).toEqual(launches[0]);
+});

@@ -403,7 +403,7 @@ function Form({
           launch.pendingId === null && (
             <Alert variant="destructive">{runErrorMessage(launch.error)}</Alert>
           )}
-        {launch.check !== null && (
+        {launch.pendingId === null && launch.check !== null && (
           <Alert role="status" variant={launch.check === "checking" ? "info" : "destructive"}>
             {RUN_MESSAGES[launch.check]}
           </Alert>
@@ -470,6 +470,7 @@ function RecoverRun({ run }: { run: ReturnType<typeof useRun> }) {
           ? "Checking whether this run started…"
           : "Run not confirmed yet. Check again before starting a new run."}
       </p>
+      {run.check === "session_unavailable" && <p>{RUN_MESSAGES.session_unavailable}</p>}
       {run.error instanceof ApiError && run.error.status < 500 && <p>{errorMessage(run.error)}</p>}
       <div className="flex flex-wrap gap-2">
         <Button

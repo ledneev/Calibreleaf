@@ -33,7 +33,8 @@ type RunInput = {
 };
 type BoundLaunch = { body: Launch; csrfScope: object; current: () => boolean };
 
-type RunCheck = "unreached" | "checking" | "not_created" | "unconfirmed" | null;
+type RunCheck =
+  "session_unavailable" | "unreached" | "checking" | "not_created" | "unconfirmed" | null;
 const PENDING = "pendingRun";
 
 export function noAnswer(error: unknown): boolean {
@@ -132,7 +133,15 @@ export function useRun(projectId: string, datasetId: string, catalog: string) {
           // An ambiguous POST can only be repeated by its original tab and identity.
           setReplay(null);
           if (currentPending.current !== body.id) return;
-          const session = await getSession({ signal: signal() });
+          const session = await getSession({ signal: signal() }).catch((failure: unknown) => {
+            if (uncertain(failure) && input.current() && currentPending.current === body.id) {
+              setReplay(input);
+              setCheck("session_unavailable");
+              return null;
+            }
+            throw failure;
+          });
+          if (!session) return;
           if (
             !current() ||
             !input.current() ||
