@@ -9,9 +9,9 @@ from urllib.request import urlopen
 import pytest
 from referencing.exceptions import Unresolvable
 
+from benchpress_api.errors import CheckProblem
 from benchpress_api.services import checks
 from benchpress_api.services.checks import (
-    CheckProblem,
     ColumnCheck,
     Profile,
     SchemaCheck,

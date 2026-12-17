@@ -1,5 +1,6 @@
 """Canonical experiment inputs, one dataset pass and a quote bound to immutable conditions."""
 
+import asyncio
 import hashlib
 import json
 import uuid
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from benchpress_api.errors import (
     Conflict,
+    InvalidCheck,
     MaxOutputTokensTooLarge,
     ModelUnavailable,
     NotFound,
@@ -22,7 +24,8 @@ from benchpress_api.errors import (
 from benchpress_api.models import Dataset, PromptVersion
 from benchpress_api.repositories import datasets, experiments
 from benchpress_api.run_settings import RunSettings
-from benchpress_api.services import budget, models_catalog, projects
+from benchpress_api.services import budget, checks, models_catalog, projects
+from benchpress_api.services.checks import Specs
 from benchpress_api.services.pricing import AMOUNT_LIMIT
 from benchpress_api.services.prompt_template import PromptSize
 from benchpress_api.tenancy import OrgContext
@@ -37,6 +40,7 @@ class Selection:
     models: tuple[ModelKey, ...]
     versions: tuple[uuid.UUID, ...]
     max_output_tokens: int
+    checks: Specs = ()
 
     @property
     def size(self) -> int:
@@ -54,6 +58,8 @@ class Selection:
             or len(set(self.versions)) != len(self.versions)
         ):
             raise RunCapExceeded
+        if len(self.checks) > settings.max_checks_per_experiment:
+            raise InvalidCheck("duplicate_or_limit")
         if len({provider for provider, _ in self.models}) != 1:
             raise ModelUnavailable
 
@@ -121,6 +127,57 @@ async def validate(
     return versions, catalog
 
 
+@dataclass(frozen=True, slots=True)
+class CheckedFake:
+    selection: Selection
+    profile: checks.Profile
+    rows: int
+
+
+async def _prepare(
+    selection: Selection,
+    profile: checks.Profile,
+    dataset: Dataset,
+    versions: dict[uuid.UUID, PromptVersion],
+) -> None:
+    variables = {name for version in versions.values() for name in version.variables}
+    await asyncio.to_thread(checks.prepare, selection.checks, profile, dataset.columns, variables)
+
+
+def _expected(specs: checks.Specs, batch: list[dict[str, object]]) -> None:
+    for row in batch:
+        checks.validate_expected(specs, row)
+
+
+async def preflight_fake(
+    db: AsyncSession,
+    ctx: OrgContext,
+    project_id: uuid.UUID,
+    selection: Selection,
+    environment: Literal["dev", "prod"],
+    settings: RunSettings,
+) -> CheckedFake:
+    await projects.get(db, ctx, project_id)
+    dataset = await datasets.get(db, ctx, selection.dataset_id)
+    if not dataset:
+        raise NotFound
+    versions, _ = await validate(db, ctx, project_id, selection, dataset, environment, settings)
+    profile = checks.Profile.from_settings(settings)
+    await _prepare(selection, profile, dataset, versions)
+    names = sorted(
+        {c.expected_column for c in selection.checks if isinstance(c, checks.ColumnCheck)}
+    )
+    if names:
+        for offset in range(0, dataset.row_count, 64):
+            batch = await datasets.expected_items(
+                db, ctx, dataset.id, names, offset=offset, limit=64
+            )
+            if len(batch) != min(64, dataset.row_count - offset):
+                raise Conflict
+            await asyncio.to_thread(_expected, selection.checks, batch)
+    return CheckedFake(selection, profile, dataset.row_count)
+
+
 def _terms(
     spec: models_catalog.ModelSpec, selection: Selection, rows: int, settings: RunSettings
 ) -> budget.ReservationTerms:
@@ -178,8 +235,9 @@ def _fingerprint(
     settings: RunSettings,
     rows: int,
     cells: dict[CellKey, CellEstimate],
+    profile: checks.Profile | None,
 ) -> str:
-    payload = [
+    payload: list[object] = [
         str(org_id),
         str(project_id),
         str(selection.dataset_id),
@@ -193,6 +251,15 @@ def _fingerprint(
             for c in cells.values()
         ],
     ]
+    # Keep unchecked K=0 quotes byte-for-byte compatible.
+    if profile:
+        payload.append(
+            [
+                "checks-v1",
+                profile.model_dump(mode="json"),
+                [c.model_dump(mode="json") for c in selection.checks],
+            ]
+        )
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -218,7 +285,13 @@ def verify(
         if terms != cell.terms:
             raise Conflict
     if quote.fingerprint != _fingerprint(
-        org_id, project_id, selection, settings, rows, quote.cells
+        org_id,
+        project_id,
+        selection,
+        settings,
+        rows,
+        quote.cells,
+        checks.Profile.from_settings(settings) if selection.checks else None,
     ):
         raise Conflict
 
@@ -238,6 +311,9 @@ async def estimate(
     versions, catalog = await validate(
         db, ctx, project_id, selection, dataset, environment, settings
     )
+    profile = checks.Profile.from_settings(settings) if selection.checks else None
+    if profile:
+        await _prepare(selection, profile, dataset, versions)
     rows = dataset.row_count
     layouts = {v.id: PromptSize.compile(v.system, v.user_template) for v in versions.values()}
     cells = {
@@ -248,6 +324,8 @@ async def estimate(
         batch = await datasets.list_items(db, ctx, dataset.id, offset=offset, limit=64)
         if len(batch) != min(64, rows - offset):
             raise Conflict
+        if profile:
+            await asyncio.to_thread(_expected, selection.checks, batch)
         for item in batch:
             sizes = {v: layout.rendered_bytes(item) for v, layout in layouts.items()}
             for cell in cells.values():
@@ -272,5 +350,5 @@ async def estimate(
         sum((c.reserve for c in cells.values()), Decimal(0)),
         seconds,
         warnings,
-        _fingerprint(ctx.org_id, project_id, selection, settings, rows, cells),
+        _fingerprint(ctx.org_id, project_id, selection, settings, rows, cells, profile),
     )

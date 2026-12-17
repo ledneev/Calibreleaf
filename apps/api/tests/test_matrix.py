@@ -28,7 +28,15 @@ pytestmark = pytest.mark.anyio
 async def assert_empty(demo: Demo) -> None:
     async with demo.worker.begin() as conn:
         await conn.execute(SET_ORG, {"v": str(demo.org)})
-        for table in ("experiments", "experiment_cells", "job_queue", "results", "budget_ledger"):
+        for table in (
+            "experiments",
+            "experiment_cells",
+            "job_queue",
+            "results",
+            "budget_ledger",
+            "experiment_checks",
+            "check_results",
+        ):
             extra = " AND kind <> 'pool_set'" if table == "budget_ledger" else ""
             assert (
                 await conn.scalar(
@@ -127,7 +135,7 @@ async def test_matrix_reservation_and_replay(demo: Demo, monkeypatch: pytest.Mon
 async def test_exact_budget_storage_and_last_insert_rollback(
     demo: Demo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    selection = await configure_matrix(demo, monkeypatch)
+    selection = dict(await configure_matrix(demo, monkeypatch), checks=[{"kind": "json_valid"}])
 
     async def set_pool(amount: str) -> None:
         headers = await sign_in(demo.client, "alice@example.com")
@@ -345,7 +353,9 @@ async def test_matrix_rechecks_access_before_writing(
     everyone: World,
     reason: str,
 ) -> None:
-    await estimate_matrix(demo, await configure_matrix(demo, monkeypatch))
+    await estimate_matrix(
+        demo, dict(await configure_matrix(demo, monkeypatch), checks=[{"kind": "json_valid"}])
+    )
     async with app_engine.connect() as observer, app_engine.begin() as hold, asyncio.timeout(15):
         await lock_org(hold, demo.org)
         task = asyncio.create_task(demo.client.post(demo.url, headers=demo.headers, json=demo.body))

@@ -3,14 +3,15 @@
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
 
+from benchpress_api.errors import CheckProblem
 from benchpress_api.services.checks import (
     ANSWER_DEPTH,
     WEIGHT_PRODUCT,
     Check,
     ColumnCheck,
     CompiledSchema,
+    Detail,
     Profile,
     SchemaCheck,
     Specs,
@@ -19,17 +20,6 @@ from benchpress_api.services.checks import (
     compile_schema,
     parse_json,
 )
-
-Detail = Literal[
-    "exact_mismatch",
-    "not_contained",
-    "empty_output",
-    "json_invalid",
-    "json_too_large",
-    "schema_mismatch",
-    "evaluation_limit",
-    "evaluator_error",
-]
 
 
 @dataclass(frozen=True)
@@ -71,7 +61,7 @@ def _json(text: str, profile: Profile) -> tuple[object, int] | Verdict:
         if len(text.encode()) > profile.json_check_max_bytes:
             return Verdict(False, "json_too_large")
         return parse_json(text, ANSWER_DEPTH)
-    except (ValueError, RecursionError):
+    except (ValueError, RecursionError, CheckProblem):
         return Verdict(False, "json_invalid")
     except Exception:
         return ERROR

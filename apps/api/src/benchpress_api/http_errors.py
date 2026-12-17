@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from benchpress_api.errors import (
     BodyTimeout,
+    CheckProblem,
     Conflict,
     CsrfInvalid,
     DomainError,
@@ -67,7 +68,9 @@ def status_for(error: DomainError) -> int:
 async def domain_error_handler(_request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, DomainError)
     body: dict[str, Any] = {"code": exc.code}
-    if isinstance(exc, WeakPassword | InvalidDataset | InvalidPrompt):
+    if isinstance(exc, WeakPassword | InvalidDataset | InvalidPrompt) or (
+        isinstance(exc, CheckProblem) and exc.reason is not None
+    ):
         body["reason"] = exc.reason
     headers = {"Retry-After": str(exc.retry_after)} if isinstance(exc, RetryLater) else None
     return JSONResponse(status_code=status_for(exc), content={"error": body}, headers=headers)

@@ -24,6 +24,7 @@ from benchpress_api.repositories.experiment_views import ExperimentView
 from benchpress_api.request_body import body_schema, read_json
 from benchpress_api.routers.budget import check_session, lock_writer
 from benchpress_api.services import budget, experiments, matrix, models_catalog
+from benchpress_api.services import checks as criteria
 from benchpress_api.services import experiment_history as history
 from benchpress_api.services.experiments import LaunchRequest
 from benchpress_api.services.pricing import Prices
@@ -123,6 +124,9 @@ class MatrixSelection(BaseModel, extra="forbid"):
     models: list[ModelKey] = Field(min_length=1, max_length=12)
     prompt_version_ids: list[uuid.UUID] = Field(min_length=1, max_length=12)
     max_output_tokens: int = Field(ge=1, le=2**31 - 1, strict=True)
+    checks: list[criteria.Check] = Field(
+        default_factory=list[criteria.Check], max_length=criteria.MAX_CHECKS
+    )
 
     def selection(self) -> matrix.Selection:
         return matrix.Selection(
@@ -130,6 +134,7 @@ class MatrixSelection(BaseModel, extra="forbid"):
             tuple((m.provider, m.model) for m in self.models),
             tuple(self.prompt_version_ids),
             self.max_output_tokens,
+            tuple(self.checks),
         )
 
 
@@ -184,7 +189,26 @@ class ExperimentListCost(BaseModel):
     has_unavailable_cost: bool
 
 
+class QualityOut(BaseModel, from_attributes=True):
+    """Quality = passed/planned, coverage = evaluated/planned. Pass rate uses evaluated."""
+
+    planned: int
+    evaluated: int
+    passed: int
+    failed: int
+    not_evaluated: int
+    evaluator_error_rows: int
+    limit_rows: int
+    incomplete_rows: int
+
+
+class CheckOut(BaseModel):
+    position: int = Field(description="One-based position in the experiment's ordered AND.")
+    spec: criteria.Check
+
+
 class CellOut(BaseModel):
+    quality: QualityOut | None = Field(description="Null when no checks were requested.")
     prompt_name: str
     version: int
     total: int
@@ -208,6 +232,8 @@ class CellOut(BaseModel):
 
 
 class ExperimentOut(BaseModel):
+    check_profile: criteria.Profile | None
+    checks: list[CheckOut]
     id: uuid.UUID
     project_id: uuid.UUID
     dataset_id: uuid.UUID
@@ -265,7 +291,18 @@ class ExperimentListPage(BaseModel):
     prev_cursor: str | None
 
 
+class CheckResultOut(BaseModel, from_attributes=True):
+    position: int
+    passed: bool | None
+    detail_code: criteria.Detail | None
+
+
+EvaluationState = Literal["passed", "failed", "not_evaluated"]
+
+
 class ResultOut(BaseModel):
+    evaluation_state: EvaluationState | None
+    check_results: list[CheckResultOut]
     nominal_cost_usd: Decimal | None = None
     cost_basis: Literal["measured", "estimated", "zero", "fake"] | None = None
     row_estimate_usd: Decimal | None = None
@@ -313,6 +350,7 @@ def _cell(item: views.CellView) -> CellOut:
     c, stats = item.cell, item.stats
     priced = c.reservation_id is not None
     return CellOut(
+        quality=QualityOut.model_validate(item.quality) if item.quality else None,
         id=c.id,
         prompt_version_id=c.prompt_version_id,
         prompt_name=item.prompt_name,
@@ -344,6 +382,8 @@ def _out(view: ExperimentView) -> ExperimentOut:
         c.reserved_usd for c in cells if c.reserved_usd is not None and c.released_usd is None
     ]
     return ExperimentOut(
+        checks=[CheckOut(position=i, spec=spec) for i, spec in enumerate(view.checks, 1)],
+        check_profile=criteria.Profile.model_validate(e.check_profile) if e.check_profile else None,
         id=e.id,
         project_id=e.project_id,
         dataset_id=e.dataset_id,
@@ -376,7 +416,16 @@ def _out(view: ExperimentView) -> ExperimentOut:
 def _result_out(r: Result, view: ExperimentView) -> ResultOut:
     snapshot = view.selected.cell.snapshot or {}
     fake = view.selected.cell.provider == "fake"
+    outcomes = view.verdicts[r.id]
+    state: EvaluationState | None = None
+    if view.checks:
+        if len(outcomes) != len(view.checks) or any(v.passed is None for v in outcomes):
+            state = "not_evaluated"
+        else:
+            state = "passed" if all(v.passed for v in outcomes) else "failed"
     return ResultOut(
+        evaluation_state=state,
+        check_results=[CheckResultOut.model_validate(v) for v in outcomes],
         nominal_cost_usd=Decimal(0) if fake else r.cost_usd,
         cost_basis="fake"
         if fake
@@ -526,7 +575,7 @@ async def create_experiment(
     run_settings: RunSettingsDep,
 ) -> ExperimentOut:
     """Atomically queue the Cartesian product. Members launch."""
-    body = await read_json(request, LAUNCH_BODY)
+    body = await read_json(request, LAUNCH_BODY, limit=criteria.BODY_BYTES)
     ctx = await enter_checked(db, current.user, org_id, Role.MEMBER)
     spec = LaunchRequest(
         body.id,
@@ -624,7 +673,7 @@ async def estimate_experiment(
     settings: SettingsDep,
     run_settings: RunSettingsDep,
 ) -> EstimateOut:
-    body = await read_json(request, ESTIMATE_BODY)
+    body = await read_json(request, ESTIMATE_BODY, limit=criteria.BODY_BYTES)
     ctx = await enter_checked(db, current.user, org_id, Role.MEMBER)
     await check_session(db, request, current)
     quote = await matrix.estimate(

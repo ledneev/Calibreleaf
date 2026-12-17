@@ -11,6 +11,15 @@ from jsonschema import Draft202012Validator  # pyright: ignore[reportMissingType
 from pydantic import BaseModel, Field
 from referencing import Registry
 
+from benchpress_api.errors import (
+    CheckColumnMissing,
+    CheckProblem,
+    InvalidCheck,
+    InvalidExpectedValue,
+    InvalidSchema,
+    SchemaKeywordNotAllowed,
+    SchemaTooLarge,
+)
 from benchpress_api.run_settings import RunSettings
 from benchpress_api.validation import ColumnName
 
@@ -46,6 +55,18 @@ KEYWORDS = frozenset(
 )
 
 
+Detail = Literal[
+    "exact_mismatch",
+    "not_contained",
+    "empty_output",
+    "json_invalid",
+    "json_too_large",
+    "schema_mismatch",
+    "evaluation_limit",
+    "evaluator_error",
+]
+
+
 class ColumnCheck(BaseModel, extra="forbid", frozen=True):
     kind: Literal["exact", "contains"]
     expected_column: ColumnName = Field(repr=False)
@@ -64,7 +85,9 @@ Check = ColumnCheck | ValidCheck | SchemaCheck
 type Specs = tuple[Check, ...]
 
 
-class Profile(BaseModel, extra="forbid", frozen=True):
+class Profile(
+    BaseModel, extra="forbid", frozen=True, json_schema_serialization_defaults_required=True
+):
     """Persist the three adjustable limits. Other v1 constants are versioned above."""
 
     version: Literal[1] = 1
@@ -79,15 +102,6 @@ class Profile(BaseModel, extra="forbid", frozen=True):
             schema_max_bytes=settings.schema_max_bytes,
             schema_max_depth=settings.schema_max_depth,
         )
-
-
-class CheckProblem(ValueError):
-    """Only these machine codes may cross the admission boundary."""
-
-    def __init__(self, code: str, reason: str | None = None) -> None:
-        super().__init__(code)
-        self.code = code
-        self.reason = reason
 
 
 class Validator(Protocol):
@@ -124,7 +138,7 @@ def _depth(raw: str, limit: int) -> None:
         elif ch in "[{":
             depth += 1
             if depth > limit:
-                raise CheckProblem("schema_too_large")
+                raise SchemaTooLarge()
         elif ch in "]}":
             depth -= 1
             if depth < 0:
@@ -188,7 +202,7 @@ def _allow(schema: object) -> None:
         raise ValueError
     node = cast(dict[str, object], schema)
     if not KEYWORDS.issuperset(node):
-        raise CheckProblem("schema_keyword_not_allowed")
+        raise SchemaKeywordNotAllowed()
     # Property names and literal values in const / enum are data, never subschemas.
     if "properties" in node:
         properties = node["properties"]
@@ -207,7 +221,7 @@ def _allow(schema: object) -> None:
 def compile_schema(raw: str, profile: Profile) -> CompiledSchema:
     try:
         if len(raw.encode()) > profile.schema_max_bytes:
-            raise CheckProblem("schema_too_large")
+            raise SchemaTooLarge()
         schema, weight = parse_json(raw, profile.schema_max_depth)
         if not isinstance(schema, dict):
             raise ValueError
@@ -220,7 +234,7 @@ def compile_schema(raw: str, profile: Profile) -> CompiledSchema:
     except CheckProblem:
         raise
     except (ValueError, RecursionError):
-        raise CheckProblem("invalid_schema") from None
+        raise InvalidSchema() from None
 
 
 def combining_limit(text: str) -> bool:
@@ -236,13 +250,13 @@ def combining_limit(text: str) -> bool:
 
 def prepare(specs: Specs, profile: Profile, columns: Sequence[str], variables: Set[str]) -> None:
     if len(specs) > MAX_CHECKS or len(specs) != len(set(specs)):
-        raise CheckProblem("invalid_check", "duplicate_or_limit")
+        raise InvalidCheck("duplicate_or_limit")
     for spec in specs:
         if isinstance(spec, ColumnCheck):
             if spec.expected_column not in columns:
-                raise CheckProblem("check_column_missing")
+                raise CheckColumnMissing()
             if spec.expected_column in variables:
-                raise CheckProblem("invalid_check", "prompt_variable")
+                raise InvalidCheck("prompt_variable")
         elif isinstance(spec, SchemaCheck):
             compile_schema(spec.schema_text, profile)
 
@@ -267,4 +281,4 @@ def validate_expected(specs: Specs, row: Mapping[str, object]) -> None:
             reason = "combining_limit"
         else:
             continue
-        raise CheckProblem("invalid_expected_value", reason)
+        raise InvalidExpectedValue(reason)

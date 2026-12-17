@@ -11,7 +11,7 @@ import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
-from financial_support import Demo, expire, next_send
+from financial_support import Demo, estimate_matrix, expire, next_send
 from financial_support import demo as demo
 from sqlalchemy import event, text
 from sqlalchemy.engine import Connection
@@ -19,12 +19,8 @@ from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 from test_groq_completion import response_data
 
-from benchpress_api.models import Experiment
 from benchpress_api.providers.base import CompletionResult, ProviderFailure
-from benchpress_api.repositories import checks, experiments
 from benchpress_api.run_settings import RunSettings
-from benchpress_api.services.checks import Profile, SchemaCheck, ValidCheck
-from benchpress_api.tenancy import OrgContext
 from benchpress_worker import evaluation, settlement
 from benchpress_worker.execution import AuthorizedCall, LeaseLost
 from benchpress_worker.fake import Answer, Call
@@ -38,25 +34,21 @@ pytestmark = pytest.mark.anyio
 Sessions = async_sessionmaker[AsyncSession]
 
 
-async def checked(demo: Demo, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Seed through the restricted launcher until the public matrix request carries rules."""
-    insert = experiments.insert_experiment
-    rules = (
-        ValidCheck(kind="json_valid"),
-        SchemaCheck(kind="json_schema", schema_text='{"type":"object"}'),
+async def checked(demo: Demo) -> None:
+    await estimate_matrix(
+        demo,
+        {
+            "dataset_id": demo.body["dataset_id"],
+            "models": [{"provider": "groq", "model": demo.body["model"]}],
+            "prompt_version_ids": [demo.body["prompt_version_id"]],
+            "max_output_tokens": demo.body["max_output_tokens"],
+            "checks": [
+                {"kind": "json_valid"},
+                {"kind": "json_schema", "schema_text": '{"type":"object"}'},
+            ],
+        },
     )
-
-    async def create(db: AsyncSession, ctx: OrgContext, experiment: Experiment) -> bool:
-        experiment.check_count = len(rules)
-        experiment.check_profile = Profile.from_settings(demo.settings).model_dump()
-        ok = await insert(db, ctx, experiment)
-        assert ok
-        await checks.create(db, ctx, experiment.id, rules)
-        return True
-
-    with monkeypatch.context() as context:
-        context.setattr(experiments, "insert_experiment", create)
-        await demo.launch()
+    await demo.launch()
 
 
 async def persisted(engine: AsyncEngine, org: uuid.UUID) -> list[tuple[Any, ...]]:
@@ -116,7 +108,7 @@ async def test_priced_commit_ack_uses_the_same_evaluation(
 ) -> None:
     demo.settings.stored_output_max_bytes = 8
     demo.reply.append(httpx2.Response(200, json=response_data(content='{"a":"YES"}')))
-    await checked(demo, monkeypatch)
+    await checked(demo)
     worker = await demo.take()
     record = worker.record_outcome
     calls: list[int] = []
@@ -203,7 +195,7 @@ async def test_fake_commit_ack_with_and_without_a_durable_answer(
 async def test_evaluator_defect_never_changes_billing_or_retries(
     demo: Demo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    await checked(demo, monkeypatch)
+    await checked(demo)
 
     def fault(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("private content")
@@ -223,10 +215,35 @@ async def test_evaluator_defect_never_changes_billing_or_retries(
     assert demo.methods == ["GET", "POST"]
 
 
+async def test_rejected_last_evaluation_rolls_back_the_success_and_batch(demo: Demo) -> None:
+    await checked(demo)
+    worker = await demo.take()
+    assert await worker.initialize()
+    send = await next_send(demo, worker)
+    outcome = await demo.runtime.adapter.complete(send.row.request, send.secret)
+    assert isinstance(outcome, CompletionResult)
+    invalid = replace(send, verdicts=(evaluation.PASS, evaluation.Verdict(True, "empty_output")))
+    with pytest.raises(IntegrityError, match="ck_check_results_detail"):
+        await worker.record_outcome(invalid, outcome, 9)
+    assert await persisted(demo.worker, demo.org) == []
+    async with demo.worker.begin() as conn:
+        await conn.execute(SET_ORG, {"v": str(demo.org)})
+        assert (
+            await conn.execute(text("select status,attempts,output_text from results"))
+        ).one() == ("running", 1, None)
+    assert sorted(r[0] for r in await demo.ledger()) == ["pool_set", "reserve"]
+    await expire(demo, worker.job.id)
+    nxt = await demo.take()
+    await execute(nxt, asyncio.Event(), nxt.fake, demo.runtime)
+    assert await persisted(demo.worker, demo.org) == []
+    assert [r[3] for r in await demo.ledger() if r[0] == "actual"] == ["estimated"]
+    assert demo.methods == ["GET", "POST"]
+
+
 async def test_rollback_of_a_complete_response_is_atomic_and_stale_callback_loses(
     demo: Demo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    await checked(demo, monkeypatch)
+    await checked(demo)
     worker = await demo.take()
     assert await worker.initialize()
     close = settlement.close
@@ -259,9 +276,9 @@ async def test_rollback_of_a_complete_response_is_atomic_and_stale_callback_lose
 
 @pytest.mark.parametrize("demo", [{"rows": 2}], indirect=True)
 async def test_live_priced_claim_cannot_append_after_a_successful_commit(
-    demo: Demo, monkeypatch: pytest.MonkeyPatch, alembic_config: Config
+    demo: Demo, alembic_config: Config
 ) -> None:
-    await checked(demo, monkeypatch)
+    await checked(demo)
     worker = await demo.take()
     assert await worker.initialize()
     send = await next_send(demo, worker)
