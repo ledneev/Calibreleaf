@@ -50,7 +50,9 @@ function exclusion(cell: CellOut, rows: number, amount: bigint | null) {
   )
     return "Incomplete coverage";
   const cost = cell.cost;
-  if (cost.has_unavailable_cost !== false) return "Incomplete cost";
+  // A missing flag in an incompatible response cannot confirm complete measurement.
+  const unavailable: unknown = cost.has_unavailable_cost;
+  if (unavailable !== false) return "Incomplete cost";
   if (cost.state !== "measured") return "Measured cost required";
   if (amount === null || amount !== usdUnits(cost.measured_usd) || cost.estimated_usd !== null)
     return "Incomplete cost";
