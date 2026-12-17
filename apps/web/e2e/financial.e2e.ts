@@ -684,6 +684,15 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
   if (!org) throw new Error("Missing test organization");
   const member = await invite(browser, owner, org, password, "member", "matrix");
   const problems: string[] = [];
+  let conflicts = 0;
+  member.on("console", (message) => {
+    if (message.type() !== "error" && message.type() !== "warning") return;
+    if (message.text().startsWith("Failed to load resource") && message.text().includes("409")) {
+      conflicts++;
+      return;
+    }
+    problems.push(message.type());
+  });
   member.on("pageerror", (error) => problems.push(error.name));
   const api = "/api/orgs/" + org;
   const key = await unsafe(owner, api + "/provider-keys", "POST", {
@@ -801,6 +810,10 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
       models: [{ model: "offline-1" }],
     });
     await expect(runButton).toHaveCount(0);
+    await expect(member.getByText(/The estimate or run details changed/)).toBeVisible();
+    await member
+      .getByRole("form", { name: "Run a prompt" })
+      .screenshot({ path: info.outputPath("matrix-price-change.png") });
     expect((await budget(member, org)).open_reserved_usd).toMatch(/^0(\.0+)?$/);
     const changed = await quote();
     expect(changed.fingerprint).not.toBe(first.fingerprint);
@@ -820,9 +833,21 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
       .screenshot({ path: info.outputPath("matrix-versions.png") });
   });
   const price = await test.step("estimate four cells and 200 base calls", async () => {
-    await model(2).focus();
+    await model(1).focus();
+    await member.keyboard.press("Tab");
+    await expect(model(2)).toBeFocused();
     await member.keyboard.press("Space");
     await expect(model(2)).toBeChecked();
+    await member.keyboard.press("Tab");
+    const newest = member.getByRole("checkbox", { name: /Ticket triage · v2/ });
+    await expect(newest).toBeFocused();
+    await member.keyboard.press("Space");
+    await expect(newest).not.toBeChecked();
+    await member.keyboard.press("Space");
+    await expect(newest).toBeChecked();
+    await member
+      .getByRole("form", { name: "Run a prompt" })
+      .screenshot({ path: info.outputPath("matrix-focus.png") });
     const result = await quote();
     expect(result).toMatchObject({
       cell_count: 4,
@@ -935,7 +960,19 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
     const stopId = await start(await quote());
     await expect.poll(() => positions("MATRIX-STOP").length).toBe(4);
     await expect(member.getByText(/2 of 200 rows resolved/)).toBeVisible();
-    await member.getByRole("button", { name: "Stop run…" }).click();
+    const stopButton = member.getByRole("button", { name: "Stop run…" });
+    await stopButton.focus();
+    await member.keyboard.press("Enter");
+    const dialog = member.getByRole("alertdialog");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await member.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Stop run", exact: true })).toBeFocused();
+    await member.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await member.screenshot({ path: info.outputPath("matrix-stop-confirm.png") });
+    await member.keyboard.press("Escape");
+    await expect(stopButton).toBeFocused();
+    await member.keyboard.press("Enter");
     await member
       .getByRole("alertdialog")
       .getByRole("button", { name: "Stop run", exact: true })
@@ -967,6 +1004,8 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
       info.outputPath("matrix-evidence.json"),
       JSON.stringify(
         {
+          expectedPriceConflicts: conflicts,
+          unexpectedBrowserMessages: problems.length,
           versions: versions.map((p) => p.version.version),
           baseCalls: price.base_calls,
           maxCalls: price.max_calls,

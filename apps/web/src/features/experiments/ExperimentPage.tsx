@@ -220,6 +220,7 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
   const queryClient = useQueryClient();
   const request = useOrgRequest();
   const pending = useRef(false);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<unknown>(null);
@@ -332,6 +333,7 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
         </div>
         {isStoppable(experiment.status) && canCancel(org.role, experiment.created_by, me) && (
           <Button
+            ref={stopButton}
             variant="secondary"
             onClick={() => {
               setStopError(null);
@@ -382,7 +384,7 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
             }
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              heading.current?.focus();
+              (stopButton.current ?? heading.current)?.focus();
             }}
           >
             {stopError !== null && (
