@@ -126,7 +126,20 @@ function Experiment({ experimentId }: { experimentId: string }) {
     },
   );
   const cache = useQueryClient();
-  const run = page.data?.experiment;
+  // Scope confirmation to the mounted identity, organization and experiment.
+  // A denial invalidates every cached page, including successes under a different key.
+  const [confirmed, setConfirmed] = useState(false);
+  const current =
+    page.isSuccess &&
+    page.isFetchedAfterMount &&
+    page.fetchStatus === "idle" &&
+    !page.isPlaceholderData &&
+    page.data.offset === offset;
+  const refused =
+    page.error instanceof ApiError && (page.error.status === 403 || page.error.status === 404);
+  if (confirmed && refused) setConfirmed(false);
+  if (!confirmed && current) setConfirmed(true);
+  const run = confirmed ? page.data?.experiment : undefined;
   const project = run?.project_id;
   const open = run?.open_reservations;
   const priced = run?.cells.some((c) => c.provider !== "fake");
@@ -192,11 +205,13 @@ function Experiment({ experimentId }: { experimentId: string }) {
     (!page.isPlaceholderData && cell.id !== page.data.selected_cell_id)
   )
     return <NotFoundPage kind="experiment" />;
-  if (error instanceof ApiError && error.status === 403) {
+  if (!confirmed) {
+    if (!error) return <Loading />;
     // Retain pending Stop feedback without displaying private data from the cache.
     return (
       <section className={PAGE_PADDING}>
         <Header experiment={experiment} restricted onStopped={() => void page.refetch()} />
+        {refused && <Alert variant="destructive">{errorMessage(error)}</Alert>}
         <Alert role="status">{EXPERIMENT_MESSAGES.status_stale}</Alert>
         <Button variant="secondary" onClick={() => void page.refetch()}>
           Try again
@@ -218,7 +233,7 @@ function Experiment({ experimentId }: { experimentId: string }) {
         <ComparisonTable
           page={page.data}
           selected={cell}
-          current={!page.isPlaceholderData && !page.isRefetchError && page.data.offset === offset}
+          current={current}
           view={readView(params, experiment.cells)}
           change={(view) => {
             setParams(viewParams(params, view), { replace: true, preventScrollReset: true, state });

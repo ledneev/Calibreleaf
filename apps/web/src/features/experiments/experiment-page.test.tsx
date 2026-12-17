@@ -910,3 +910,92 @@ test("partial measured spend is visible but never recommends a row with an unkno
   expect(within(table).getAllByText("N/A")).toHaveLength(2);
   expect(within(table).queryByText("0 ms")).toBeNull();
 });
+
+test("a refusal for another cell keeps cached answers hidden during recovery", async () => {
+  const { polls } = setup({ answers: [() => HttpResponse.json(privateRun())] });
+  await screen.findByText("Best value", { exact: true });
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let pending = false;
+  server.use(
+    http.get("/api/orgs/:org/experiments/:id/results", async ({ request }) => {
+      if (!new URL(request.url).searchParams.has("cell_id")) {
+        pending = true;
+        await wait;
+      }
+      return HttpResponse.json({ error: { code: "not_found" } }, { status: 404 });
+    }),
+  );
+  try {
+    await userEvent.click(screen.getByRole("button", { name: /View rows for .*Prompt v2/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Open experiment" }));
+    await waitFor(() => {
+      expect(pending).toBe(true);
+    });
+    expect(polls()).toBe(1);
+    expect(document.body).not.toHaveTextContent(
+      /Private answer|Private model|0\.912345678901|Best value/,
+    );
+  } finally {
+    release();
+  }
+  expect(await screen.findByText(MESSAGES.experiment_not_found)).toBeVisible();
+});
+
+test("a network failure after a refusal keeps cached results hidden", async () => {
+  const { queryClient } = setup({
+    answers: [
+      () => HttpResponse.json(privateRun()),
+      () => HttpResponse.json({ error: { code: "forbidden" } }, { status: 403 }),
+      () => HttpResponse.error(),
+      () => HttpResponse.error(),
+      () => HttpResponse.json(privateRun()),
+    ],
+  });
+  const refresh = () =>
+    queryClient.refetchQueries({
+      queryKey: getListExperimentResultsQueryKey(ORG_ID, EXPERIMENT_ID),
+    });
+  await screen.findByText("Best value", { exact: true });
+  await refresh();
+  await screen.findByText(EXPERIMENT_MESSAGES.status_stale);
+  await refresh();
+  await settle();
+  expect(document.body).not.toHaveTextContent(
+    /Private answer|Private model|0\.912345678901|Best value/,
+  );
+
+  await refresh();
+  expect(await screen.findByText("Private answer")).toBeVisible();
+  expect(screen.getByText("Best value", { exact: true })).toBeVisible();
+});
+
+test("a cached recommendation waits for a successful revalidation", async () => {
+  const { queryClient } = setup({ answers: [() => HttpResponse.json(privateRun())] });
+  await screen.findByText("Best value", { exact: true });
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get("/api/orgs/:org/experiments/:id/results", async () => {
+      await wait;
+      return HttpResponse.json({ error: { code: "forbidden" } }, { status: 403 });
+    }),
+  );
+  const pending = queryClient.refetchQueries({
+    queryKey: getListExperimentResultsQueryKey(ORG_ID, EXPERIMENT_ID),
+  });
+  try {
+    await waitFor(() => {
+      expect(screen.queryByText("Best value", { exact: true })).toBeNull();
+    });
+  } finally {
+    release();
+    await pending;
+  }
+  await screen.findByText(EXPERIMENT_MESSAGES.status_stale);
+  expect(screen.queryByText("Private answer")).toBeNull();
+});
