@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { getGetSessionQueryKey, getListExperimentResultsQueryKey } from "api-client";
 import type {
   CellOut,
   ExperimentOut,
@@ -12,7 +13,7 @@ import type {
 import { http, HttpResponse } from "msw/http";
 import { routes } from "@/router";
 import { MESSAGES } from "@/shared/api/errors";
-import { renderRoutes, sessionOf, settle, USER_A } from "@/test/harness";
+import { cacheEntries, renderRoutes, sessionOf, settle, USER_A, USER_B } from "@/test/harness";
 import { server } from "@/test/msw-server";
 import { EXPERIMENT_MESSAGES } from "./messages";
 import { CELL_ERROR, POLL_MS, RESULT_ERROR, UNKNOWN_ROW } from "./status";
@@ -642,4 +643,254 @@ test("an unchecked legacy experiment has no quality score", async () => {
   setup();
   expect(await screen.findByText(/coverage and pass rate are N\/A/)).toBeVisible();
   expect(screen.queryByText("0%")).not.toBeInTheDocument();
+});
+
+function privateRun() {
+  const cells = [first, second].map((cell, i): CellOut => ({
+    ...cell,
+    provider: "groq",
+    model: "Private model",
+    reserved_usd: "1",
+    released_usd: "0.1",
+    cost: {
+      state: "measured",
+      nominal_usd: "0.912345678901",
+      measured_usd: "0.912345678901",
+      estimated_usd: null,
+      has_unavailable_cost: false,
+    },
+    quality: {
+      planned: 51,
+      passed: i === 0 ? 50 : 20,
+      failed: i === 0 ? 1 : 31,
+      evaluated: 51,
+      not_evaluated: 0,
+      evaluator_error_rows: 0,
+      limit_rows: 0,
+      incomplete_rows: 0,
+    },
+  }));
+  return page({ ...matrix(), cells, checks: [{ position: 1, spec: { kind: "json_valid" } }] }, [
+    row({ item_idx: 0, status: "succeeded", output_text: "Private answer" }),
+  ]);
+}
+
+test.each([true, false])(
+  "warm terminal results never cross a real session change (late A first %s)",
+  async (lateFirst) => {
+    const data = privateRun();
+    const { router, queryClient } = setup({ answers: [() => HttpResponse.json(data)] });
+    await screen.findByText("Private answer");
+    expect(screen.getByText("Best value", { exact: true })).toBeVisible();
+    expect(screen.getAllByText("$0.912345678901").length).toBeGreaterThan(0);
+    const marker = /Private answer|Private model|0\.912345678901|Best value is/;
+    expect(cacheEntries(queryClient).join(" ")).toMatch(marker);
+    let releaseA = () => {};
+    let denyB = () => {};
+    const late = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const refused = new Promise<void>((resolve) => {
+      denyB = resolve;
+    });
+    let waiting = false;
+    let checking = false;
+    let finished = false;
+    server.use(
+      http.get("/api/orgs/" + ORG_ID + "/experiments/:id/results", async () => {
+        waiting = true;
+        await late;
+        finished = true;
+        return HttpResponse.json(data);
+      }),
+    );
+    const old = queryClient.refetchQueries({
+      queryKey: getListExperimentResultsQueryKey(ORG_ID, EXPERIMENT_ID),
+    });
+    await waitFor(() => {
+      expect(waiting).toBe(true);
+    });
+    server.use(
+      http.get("/api/auth/session", () => HttpResponse.json(sessionOf(USER_B, "tok-b"))),
+      http.get("/api/orgs/" + ORG_ID, async () => {
+        checking = true;
+        await refused;
+        return HttpResponse.json({ error: { code: "not_found" } }, { status: 404 });
+      }),
+    );
+    await queryClient.invalidateQueries({ queryKey: getGetSessionQueryKey() });
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeVisible();
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.identity_changed);
+    const seen: string[] = [];
+    const observe = () => {
+      if (marker.test(document.body.textContent)) seen.push("DOM");
+      if (marker.test(cacheEntries(queryClient).join(" "))) seen.push("cache");
+    };
+    const observer = new MutationObserver(observe);
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    const unsubscribe = queryClient.getQueryCache().subscribe(observe);
+    try {
+      observe();
+      await router.navigate(PATH);
+      await waitFor(() => {
+        expect(checking).toBe(true);
+      });
+      observe();
+      if (lateFirst) {
+        releaseA();
+        await waitFor(() => {
+          expect(finished).toBe(true);
+        });
+      }
+      denyB();
+      expect(await screen.findByText(MESSAGES.organization_not_found)).toBeVisible();
+      if (!lateFirst) releaseA();
+      await old;
+      await waitFor(() => {
+        expect(finished).toBe(true);
+      });
+      await settle();
+      observe();
+      expect(seen).toEqual([]);
+    } finally {
+      observer.disconnect();
+      unsubscribe();
+      releaseA();
+      denyB();
+    }
+  },
+);
+
+test("a stale terminal snapshot loses its recommendation and a refusal hides private details", async () => {
+  const { queryClient } = setup({
+    answers: [
+      () => HttpResponse.json(privateRun()),
+      () => HttpResponse.json({ error: { code: "invalid_input" } }, { status: 422 }),
+      () => HttpResponse.json(privateRun()),
+      () => HttpResponse.json({ error: { code: "forbidden" } }, { status: 403 }),
+    ],
+  });
+  const refresh = () =>
+    queryClient.refetchQueries({
+      queryKey: getListExperimentResultsQueryKey(ORG_ID, EXPERIMENT_ID),
+    });
+  await screen.findByText("Best value", { exact: true });
+  await refresh();
+  await screen.findByText(EXPERIMENT_MESSAGES.status_stale);
+  expect(screen.queryByText("Best value", { exact: true })).toBeNull();
+  await refresh();
+  await screen.findByText("Best value", { exact: true });
+  await refresh();
+  await screen.findByText(EXPERIMENT_MESSAGES.status_stale);
+  expect(document.body).not.toHaveTextContent(
+    /Private answer|Private model|0\.912345678901|Best value/,
+  );
+});
+
+test("same experiment URL in another organization never borrows the cached comparison", async () => {
+  const { router } = setup({ answers: [() => HttpResponse.json(privateRun())] });
+  await screen.findByText("Private answer");
+  const other = "0a000000-0000-4000-8000-00000000000b";
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let pending = false;
+  server.use(
+    http.get("/api/orgs/" + other, () =>
+      HttpResponse.json<MyOrganization>({ id: other, name: "Another", role: "member" }),
+    ),
+    http.get("/api/orgs/" + other + "/experiments/:id/results", async () => {
+      pending = true;
+      await wait;
+      return HttpResponse.json({ error: { code: "not_found" } }, { status: 404 });
+    }),
+  );
+  try {
+    await router.navigate(PATH.replace(ORG_ID, other));
+    await waitFor(() => {
+      expect(pending).toBe(true);
+    });
+    expect(document.body).not.toHaveTextContent(
+      /Private answer|Private model|0\.912345678901|Best value/,
+    );
+  } finally {
+    release();
+  }
+  expect(await screen.findByText(MESSAGES.experiment_not_found)).toBeVisible();
+  expect(document.body).not.toHaveTextContent(
+    /Private answer|Private model|0\.912345678901|Best value/,
+  );
+});
+
+test("incomplete coverage and latency stay distinct on a completed configuration", async () => {
+  const data = privateRun();
+  const cell = data.experiment.cells[0];
+  const sibling = data.experiment.cells[1];
+  if (!cell || !sibling) throw Error();
+  cell.counts = { succeeded: 3 };
+  cell.total = 3;
+  cell.model = "model".repeat(40);
+  cell.quality = {
+    planned: 3,
+    evaluated: 2,
+    passed: 1,
+    failed: 1,
+    not_evaluated: 1,
+    evaluator_error_rows: 1,
+    limit_rows: 0,
+    incomplete_rows: 0,
+  };
+  data.experiment.dataset_rows = 3;
+  sibling.total = 3;
+  sibling.counts = { succeeded: 3 };
+  sibling.quality = {
+    ...cell.quality,
+    evaluated: 3,
+    passed: 3,
+    failed: 0,
+    not_evaluated: 0,
+    evaluator_error_rows: 0,
+  };
+  data.latencies = [
+    { cell_id: cell.id, p50_ms: 10, observed: 3 },
+    { cell_id: sibling.id, p50_ms: 0, observed: 2 },
+  ];
+  setup({ answers: [() => HttpResponse.json(data)] });
+  const table = await screen.findByRole("table", { name: "Configurations" });
+  const incomplete = within(within(table).getByRole("row", { name: /Evaluation error/ }));
+  expect(incomplete.getByText("10 ms")).toBeVisible();
+  expect(incomplete.getByText("3/3 observed")).toBeVisible();
+  expect(incomplete.getByText(/33.33% · 1\/3/)).toBeVisible();
+  expect(incomplete.getByText(/Coverage 66.67% · 2\/3/)).toBeVisible();
+  const winner = within(within(table).getByRole("row", { name: /Best value/ }));
+  expect(winner.getByText("0 ms")).toBeVisible();
+  expect(winner.getByText(/2\/3 observed · Partial sample/)).toBeVisible();
+  const threshold = screen.getByRole("spinbutton", { name: "Minimum quality percent" });
+  await userEvent.clear(threshold);
+  await userEvent.type(threshold, "101{Enter}");
+  expect(screen.getByRole("alert")).toHaveTextContent("Current minimum 85%");
+  await userEvent.keyboard("{Escape}");
+  expect(threshold).toHaveValue(85);
+});
+
+test("partial measured spend is visible but never recommends a row with an unknown cost", async () => {
+  const data = privateRun();
+  const [x, y] = data.experiment.cells;
+  if (!x || !y) throw Error();
+  x.cost.has_unavailable_cost = true;
+  y.cost = {
+    state: "unknown",
+    nominal_usd: null,
+    measured_usd: null,
+    estimated_usd: null,
+    has_unavailable_cost: true,
+  };
+  setup({ answers: [() => HttpResponse.json(data)] });
+  const table = await screen.findByRole("table", { name: "Configurations" });
+  expect(within(table).getByText("Unknown")).toBeVisible();
+  expect(within(table).getByText(/measured · Partial/)).toBeVisible();
+  expect(within(table).queryByText("Best value", { exact: true })).toBeNull();
+  expect(within(table).getAllByText("N/A")).toHaveLength(2);
+  expect(within(table).queryByText("0 ms")).toBeNull();
 });

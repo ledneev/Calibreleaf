@@ -51,6 +51,12 @@ async def test_the_app_sees_only_its_context(runs: dict[str, Run], app_sessions:
         await s.execute(SET_ORG, {"v": str(runs["a"].org_id)})
         assert [await _count(s, m) for m in APP_READABLE] == [1, 1, 1, 1, 2]
         assert await s.scalar(select(Experiment.id)) == runs["a"].experiment
+        observed = text("""
+            SELECT count(*), percentile_disc(0.5) WITHIN GROUP (ORDER BY latency_ms)
+            FROM results WHERE cell_id=:id
+        """)
+        assert (await s.execute(observed, {"id": runs["a"].cell})).one() == (2, None)
+        assert (await s.execute(observed, {"id": runs["b"].cell})).one() == (0, None)
 
 
 async def test_the_worker_sees_one_organization_per_transaction_except_the_queue(

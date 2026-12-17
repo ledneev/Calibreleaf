@@ -44,6 +44,11 @@ async def snapshot(org: uuid.UUID, eid: uuid.UUID) -> dict[str, Any]:
                     JOIN job_queue j ON (j.org_id,j.cell_id)=(c.org_id,c.id)
                     WHERE c.org_id=:org AND c.experiment_id=:eid ORDER BY 1,2
                 """),
+                "observations": await rows("""
+                    SELECT c.id::text, r.status, r.latency_ms
+                    FROM results r JOIN experiment_cells c ON (c.org_id,c.id)=(r.org_id,r.cell_id)
+                    WHERE r.org_id=:org AND c.experiment_id=:eid ORDER BY c.id,r.item_idx
+                """),
                 "results": await rows("""
                     SELECT c.model,p.version,r.item_idx,r.status,r.attempts
                     FROM results r JOIN experiment_cells c ON (c.org_id,c.id)=(r.org_id,r.cell_id)

@@ -401,7 +401,7 @@ function Header({
                 : String(experiment.cell_count) +
                   " configurations · " +
                   String(experiment.dataset_rows) +
-                  " rows each"}
+                  (experiment.dataset_rows === 1 ? " row each" : " rows each")}
             </span>
             <span>·</span>
             <span>{`Max output ${String(first?.max_output_tokens)} tokens`}</span>

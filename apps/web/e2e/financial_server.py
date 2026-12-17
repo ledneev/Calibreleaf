@@ -124,7 +124,32 @@ def transport(root: Path, *, worker: bool) -> httpx2.MockTransport:
         user: str = payload["messages"][-1]["content"]
         case = user.split()[0]
         answer = "Synthetic answer"
-        if case in {"MATRIX", "CHECKS"} and (root / "matrix-ready").exists():
+        if case == "TRADE" and (root / "trade-ready").exists():
+            trade = re.fullmatch(r"TRADE 0([0-9])", user)
+            if (
+                not trade
+                or payload["model"] not in {"offline-1", "offline-2"}
+                or payload
+                != {
+                    "messages": [
+                        {"role": "system", "content": ""},
+                        {"role": "user", "content": user},
+                    ],
+                    "model": payload["model"],
+                    "temperature": 0,
+                    "max_completion_tokens": 16,
+                    "stream": False,
+                }
+                or isinstance(payload["temperature"], bool)
+                or payload["stream"] is not False
+            ):
+                raise RuntimeError("Unexpected trade-off request")
+            model = int(payload["model"][-1])
+            index = int(trade[1])
+            with (root / "TRADE-positions.txt").open("a", encoding="ascii") as output:
+                output.write(f"{model} 1 {index}\n")
+            answer = '{"a":"YES"}' if index < (6 if model == 1 else 9) else '{"a":"NO"}'
+        elif case in {"MATRIX", "CHECKS"} and (root / "matrix-ready").exists():
             match = re.fullmatch(case + r" (B )?([0-4][0-9])", user)
             if (
                 not match

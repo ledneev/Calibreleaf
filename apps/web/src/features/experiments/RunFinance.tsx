@@ -41,8 +41,14 @@ export function RunFinance({ cell, terminal }: { cell: CellOut; terminal: boolea
       <dl className={amountGrid}>
         {terminal ? (
           <>
-            <Amount label="Measured" value={usd(cell.measured_usd)} />
-            <Amount label="Estimated" value={usd(cell.estimated_usd)} />
+            <Amount
+              label="Measured"
+              value={cell.cost.measured_usd === null ? "N/A" : usd(cell.cost.measured_usd)}
+            />
+            <Amount
+              label="Estimated"
+              value={cell.cost.estimated_usd === null ? "N/A" : usd(cell.cost.estimated_usd)}
+            />
           </>
         ) : (
           <>

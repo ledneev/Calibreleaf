@@ -633,7 +633,7 @@ async def list_experiment_results(
 ) -> ResultsPage:
     """Rows in dataset order. The experiment comes along, so one poll shows both."""
     view = await views.read(db, ctx, experiment_id, cell_id=cell_id, offset=offset, limit=limit)
-    latencies = []
+    latencies: list[CellLatencyOut] = []
     for item in view.cells:
         assert item.latency is not None
         latencies.append(
