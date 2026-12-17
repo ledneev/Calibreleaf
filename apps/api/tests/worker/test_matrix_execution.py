@@ -335,7 +335,16 @@ async def test_matrix_close_policy_checks_live_parent_claim_and_amount(
     assert await b.initialize()
     async with demo.worker.begin() as conn:
         await conn.execute(SET_ORG, {"v": str(demo.org)})
-        for change in ("parent", "pending", "amount", "claim", "expired", "reservation", "ok"):
+        for change in (
+            "parent",
+            "pending",
+            "amount",
+            "claim",
+            "expired",
+            "reservation",
+            "ok",
+            "lost_stop",
+        ):
             async with conn.begin_nested() as sp:
                 args = dict(
                     org=demo.org,
@@ -381,6 +390,14 @@ async def test_matrix_close_policy_checks_live_parent_claim_and_amount(
                         UPDATE experiments SET status='cancelled',finished_at=clock_timestamp()
                         WHERE org_id=:org AND id=:eid
                     """),
+                        {"org": demo.org, "eid": uuid.UUID(demo.body["id"])},
+                    )
+                elif change != "lost_stop":
+                    await conn.execute(
+                        text(
+                            "UPDATE experiments SET status='cancelling' "
+                            "WHERE org_id=:org AND id=:eid"
+                        ),
                         {"org": demo.org, "eid": uuid.UUID(demo.body["id"])},
                     )
                 release = text("""

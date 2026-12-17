@@ -24,7 +24,8 @@ FRESH = """AND NOT EXISTS (
 # Check the visible parent after the worker advances its own cell, including the last
 # settlement of a run with different terminal outcomes. Keep 0012's financial checks.
 PARENT = """(SELECT CASE
-    WHEN bool_or(s.status IN ('queued','running')) THEN e.status IN ('running','cancelling')
+    WHEN bool_or(s.status IN ('queued','running')) THEN
+        e.status='cancelling' OR (e.status='running' AND NOT bool_or(s.status='cancelled'))
     WHEN bool_and(s.status='completed') THEN e.status='completed'
     WHEN bool_and(s.status='failed') THEN e.status='failed'
     WHEN bool_or(s.status='cancelled') THEN e.status='cancelled'
