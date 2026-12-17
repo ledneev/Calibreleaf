@@ -900,3 +900,19 @@ test("opening a shared version asks before replacing a draft after an append con
     expect(template).toHaveValue("Original {{question}}");
   });
 });
+
+test("a retired model is labeled and removable without discarding the surviving selection", async () => {
+  const { queryClient } = matrixForm();
+  const panel = await selectMatrix();
+  act(() => {
+    queryClient.setQueryData(getListModelsQueryKey(), [FAKE, GROQ]);
+  });
+  await panel.findByText(/This model is no longer available/);
+  expect(panel.getByRole("button", { name: "Get estimate" })).toBeDisabled();
+  const unavailable = panel.getByRole("checkbox", { name: /second .* unavailable/i });
+  expect(unavailable).toBeChecked();
+  await userEvent.click(unavailable);
+  expect(panel.getByRole("checkbox", { name: /groq \/ synthetic-model/ })).toBeChecked();
+  expect(panel.getByRole("button", { name: "Get estimate" })).toBeEnabled();
+  expect(panel.queryByRole("checkbox", { name: /second/ })).not.toBeInTheDocument();
+});

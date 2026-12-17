@@ -251,6 +251,7 @@ function Form({
                 label={
                   <span className="font-data wrap-anywhere">
                     {entry.provider} / {entry.model}
+                    {missing.includes(entry) && " · Unavailable, uncheck to remove"}
                   </span>
                 }
                 disabled={locked}
