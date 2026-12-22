@@ -4,21 +4,25 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
 import httpx2
 import pytest
-from financial_support import Demo, configure_matrix, estimate_matrix
+from financial_support import Demo, configure_matrix, estimate_matrix, next_send
 from financial_support import demo as demo
+from sqlalchemy import text
 from test_groq_completion import response_data
 from test_matrix import assert_empty
 
+from benchpress_api.providers.base import CompletionResult, ProviderFailure
 from benchpress_api.services import checks
 from benchpress_worker import evaluation
+from benchpress_worker.fake import Answer
 from benchpress_worker.runner import execute
 
-from world import World
+from world import SET_ORG, World
 
 pytestmark = pytest.mark.anyio
 A = '{"a":"YES"}'
@@ -268,6 +272,17 @@ async def test_fake_quality_rows_and_legacy_na(demo: Demo) -> None:
     ]
     assert pages[0]["experiment"] == pages[1]["experiment"]
     run = pages[0]["experiment"]
+    assert (
+        pages[0]["latencies"]
+        == pages[1]["latencies"]
+        == [
+            dict(
+                cell_id=run["cell"]["id"],
+                observed=2,
+                p50_ms=min(page["items"][0]["latency_ms"] for page in pages),
+            )
+        ]
+    )
     assert run["status"] == "completed"
     assert run["cell"]["quality"] == dict(
         planned=2,
@@ -350,6 +365,10 @@ async def test_priced_partial_coverage_and_no_effect_on_execution_or_cost(
         "succeeded",
     ]
     assert run["status"] == "completed_with_errors" and run["open_reservations"] == 0
+    durations = sorted(r["latency_ms"] for r in items if r["status"] == "succeeded")
+    assert page.json()["latencies"] == [
+        dict(cell_id=run["cell"]["id"], observed=3, p50_ms=durations[1])
+    ]
     assert run["cell"]["quality"] == dict(
         planned=5,
         evaluated=2,
@@ -439,3 +458,91 @@ async def test_partial_evaluator_error_and_limit_dominate_a_false_outcome(
         ["evaluation_limit", "not_contained", "json_invalid", "json_invalid"],
     ]
     assert demo.methods == ["GET", "POST", "POST"]
+
+
+async def test_latency_uses_successful_results_even_when_evaluation_failed(demo: Demo) -> None:
+    ds = await data(demo, [ROW] * 3)
+    await estimate_matrix(demo, dict(one(demo), dataset_id=ds, checks=[VALID]))
+    await demo.launch()
+    worker = await demo.take()
+    assert await worker.initialize()
+    before = (await demo.client.get(demo.experiment + "/results")).json()
+    assert before["latencies"] == [
+        dict(cell_id=before["selected_cell_id"], observed=0, p50_ms=None)
+    ]
+    first = await next_send(demo, worker)
+    await worker.record_outcome(first, ProviderFailure("provider_unreachable"), 700)
+    async with demo.worker.begin() as conn:
+        await conn.execute(SET_ORG, {"v": str(demo.org)})
+        await conn.execute(
+            text(
+                "UPDATE results SET next_attempt_at=clock_timestamp() WHERE org_id=:org AND id=:id"
+            ),
+            {"org": demo.org, "id": first.row.id},
+        )
+    for i, duration in enumerate((0, 10, 90)):
+        send = await next_send(demo, worker)
+        if i == 0:
+            assert send.row.id == first.row.id and send.row.attempts == 1
+        demo.reply.append(httpx2.Response(200, json=response_data(content=A if i < 2 else "bad")))
+        output = await demo.runtime.adapter.complete(send.row.request, send.secret)
+        assert isinstance(output, CompletionResult)
+        verdicts = (
+            (evaluation.ERROR,)
+            if i == 1
+            else await worker.evaluate(send.row.expected, output.text, False)
+        )
+        await worker.record_outcome(replace(send, verdicts=verdicts), output, duration)
+        snapshot = (await demo.client.get(demo.experiment + "/results?limit=1")).json()
+        assert snapshot["experiment"]["cell"]["counts"]["succeeded"] == i + 1
+        assert snapshot["latencies"] == [
+            dict(cell_id=snapshot["selected_cell_id"], observed=i + 1, p50_ms=(0, 0, 10)[i])
+        ]
+    page = (await demo.client.get(demo.experiment + "/results")).json()
+    assert [r["attempts"] for r in page["items"]] == [2, 1, 1]
+    assert [r["evaluation_state"] for r in page["items"]] == ["passed", "not_evaluated", "failed"]
+    q = page["experiment"]["cell"]["quality"]
+    assert (q["passed"], q["evaluated"], q["evaluator_error_rows"]) == (1, 2, 1)
+    assert page["experiment"]["status"] == "completed"
+    assert page["latencies"] == [dict(cell_id=page["selected_cell_id"], observed=3, p50_ms=10)]
+    assert len([r for r in await demo.ledger() if r[0] == "actual"]) == 3
+
+
+async def test_latency_is_independent_of_selected_cell_and_page(demo: Demo) -> None:
+    ds = await data(demo, [ROW] * 101)
+    selection = dict(one(demo, fake=True), dataset_id=ds, checks=[VALID])
+    other = await demo.client.post(
+        demo.url.removesuffix("/experiments") + "/prompts",
+        headers=demo.headers,
+        json={"name": "Another", "user_template": "other {{q}}"},
+    )
+    assert other.status_code == 201
+    selection["prompt_version_ids"] = [
+        demo.body["prompt_version_id"],
+        other.json()["version"]["id"],
+    ]
+    demo.body = launch_body(demo, selection)
+    await demo.launch()
+    expected: dict[str, int] = {}
+    for i in range(2):
+        worker = await demo.take()
+        assert await worker.initialize()
+        expected[str(worker.job.cell_id)] = 900 if i == 0 else 10
+        for position in range(101):
+            call = await worker.next_call()
+            assert call
+            ms = (1 if position < 50 else 900) if i == 0 else 10
+            await worker.finish_fake(call, Answer(A, False, 1, 1, "stop"), ms)
+        assert await worker.next_call() is None
+    for target in expected:
+        for offset, n in [(0, 50), (50, 50), (100, 1), (150, 0)]:
+            response = await demo.client.get(
+                demo.experiment + f"/results?cell_id={target}&offset={offset}"
+            )
+            page = response.json()
+            assert page["selected_cell_id"] == target and len(page["items"]) == n
+            assert len(page["latencies"]) == 2
+            assert {s["cell_id"]: s["p50_ms"] for s in page["latencies"]} == expected
+            assert all(s["observed"] == 101 for s in page["latencies"])
+            assert page["experiment"]["status"] == "completed"
+    assert demo.methods == ["GET"]

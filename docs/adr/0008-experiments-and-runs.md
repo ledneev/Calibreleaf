@@ -1,6 +1,6 @@
 # ADR-0008: Experiments, runs, provider adapter and budget
 
-Status: accepted 2026-11-23, revision 8
+Status: accepted 2026-11-23, revision 9
 Date: 2026-11-19 (facts checked on this date, sources in brackets)
 
 ## Context
@@ -379,8 +379,8 @@ in sections 2, 4, 8–12 and 14. Checks are specified in section 3. Ranking rema
   original local limits. Under the organization and experiment locks count all committed
   attempts and their estimated tokens, including pending retries and unknown outcomes.
   Apply both sets of caps before each authorization. Early retries can leave later cells
-  with `cap_exhausted` and `not_run` rows. PR-5c must account for missing observations
-  before comparing configurations. There is no slot allocation or fairness between cells.
+  with `cap_exhausted` and `not_run` rows. Partial coverage prevents a recommendation
+  for the affected cell. There is no slot allocation or fairness between cells.
 - A failure affects its cell. Keep the parent running while work remains, or cancelling
   after Stop. The last terminal transition sets the parent finish time. All completed gives
   completed, all failed gives failed, any cancelled gives cancelled, and other combinations
@@ -401,6 +401,32 @@ in sections 2, 4, 8–12 and 14. Checks are specified in section 3. Ranking rema
   recreation and validates the aggregate parent at each worker close. Downgrade fails
   transactionally on any live multi-cell experiment or multiple retained originals for
   one experiment. After such usage keep the compatible schema and fix forward.
+
+#### Comparison within one experiment (revision 2026-12-17, PR-5c)
+- Keep the immutable dataset and check set fixed. Show every model and prompt version.
+  Quality uses passed / planned, coverage uses evaluated / planned and pass rate uses
+  passed / evaluated. A zero denominator or an unchecked run has no corresponding rate.
+  Equal partial coverage can refer to different rows, especially after authorization caps.
+- Recommend only from a current multi-cell Results snapshot with checks, a completed or
+  completed_with_errors parent, all cells terminal and all reservations closed. Exclude
+  simulations. A candidate must have completed successfully with every row successful
+  and evaluated, no missing checks, evaluator or limit errors and a complete measured
+  nominal actual. Measured zero qualifies. Unmeasured zero, estimates, mixed, unknown
+  or incomplete costs do not. Keep these rows visible with reasons.
+- Admit a candidate when `100 * passed >= minimum * planned`. Compare total nominal
+  actuals in trillionths of a dollar using exact integers. Award Best value to **all**
+  minima before filtering or sorting. This decision applies only to this experiment,
+  dataset, checks and threshold. Nominal cost is independent of the provider's bill.
+  Latency and execution progress do not change the recommendation.
+- Add a latency summary per cell to paged Results only. Calculate discrete p50 with
+  PostgreSQL `percentile_disc(0.5)` [40] over all nonnegative recorded latencies of
+  successful results, independently of check outcomes. Take rank ceil(n/2) starting at
+  one, the lower median for even n. Report n against all successes and null for no
+  observations. These timings cover the successful call or local simulation. Exclude
+  queueing, previous attempts, evaluation and settlement.
+- Aggregate in the existing statement, separate from ledger and check joins. Fetching
+  every result page would mix snapshots and transfer up to 20,000 answers. The client
+  decides locally over at most 12 summaries. No persisted ranking or threshold is needed.
 
 ### 5. Worker behaviour
 - **Fairness between organizations**: the claim takes the queued job of the organization with
@@ -867,6 +893,7 @@ Codes stored on rows, not returned as HTTP errors (documented with them): `budge
 37. https://github.com/openai/tiktoken ("reversible and lossless")
 38. https://github.com/openai/harmony (the gpt-oss message format)
 39. https://www.postgresql.org/docs/18/sql-select.html (Description: `FOR SHARE` and the other locking clauses require `UPDATE` privilege "for at least one column of each table so selected")
+40. https://www.postgresql.org/docs/18/functions-aggregate.html#FUNCTIONS-ORDEREDSET-TABLE (discrete percentile, checked 2026-12-17)
 
 ## Needs docs check
 Closed by the live session of 2026-11-19: reasoning tokens (included in

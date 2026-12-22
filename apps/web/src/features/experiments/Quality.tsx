@@ -5,25 +5,7 @@ import { CheckList } from "./CheckList";
 import { CHECK_LABELS } from "./checks";
 import { CHECK_DETAIL, EVALUATION, isTerminal } from "./status";
 
-const percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 2 });
-
-function ratio(count: number, total: number) {
-  return total ? percent.format(count / total) : "N/A";
-}
-
-export function QualityLine({ cell }: { cell: CellOut }) {
-  const q = cell.quality;
-  return (
-    <p className="text-label">
-      Quality{" "}
-      <span className="font-data font-medium">{q ? ratio(q.passed, q.planned) : "N/A"}</span>
-      {" · "}Coverage <span className="font-data">{q ? ratio(q.evaluated, q.planned) : "N/A"}</span>
-      {q && !isTerminal(cell.status) && (
-        <span className="text-muted-foreground"> · Provisional</span>
-      )}
-    </p>
-  );
-}
+import { ratio } from "./comparison";
 
 function Metric({
   name,

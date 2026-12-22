@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { getGetSessionQueryKey, getListExperimentResultsQueryKey } from "api-client";
 import type {
   CellOut,
   ExperimentOut,
@@ -12,7 +13,7 @@ import type {
 import { http, HttpResponse } from "msw/http";
 import { routes } from "@/router";
 import { MESSAGES } from "@/shared/api/errors";
-import { renderRoutes, sessionOf, settle, USER_A } from "@/test/harness";
+import { cacheEntries, renderRoutes, sessionOf, settle, USER_A, USER_B } from "@/test/harness";
 import { server } from "@/test/msw-server";
 import { EXPERIMENT_MESSAGES } from "./messages";
 import { CELL_ERROR, POLL_MS, RESULT_ERROR, UNKNOWN_ROW } from "./status";
@@ -103,6 +104,7 @@ const row = (overrides: Partial<ResultOut> & Pick<ResultOut, "item_idx">): Resul
 
 const page = (meta: ExperimentOut, items: ResultOut[] = []): ResultsPage => ({
   experiment: meta,
+  latencies: meta.cells.map((cell) => ({ cell_id: cell.id, observed: 0, p50_ms: null })),
   selected_cell_id: meta.cells[0]?.id ?? "",
   offset: 0,
   items,
@@ -480,16 +482,19 @@ test("cell navigation resets the page and never labels the old outputs as new on
   await userEvent.click(next);
   await screen.findByText("v1 row 51");
   expect(address()).toBe(PATH + "?offset=50");
-  await userEvent.click(screen.getByRole("button", { name: /Show configuration 2/ }));
+  await userEvent.click(screen.getByRole("button", { name: /View rows for .*Prompt v2/ }));
   await waitFor(() => {
     expect(selected?.get("cell_id")).toBe(second.id);
   });
   expect(selected?.get("offset")).toBe("0");
   expect(address()).toBe(PATH + "?cell=" + second.id);
   expect(screen.queryByText("v1 row 51")).not.toBeInTheDocument();
+  const prompt = screen.getByRole("combobox", { name: "Prompt version" });
+  prompt.focus();
   resolve?.();
   expect(await screen.findByText("v2 row 1")).toBeVisible();
-  expect(screen.getByRole("button", { name: /Show configuration 2/ })).toHaveAttribute(
+  expect(prompt).toHaveFocus();
+  expect(screen.getByRole("button", { name: /View rows for .*Prompt v2/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -503,7 +508,7 @@ test("a missing configuration can be cleared without losing the experiment", asy
       () => HttpResponse.json(page(matrix())),
     ],
   });
-  await userEvent.click(await screen.findByRole("button", { name: /Show configuration 2/ }));
+  await userEvent.click(await screen.findByRole("button", { name: /View rows for .*Prompt v2/ }));
   await userEvent.click(await screen.findByRole("button", { name: "Open experiment" }));
   await heading();
   expect(address()).toBe(PATH);
@@ -642,3 +647,432 @@ test("an unchecked legacy experiment has no quality score", async () => {
   expect(await screen.findByText(/coverage and pass rate are N\/A/)).toBeVisible();
   expect(screen.queryByText("0%")).not.toBeInTheDocument();
 });
+
+test("filtering out the winner preserves the global decision without refetching", async () => {
+  const { polls } = setup({ answers: [() => HttpResponse.json(privateRun())] });
+  expect(await screen.findByText("Best value", { exact: true })).toBeVisible();
+  const select = screen.getByRole("combobox", { name: "Prompt version" });
+  await userEvent.selectOptions(select, second.prompt_version_id);
+  expect(await screen.findByText(/1 best value hidden/)).toBeVisible();
+  expect(screen.queryByText("Best value", { exact: true })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Show all" }));
+  expect(await screen.findByText("Best value", { exact: true })).toBeVisible();
+  expect(select).toHaveFocus();
+  expect(polls()).toBe(1);
+});
+
+function privateRun() {
+  const cells = [first, second].map((cell, i): CellOut => ({
+    ...cell,
+    provider: "groq",
+    model: "Private model",
+    total: 3,
+    counts: { succeeded: 3 },
+    reserved_usd: "1",
+    released_usd: "0.087654321099",
+    cost: {
+      state: "measured",
+      nominal_usd: "0.912345678901",
+      measured_usd: "0.912345678901",
+      estimated_usd: null,
+      has_unavailable_cost: false,
+    },
+    quality: {
+      planned: 3,
+      passed: i === 0 ? 3 : 1,
+      failed: i === 0 ? 0 : 2,
+      evaluated: 3,
+      not_evaluated: 0,
+      evaluator_error_rows: 0,
+      limit_rows: 0,
+      incomplete_rows: 0,
+    },
+  }));
+  return page(
+    {
+      ...matrix(),
+      cells,
+      dataset_rows: 3,
+      total: 6,
+      resolved_rows: 6,
+      counts: { succeeded: 6 },
+      reserved_usd: "2",
+      released_usd: "0.175308642198",
+      cost: {
+        state: "measured",
+        nominal_usd: "1.824691357802",
+        measured_usd: "1.824691357802",
+        estimated_usd: null,
+        has_unavailable_cost: false,
+      },
+      checks: [{ position: 1, spec: { kind: "json_valid" } }],
+    },
+    [0, 1, 2].map((i) =>
+      row({ item_idx: i, status: "succeeded", output_text: i === 0 ? "Private answer" : "OK" }),
+    ),
+  );
+}
+
+test.each(["missing cost flag", "wrong total", "short page"])(
+  "withholds Best value on a contradictory snapshot (%s)",
+  async (problem) => {
+    const data = privateRun();
+    const [cell] = data.experiment.cells;
+    if (!cell) throw Error();
+    if (problem === "missing cost flag") Reflect.deleteProperty(cell.cost, "has_unavailable_cost");
+    if (problem === "wrong total") data.experiment.total += 1;
+    if (problem === "short page") data.items.pop();
+    setup({ answers: [() => HttpResponse.json(data)] });
+    await screen.findByText("Private answer");
+    expect(screen.queryByText("Best value", { exact: true })).toBeNull();
+  },
+);
+
+test.each([true, false])(
+  "warm terminal results never cross a real session change (late A first %s)",
+  async (lateFirst) => {
+    const data = privateRun();
+    const { router, queryClient } = setup({ answers: [() => HttpResponse.json(data)] });
+    await screen.findByText("Private answer");
+    expect(screen.getByText("Best value", { exact: true })).toBeVisible();
+    expect(screen.getAllByText("$0.912345678901").length).toBeGreaterThan(0);
+    const marker = /Private answer|Private model|0\.912345678901|Best value is/;
+    expect(cacheEntries(queryClient).join(" ")).toMatch(marker);
+    let releaseA = () => {};
+    let denyB = () => {};
+    const late = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const refused = new Promise<void>((resolve) => {
+      denyB = resolve;
+    });
+    let waiting = false;
+    let checking = false;
+    let finished = false;
+    server.use(
+      http.get("/api/orgs/" + ORG_ID + "/experiments/:id/results", async () => {
+        waiting = true;
+        await late;
+        finished = true;
+        return HttpResponse.json(data);
+      }),
+    );
+    const old = queryClient.refetchQueries({
+      queryKey: getListExperimentResultsQueryKey(ORG_ID, EXPERIMENT_ID),
+    });
+    await waitFor(() => {
+      expect(waiting).toBe(true);
+    });
+    server.use(
+      http.get("/api/auth/session", () => HttpResponse.json(sessionOf(USER_B, "tok-b"))),
+      http.get("/api/orgs/" + ORG_ID, async () => {
+        checking = true;
+        await refused;
+        return HttpResponse.json({ error: { code: "not_found" } }, { status: 404 });
+      }),
+    );
+    await queryClient.invalidateQueries({ queryKey: getGetSessionQueryKey() });
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeVisible();
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGES.identity_changed);
+    const seen: string[] = [];
+    const observe = () => {
+      if (marker.test(document.body.textContent)) seen.push("DOM");
+      if (marker.test(cacheEntries(queryClient).join(" "))) seen.push("cache");
+    };
+    const observer = new MutationObserver(observe);
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    const unsubscribe = queryClient.getQueryCache().subscribe(observe);
+    try {
+      observe();
+      await router.navigate(PATH);
+      await waitFor(() => {
+        expect(checking).toBe(true);
+      });
+      observe();
+      if (lateFirst) {
+        releaseA();
+        await waitFor(() => {
+          expect(finished).toBe(true);
+        });
+      }
+      denyB();
+      expect(await screen.findByText(MESSAGES.organization_not_found)).toBeVisible();
+      if (!lateFirst) releaseA();
+      await old;
+      await waitFor(() => {
+        expect(finished).toBe(true);
+      });
+      await settle();
+      observe();
+      expect(seen).toEqual([]);
+    } finally {
+      observer.disconnect();
+      unsubscribe();
+      releaseA();
+      denyB();
+    }
+  },
+);
+
+test("a stale terminal snapshot loses its recommendation and a refusal hides private details", async () => {
+  const { queryClient } = setup({
+    answers: [
+      () => HttpResponse.json(privateRun()),
+      () => HttpResponse.json({ error: { code: "invalid_input" } }, { status: 422 }),
+      () => HttpResponse.json(privateRun()),
+      () => HttpResponse.json({ error: { code: "forbidden" } }, { status: 403 }),
+    ],
+  });
+  const refresh = () =>
+    queryClient.refetchQueries({
+      queryKey: getListExperimentResultsQueryKey(ORG_ID, EXPERIMENT_ID),
+    });
+  await screen.findByText("Best value", { exact: true });
+  await refresh();
+  await screen.findByText(EXPERIMENT_MESSAGES.status_stale);
+  expect(screen.queryByText("Best value", { exact: true })).toBeNull();
+  await refresh();
+  await screen.findByText("Best value", { exact: true });
+  await refresh();
+  await screen.findByText(EXPERIMENT_MESSAGES.status_stale);
+  expect(document.body).not.toHaveTextContent(
+    /Private answer|Private model|0\.912345678901|Best value/,
+  );
+});
+
+test("same experiment URL in another organization never borrows the cached comparison", async () => {
+  const { router } = setup({ answers: [() => HttpResponse.json(privateRun())] });
+  await screen.findByText("Private answer");
+  const other = "0a000000-0000-4000-8000-00000000000b";
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let pending = false;
+  server.use(
+    http.get("/api/orgs/" + other, () =>
+      HttpResponse.json<MyOrganization>({ id: other, name: "Another", role: "member" }),
+    ),
+    http.get("/api/orgs/" + other + "/experiments/:id/results", async () => {
+      pending = true;
+      await wait;
+      return HttpResponse.json({ error: { code: "not_found" } }, { status: 404 });
+    }),
+  );
+  try {
+    await router.navigate(PATH.replace(ORG_ID, other));
+    await waitFor(() => {
+      expect(pending).toBe(true);
+    });
+    expect(document.body).not.toHaveTextContent(
+      /Private answer|Private model|0\.912345678901|Best value/,
+    );
+  } finally {
+    release();
+  }
+  expect(await screen.findByText(MESSAGES.experiment_not_found)).toBeVisible();
+  expect(document.body).not.toHaveTextContent(
+    /Private answer|Private model|0\.912345678901|Best value/,
+  );
+});
+
+test("incomplete coverage and latency stay distinct on a completed configuration", async () => {
+  const data = privateRun();
+  const cell = data.experiment.cells[0];
+  const sibling = data.experiment.cells[1];
+  if (!cell || !sibling) throw Error();
+  cell.model = "model".repeat(40);
+  cell.quality = {
+    planned: 3,
+    evaluated: 2,
+    passed: 1,
+    failed: 1,
+    not_evaluated: 1,
+    evaluator_error_rows: 1,
+    limit_rows: 0,
+    incomplete_rows: 0,
+  };
+  sibling.quality = {
+    ...cell.quality,
+    evaluated: 3,
+    passed: 3,
+    failed: 0,
+    not_evaluated: 0,
+    evaluator_error_rows: 0,
+  };
+  data.latencies = [
+    { cell_id: cell.id, p50_ms: 10, observed: 3 },
+    { cell_id: sibling.id, p50_ms: 0, observed: 2 },
+  ];
+  setup({ answers: [() => HttpResponse.json(data)] });
+  const table = await screen.findByRole("table", { name: "Configurations" });
+  const incomplete = within(within(table).getByRole("row", { name: /Evaluation error/ }));
+  expect(incomplete.getByText("10 ms")).toBeVisible();
+  expect(incomplete.getByText("3/3 observed")).toBeVisible();
+  expect(incomplete.getByText(/33.33% · 1\/3/)).toBeVisible();
+  expect(incomplete.getByText(/Coverage 66.67% · 2\/3/)).toBeVisible();
+  const winner = within(within(table).getByRole("row", { name: /Best value/ }));
+  expect(winner.getByText("0 ms")).toBeVisible();
+  expect(winner.getByText(/2\/3 observed · Partial sample/)).toBeVisible();
+  const threshold = screen.getByRole("spinbutton", { name: "Minimum quality percent" });
+  await userEvent.clear(threshold);
+  await userEvent.type(threshold, "101{Enter}");
+  expect(screen.getByRole("alert")).toHaveTextContent("Current minimum 85%");
+  await userEvent.keyboard("{Escape}");
+  expect(threshold).toHaveValue(85);
+});
+
+test("partial measured spend is visible but never recommends a row with an unknown cost", async () => {
+  const data = privateRun();
+  const [x, y] = data.experiment.cells;
+  if (!x || !y) throw Error();
+  x.cost.has_unavailable_cost = true;
+  y.cost = {
+    state: "unknown",
+    nominal_usd: null,
+    measured_usd: null,
+    estimated_usd: null,
+    has_unavailable_cost: true,
+  };
+  setup({ answers: [() => HttpResponse.json(data)] });
+  const table = await screen.findByRole("table", { name: "Configurations" });
+  expect(within(table).getByText("Unknown")).toBeVisible();
+  expect(within(table).getByText(/measured · Partial/)).toBeVisible();
+  expect(within(table).queryByText("Best value", { exact: true })).toBeNull();
+  expect(within(table).getAllByText("N/A")).toHaveLength(2);
+  expect(within(table).queryByText("0 ms")).toBeNull();
+});
+
+test("a refusal for another cell keeps cached answers hidden during recovery", async () => {
+  const { polls } = setup({ answers: [() => HttpResponse.json(privateRun())] });
+  await screen.findByText("Best value", { exact: true });
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let pending = false;
+  server.use(
+    http.get("/api/orgs/:org/experiments/:id/results", async ({ request }) => {
+      if (!new URL(request.url).searchParams.has("cell_id")) {
+        pending = true;
+        await wait;
+      }
+      return HttpResponse.json({ error: { code: "not_found" } }, { status: 404 });
+    }),
+  );
+  try {
+    await userEvent.click(screen.getByRole("button", { name: /View rows for .*Prompt v2/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Open experiment" }));
+    await waitFor(() => {
+      expect(pending).toBe(true);
+    });
+    expect(polls()).toBe(1);
+    expect(document.body).not.toHaveTextContent(
+      /Private answer|Private model|0\.912345678901|Best value/,
+    );
+  } finally {
+    release();
+  }
+  expect(await screen.findByText(MESSAGES.experiment_not_found)).toBeVisible();
+});
+
+test("a network failure after a refusal keeps cached results hidden", async () => {
+  const { queryClient } = setup({
+    answers: [
+      () => HttpResponse.json(privateRun()),
+      () => HttpResponse.json({ error: { code: "forbidden" } }, { status: 403 }),
+      () => HttpResponse.error(),
+      () => HttpResponse.error(),
+      () => HttpResponse.json(privateRun()),
+    ],
+  });
+  const refresh = () =>
+    queryClient.refetchQueries({
+      queryKey: getListExperimentResultsQueryKey(ORG_ID, EXPERIMENT_ID),
+    });
+  await screen.findByText("Best value", { exact: true });
+  await refresh();
+  await screen.findByText(EXPERIMENT_MESSAGES.status_stale);
+  await refresh();
+  await settle();
+  expect(document.body).not.toHaveTextContent(
+    /Private answer|Private model|0\.912345678901|Best value/,
+  );
+
+  await refresh();
+  expect(await screen.findByText("Private answer")).toBeVisible();
+  expect(screen.getByText("Best value", { exact: true })).toBeVisible();
+});
+
+test("a cached recommendation waits for a successful revalidation", async () => {
+  const { queryClient } = setup({ answers: [() => HttpResponse.json(privateRun())] });
+  await screen.findByText("Best value", { exact: true });
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get("/api/orgs/:org/experiments/:id/results", async () => {
+      await wait;
+      return HttpResponse.json({ error: { code: "forbidden" } }, { status: 403 });
+    }),
+  );
+  const pending = queryClient.refetchQueries({
+    queryKey: getListExperimentResultsQueryKey(ORG_ID, EXPERIMENT_ID),
+  });
+  try {
+    await waitFor(() => {
+      expect(screen.queryByText("Best value", { exact: true })).toBeNull();
+    });
+  } finally {
+    release();
+    await pending;
+  }
+  await screen.findByText(EXPERIMENT_MESSAGES.status_stale);
+  expect(screen.queryByText("Private answer")).toBeNull();
+});
+
+test.each(["resolved", "succeeded", "both"])(
+  "disables the recommendation when %s counts contradict the cells",
+  async (problem) => {
+    const data = privateRun();
+    if (problem !== "succeeded") data.experiment.resolved_rows = 5;
+    if (problem !== "resolved") data.experiment.counts.succeeded = 5;
+    setup({ answers: [() => HttpResponse.json(data)] });
+    await screen.findByText("Private answer");
+    expect(screen.queryByText("Best value", { exact: true })).toBeNull();
+    expect(screen.getAllByText("Incomplete results").length).toBeGreaterThan(0);
+  },
+);
+
+test("an unexpected offset conceals the response and allows a fresh read", async () => {
+  const wrong = { ...privateRun(), offset: 50 };
+  setup({ answers: [() => HttpResponse.json(wrong), () => HttpResponse.json(privateRun())] });
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.queryByText("Private answer")).toBeNull();
+  await userEvent.click(retry);
+  expect(await screen.findByText("Private answer")).toBeVisible();
+});
+
+test.each(["gap", "short failed cell"])(
+  "a missing response position suppresses the decision (%s)",
+  async (problem) => {
+    const data = privateRun();
+    const [cell, sibling] = data.experiment.cells;
+    const last = data.items[2];
+    if (!cell || !sibling || !last || !sibling.quality) throw Error();
+    if (problem === "gap") last.item_idx = 3;
+    else {
+      data.experiment.status = "completed_with_errors";
+      data.experiment.counts = { succeeded: 5, failed: 1 };
+      cell.status = "failed";
+      cell.counts = { succeeded: 2, failed: 1 };
+      sibling.quality = { ...sibling.quality, passed: 3, failed: 0 };
+      data.items.pop();
+    }
+    setup({ answers: [() => HttpResponse.json(data)] });
+    await screen.findByText("Private answer");
+    expect(screen.queryByText("Best value", { exact: true })).toBeNull();
+    expect(screen.getByText(/Incomplete response page/)).toBeVisible();
+  },
+);

@@ -3234,6 +3234,37 @@
         ],
         "title": "CellEstimateOut"
       },
+      "CellLatencyOut": {
+        "properties": {
+          "cell_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Cell Id"
+          },
+          "observed": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Observed",
+            "description": "Succeeded rows with a recorded duration."
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms",
+            "description": "Lower median in ms over these rows, null without observations."
+          }
+        },
+        "type": "object",
+        "required": ["cell_id", "observed", "p50_ms"],
+        "title": "CellLatencyOut"
+      },
       "CellOut": {
         "properties": {
           "quality": {
@@ -5250,6 +5281,14 @@
       },
       "ResultsPage": {
         "properties": {
+          "latencies": {
+            "items": {
+              "$ref": "#/components/schemas/CellLatencyOut"
+            },
+            "type": "array",
+            "title": "Latencies",
+            "description": "One summary per configuration across all pages in this snapshot."
+          },
           "experiment": {
             "$ref": "#/components/schemas/ExperimentOut"
           },
@@ -5271,7 +5310,7 @@
           }
         },
         "type": "object",
-        "required": ["experiment", "selected_cell_id", "offset", "items"],
+        "required": ["latencies", "experiment", "selected_cell_id", "offset", "items"],
         "title": "ResultsPage"
       },
       "Role": {

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 import createFixtureOwner from "./global-setup";
-import { RULES, units, verifyEvaluation, verifyJobs } from "./evaluation-oracle";
+import { RULES, units, verifyEvaluation, verifyJobs, verifyTrade } from "./evaluation-oracle";
 import type {
   EstimateOut,
   PromptOut,
@@ -935,9 +935,21 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
   await test.step("inspect each configuration and return from project history", async () => {
     phase = "results";
     await member.reload();
-    for (const [index, cell] of end.cells.entries()) {
+    for (const cell of end.cells) {
       await member
-        .getByRole("button", { name: new RegExp("Show configuration " + String(index + 1)) })
+        .getByRole("button", {
+          name:
+            "View rows for " +
+            cell.provider +
+            " / " +
+            cell.model +
+            " · " +
+            cell.prompt_name +
+            " v" +
+            String(cell.version) +
+            " · " +
+            cell.prompt_version_id.slice(0, 8),
+        })
         .click();
       const label =
         "Model " + cell.model.slice(-1) + " · version " + String(cell.version) + " · row ";
@@ -964,7 +976,7 @@ test("matrix launch, per-cell results, history and Stop on fifty rows", async ({
         window.scrollBy(0, -180);
       });
       await member.screenshot({
-        path: info.outputPath("matrix-cell-" + String(index + 1) + ".png"),
+        path: info.outputPath("matrix-cell-" + cell.model + "-v" + String(cell.version) + ".png"),
       });
     }
     await member.evaluate(() => {
@@ -1090,10 +1102,12 @@ async function checkedScreens(page: Page, info: TestInfo, step: string) {
     [1440, "dark"],
     [390, "dark"],
     [360, "light"],
+    [320, "dark"],
+    [768, "light"],
   ] as const) {
     const mobile = width < 768;
     const dialog = step === "details";
-    const top = step === "complete" || step === "cancelled";
+    const top = step === "complete" || step === "ties" || step === "cancelled";
     await page.setViewportSize({
       width,
       height: mobile ? (dialog ? 844 : top ? 2320 : 1220) : 1120,
@@ -1350,6 +1364,7 @@ test("deterministic checks on real 2x2x50 launches, cancellation and unchecked c
       expect(partial.cells.map((c) => c.quality?.evaluated).sort()).toEqual([0, 0, 1, 1]);
       expect(partial.open_reservations).toBe(4);
       await expect(summary.getByText(/Provisional/)).toBeVisible();
+      await expect(member.getByText("Best value", { exact: true })).toHaveCount(0);
       await member.screenshot({ path: info.outputPath("checks-progress.png") });
       const jobs = verifyJobs(org, id);
       control("release-CHECKS");
@@ -1372,10 +1387,94 @@ test("deterministic checks on real 2x2x50 launches, cancellation and unchecked c
   await test.step("review every configuration and failed checks after reloading", async () => {
     await member.reload();
     await expect(summary).toBeVisible();
+    const table = member.getByRole("table", { name: "Configurations" });
+    const best = table.getByText("Best value", { exact: true });
+    const minimum = member.getByRole("spinbutton", { name: "Minimum quality percent" });
+    await expect(minimum).toHaveValue("85");
+    await expect(table.getByRole("button", { name: /View rows for/ })).toHaveCount(4);
+    await expect(best).toHaveCount(0);
+    for (const cell of completed.cells) {
+      const metric = cell.latency;
+      if (!metric || metric.p50_ms === null) throw Error("Missing observation");
+      const row = table
+        .getByRole("row")
+        .filter({ hasText: cell.model })
+        .filter({ hasText: "· v" + String(cell.version) + " ·" });
+      await expect(row).toHaveCount(1);
+      await expect(row.getByText(String(metric.p50_ms) + " ms", { exact: true })).toBeVisible();
+      await expect(row.getByText("50/50 observed")).toBeVisible();
+    }
+    const setMinimum = async (t: number) => {
+      await minimum.fill(String(t));
+      await minimum.press("Enter");
+      await expect(member.getByRole("slider", { name: "Minimum quality" })).toHaveValue(String(t));
+    };
+    const requests: string[] = [];
+    const watch = (request: import("@playwright/test").Request) => {
+      if (new URL(request.url()).pathname.endsWith("/results")) requests.push(request.url());
+    };
+    member.on("request", watch);
+    await setMinimum(55);
+    await expect(best).toHaveCount(1);
+    const winner = table
+      .getByRole("row")
+      .filter({ has: member.getByText("Best value", { exact: true }) });
+    await expect(winner).toContainText("offline-1");
+    await expect(winner).toContainText("v1");
     await checkedScreens(member, info, "complete");
-    for (const [index, cell] of end.cells.entries()) {
+    const version2 = end.cells.find((cell) => cell.version === 2);
+    if (!version2) throw Error("Missing version");
+    const filter = member.getByRole("combobox", { name: "Prompt version" });
+    await filter.selectOption(version2.prompt_version_id);
+    await expect(best).toHaveCount(0);
+    await expect(member.getByText(/1 best value hidden/)).toBeVisible();
+    await member.getByRole("button", { name: "Show all" }).click();
+    await expect(best).toHaveCount(1);
+    await setMinimum(50);
+    await expect(best).toHaveCount(2);
+    await expect(winner.filter({ hasText: "offline-1" })).toHaveCount(2);
+    await table.getByRole("button", { name: /Nominal cost/ }).press("Enter");
+    await expect(table.getByRole("columnheader", { name: /Nominal cost/ })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+    await checkedScreens(member, info, "ties");
+    await filter.selectOption(version2.prompt_version_id);
+    await expect(best).toHaveCount(1);
+    await expect(member.getByText(/1 best value hidden/)).toBeVisible();
+    await member.getByRole("button", { name: "Show all" }).click();
+    await expect(filter).toHaveValue("");
+    await expect(best).toHaveCount(2);
+    await setMinimum(65);
+    await expect(best).toHaveCount(0);
+    await expect(member.getByText(/0 meet the 65% minimum/)).toBeVisible();
+    await setMinimum(55);
+    await expect(best).toHaveCount(1);
+    expect(new URL(member.url()).searchParams.get("promptVersion")).toBeNull();
+    member.off("request", watch);
+    expect(requests).toEqual([]);
+    await member.reload();
+    await expect(minimum).toHaveValue("55");
+    await expect(filter).toHaveValue("");
+    await member.screenshot({ path: info.outputPath("comparison-reload.png") });
+    await expect(best).toHaveCount(1);
+    await expect(table.getByRole("columnheader", { name: /Nominal cost/ })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+    for (const cell of end.cells) {
       const button = member.getByRole("button", {
-        name: new RegExp("Show configuration " + String(index + 1)),
+        name:
+          "View rows for " +
+          cell.provider +
+          " / " +
+          cell.model +
+          " · " +
+          cell.prompt_name +
+          " v" +
+          String(cell.version) +
+          " · " +
+          cell.prompt_version_id.slice(0, 8),
       });
       await button.click();
       await expect(button).toHaveAttribute("aria-pressed", "true");
@@ -1416,7 +1515,17 @@ test("deterministic checks on real 2x2x50 launches, cancellation and unchecked c
       await member.keyboard.press("Escape");
       await expect(button).toBeFocused();
     }
+    await member.getByRole("button", { name: "Back to comparison" }).click();
+    await expect(table.getByRole("button", { pressed: true })).toBeFocused();
+    const previous = member.url();
+    expect(new URL(previous).searchParams.get("cell")).toBe(end.cells.at(-1)?.id);
     await member.getByRole("link", { name: "Back to experiments" }).click();
+    await expect(member.getByRole("link", { name: title, exact: true })).toBeVisible();
+    await member.goBack();
+    await expect(member).toHaveURL(previous);
+    await expect(minimum).toHaveValue("55");
+    await expect(table.getByRole("button", { pressed: true })).toHaveCount(1);
+    await member.goForward();
     await member.getByRole("link", { name: title, exact: true }).click();
     await expect(member).toHaveURL(new RegExp("/experiments/" + id + "$"));
     await expect(summary).toContainText("100%");
@@ -1450,10 +1559,23 @@ test("deterministic checks on real 2x2x50 launches, cancellation and unchecked c
         read,
       );
       expect(calls("CHECKS-STOP")).toBe(4);
+      await expect(member.getByText("Best value", { exact: true })).toHaveCount(0);
       await checkedScreens(member, info, "cancelled");
-      for (const [index, cell] of run.cells.entries()) {
+      for (const cell of run.cells) {
         await member
-          .getByRole("button", { name: new RegExp("Show configuration " + String(index + 1)) })
+          .getByRole("button", {
+            name:
+              "View rows for " +
+              cell.provider +
+              " / " +
+              cell.model +
+              " · " +
+              cell.prompt_name +
+              " v" +
+              String(cell.version) +
+              " · " +
+              cell.prompt_version_id.slice(0, 8),
+          })
           .click();
         await expect(summary).toContainText(cell.unstarted_rows ? "N/A" : "100%");
         await expect(
@@ -1511,4 +1633,198 @@ test("deterministic checks on real 2x2x50 launches, cancellation and unchecked c
       2,
     ),
   );
+});
+
+test("trade-off changes the recommended model at the inclusive quality boundary", async ({
+  browser,
+}, info) => {
+  createFixtureOwner();
+  const member = await (await browser.newContext()).newPage();
+  const password = env("E2E_OWNER_PASSWORD");
+  await signIn(member, env("E2E_OWNER_EMAIL"), password);
+  const org = (await session(member)).organizations[0]?.id;
+  if (!org) throw Error("Missing fixture organization");
+  const api = "/api/orgs/" + org;
+  control("matrix-ready");
+  control("trade-ready");
+  const key = await unsafe(member, api + "/provider-keys", "POST", {
+    provider: "groq",
+    api_key: "offline-only-financial-browser-key",
+  });
+  expect(key.status()).toBe(201);
+  const saved = (await key.json()) as { id: string; revision: number };
+  control("admission.json", JSON.stringify([org, saved.id, saved.revision]));
+  expect(
+    (
+      await unsafe(member, api + "/budget", "PUT", {
+        operation_id: crypto.randomUUID(),
+        amount_usd: "1",
+      })
+    ).status(),
+  ).toBe(200);
+  const project = await unsafe(member, api + "/projects", "POST", { name: "Quality trade-off" });
+  expect(project.status()).toBe(201);
+  const base = api + "/projects/" + ((await project.json()) as { id: string }).id;
+  const data = await unsafe(member, base + "/datasets", "POST", {
+    name: "Ten questions",
+    items: Array.from({ length: 10 }, (_, i) => ({
+      q: "0" + String(i),
+      expected: '{"a":"YES"}',
+      needle: "YES",
+    })),
+  });
+  expect(data.status()).toBe(201);
+  const prompt = await unsafe(member, base + "/prompts", "POST", {
+    name: "Answer",
+    user_template: "TRADE {{q}}",
+  });
+  expect(prompt.status()).toBe(201);
+  const version = ((await prompt.json()) as PromptOut).version;
+  const selection = {
+    dataset_id: ((await data.json()) as { id: string }).id,
+    models: ["offline-1", "offline-2"].map((model) => ({ provider: "groq", model })),
+    max_output_tokens: 16,
+    prompt_version_ids: [version.id],
+    checks: RULES,
+  };
+  const quote = await unsafe(member, base + "/experiments/estimate", "POST", selection);
+  expect(quote.status()).toBe(200);
+  const estimate = (await quote.json()) as EstimateOut;
+  expect(estimate.base_calls).toBe(20);
+  const id = crypto.randomUUID();
+  const launch = await unsafe(member, base + "/experiments", "POST", {
+    ...selection,
+    id,
+    name: "Quality trade-off",
+    estimate_fingerprint: estimate.fingerprint,
+  });
+  expect(launch.status()).toBe(201);
+  await member.goto(api.slice(4) + "/experiments/" + id);
+  await expect(member.getByText(/20 of 20 rows resolved/)).toBeVisible({ timeout: 30000 });
+  const result = await member.request.get(api + "/experiments/" + id + "/results");
+  expect(result.ok()).toBe(true);
+  const page = (await result.json()) as ResultsPage;
+  const evidence = verifyTrade(org, page);
+  expect(positions("TRADE")).toEqual(
+    [1, 2].flatMap((model) =>
+      Array.from({ length: 10 }, (_, i) => String(model) + " 1 " + String(i)),
+    ),
+  );
+  const table = member.getByRole("table", { name: "Configurations" });
+  const minimum = member.getByRole("spinbutton", { name: "Minimum quality percent" });
+  await expect(minimum).toHaveValue("85");
+  const decisions = [];
+  for (const [threshold, model] of [
+    [85, "offline-2"],
+    [60, "offline-1"],
+    [61, "offline-2"],
+    [90, "offline-2"],
+    [91, null],
+  ] as const) {
+    if (threshold !== 85) {
+      await minimum.fill(String(threshold));
+      await minimum.press("Enter");
+    }
+    await expect(member.getByRole("slider", { name: "Minimum quality" })).toHaveValue(
+      String(threshold),
+    );
+    const winner = table
+      .getByRole("row")
+      .filter({ has: member.getByText("Best value", { exact: true }) });
+    await expect(winner).toHaveCount(model ? 1 : 0);
+    if (model) await expect(winner).toContainText(model);
+    else await expect(member.getByText(/0 meet the 91% minimum/)).toBeVisible();
+    decisions.push({ threshold, model });
+    await member.screenshot({ path: info.outputPath("trade-" + String(threshold) + ".png") });
+  }
+  expect(calls("TRADE")).toBe(20);
+  writeFileSync(
+    info.outputPath("trade-evidence.json"),
+    JSON.stringify({ ...evidence, decisions, calls: calls("TRADE") }, null, 2),
+  );
+});
+
+test("twelve configurations fit the viewport and navigate a single page at a time", async ({
+  browser,
+}, info) => {
+  createFixtureOwner();
+  const member = await (await browser.newContext()).newPage();
+  await signIn(member, env("E2E_OWNER_EMAIL"), env("E2E_OWNER_PASSWORD"));
+  const org = (await session(member)).organizations[0]?.id;
+  if (!org) throw Error("Missing test organization");
+  const api = "/api/orgs/" + org;
+  async function create(path: string, body: unknown) {
+    const reply = await unsafe(member, path, "POST", body);
+    expect(reply.status()).toBe(201);
+    return (await reply.json()) as { id: string; version?: { id: string } };
+  }
+  const project = await create(api + "/projects", { name: "Many configurations" });
+  const base = api + "/projects/" + project.id;
+  const dataset = await create(base + "/datasets", {
+    name: "One question",
+    items: [{ q: "question" }],
+  });
+  const prompts = [];
+  for (let i = 0; i < 12; i++) {
+    const prompt = await create(base + "/prompts", {
+      name: "Translation-" + String(i).padStart(2, "0") + "-" + "long".repeat(19),
+      user_template: "Version " + String(i) + " {{q}}",
+    });
+    if (!prompt.version) throw Error("Missing version");
+    prompts.push(prompt.version.id);
+  }
+  const run = await create(base + "/experiments", {
+    name: "Twelve configurations",
+    id: crypto.randomUUID(),
+    dataset_id: dataset.id,
+    models: [{ provider: "fake", model: "fake" }],
+    prompt_version_ids: prompts,
+    max_output_tokens: 16,
+    checks: [{ kind: "json_valid" }],
+  });
+  const url = api + "/experiments/" + run.id + "/results";
+  await expect
+    .poll(
+      async () => ((await (await member.request.get(url)).json()) as ResultsPage).experiment.status,
+      { timeout: 30000 },
+    )
+    .toBe("completed");
+  const requests: string[] = [];
+  member.on("request", (request) => {
+    const target = new URL(request.url());
+    if (target.pathname === url) requests.push(target.search);
+  });
+  await member.goto(api.slice(4) + "/experiments/" + run.id);
+  const table = member.getByRole("table", { name: "Configurations" });
+  await expect(table.getByRole("button", { name: /View rows for/ })).toHaveCount(12);
+  await expect(table.getByText("Local simulation", { exact: false })).toHaveCount(12);
+  await expect(table.getByText("Best value", { exact: true })).toHaveCount(0);
+  for (const [width, theme] of [
+    [1440, "light"],
+    [1024, "dark"],
+    [768, "light"],
+    [320, "dark"],
+  ] as const) {
+    await member.setViewportSize({ width, height: 1080 });
+    await member.emulateMedia({ colorScheme: theme });
+    await expect(table).toBeVisible();
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await member.screenshot({ path: info.outputPath("wide-" + String(width) + ".png") });
+  }
+  expect(requests).toHaveLength(1);
+  expect(new URLSearchParams(requests[0]).get("limit")).toBe("50");
+  const mobileSort = member.getByRole("combobox", { name: "Sort configurations" });
+  await mobileSort.selectOption("latency-asc");
+  await expect(mobileSort).toHaveValue("latency-asc");
+  const action = table.getByRole("button", { pressed: false }).first();
+  const label = await action.getAttribute("aria-label");
+  if (!label) throw Error("Missing row label");
+  await action.focus();
+  await action.press("Enter");
+  await expect(member.getByRole("heading", { name: /fake \/ fake/ })).toBeFocused();
+  await member.getByRole("button", { name: "Back to comparison" }).press("Enter");
+  await expect(table.getByRole("button", { name: label })).toBeFocused();
+  expect(requests).toHaveLength(2);
 });

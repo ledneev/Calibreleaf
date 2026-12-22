@@ -7,6 +7,7 @@ import os
 import tracemalloc
 import uuid
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from time import perf_counter, process_time
 from typing import Any, cast
 
@@ -324,10 +325,11 @@ async def test_checked_two_live_jobs(demo: Demo, monkeypatch: pytest.MonkeyPatch
     )
 
 
-async def fill_results(demo: Demo) -> dict[str, int]:
+async def fill_results(demo: Demo, rows: int, cells: int) -> dict[str, int]:
     """Synthetic bulk fixture, with real claims, transitions, FK, policies and close."""
     passed: dict[str, int] = {}
-    for cutoff in (3000, 2500, 2000, 1500):
+    for index in range(cells):
+        cutoff = rows * (6 - index % 4) // 10
         w = await demo.take()
         assert await w.initialize()
         candidate = await w.candidate()
@@ -377,7 +379,8 @@ async def fill_results(demo: Demo) -> dict[str, int]:
                             row_estimate_usd=current_setting('app.fixture_amount')::numeric
                         WHERE (org_id,id)=(row_key.org_id,row_key.id) AND status='pending';
                         UPDATE results SET status='succeeded', input_tokens=8,output_tokens=4,
-                            cost_basis='measured',cost_usd=0.000016,output_text='fixture'
+                            cost_basis='measured',cost_usd=0.000016,output_text='fixture',
+                            latency_ms=item_idx
                         WHERE (org_id,id)=(row_key.org_id,row_key.id) AND status='running';
                     END LOOP;
                 END $$
@@ -391,7 +394,7 @@ async def fill_results(demo: Demo) -> dict[str, int]:
                         CASE WHEN item_idx>=:cutoff AND pos=1 THEN 'exact_mismatch' END
                     FROM results CROSS JOIN generate_series(1,4) pos
                     WHERE org_id=:org AND cell_id=:cell AND status='succeeded'""",
-                    20000,
+                    rows * 4,
                 ),
                 (
                     """INSERT INTO budget_ledger(org_id,kind,amount_usd,reservation_id,
@@ -401,7 +404,7 @@ async def fill_results(demo: Demo) -> dict[str, int]:
                         r.id,1,r.status,r.cost_basis,8,4 FROM results r JOIN experiment_cells c
                         ON (c.org_id,c.id)=(r.org_id,r.cell_id) WHERE r.org_id=:org AND c.id=:cell
                     """,
-                    5000,
+                    rows,
                 ),
             ]:
                 assert (await conn.execute(text(statement), args)).rowcount == n
@@ -409,17 +412,31 @@ async def fill_results(demo: Demo) -> dict[str, int]:
     return passed
 
 
+@pytest.mark.parametrize(("versions", "rows"), [(2, 5000), (6, 1666)])
 async def test_checked_results_plan(
-    demo: Demo, app: FastAPI, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    demo: Demo,
+    app: FastAPI,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    versions: int,
+    rows: int,
 ) -> None:
+    cells = 2 * versions
+    total = cells * rows
     await perf.fund(demo)
-    selection = await configure_matrix(demo, monkeypatch)
-    selection["dataset_id"] = await data(demo, [ROW] * 5000)
+    selection = await configure_matrix(demo, monkeypatch, versions=versions)
+    if cells == 12:
+        too_many = dict(selection, dataset_id=await data(demo, [ROW] * (rows + 1)), checks=ALL)
+        rejected = await demo.client.post(
+            demo.url + "/estimate", headers=demo.headers, json=too_many
+        )
+        assert rejected.json()["error"]["code"] == "run_cap_exceeded"
+    selection["dataset_id"] = await data(demo, [ROW] * rows)
     selection["checks"] = ALL
     await estimate_matrix(demo, selection)
     await demo.launch()
-    passed = await fill_results(demo)
-    assert len(passed) == 4
+    passed = await fill_results(demo, rows, cells)
+    assert len(passed) == cells
     owner = create_engine(settings.migrations_database_url.get_secret_value())
     try:
         async with owner.begin() as conn:
@@ -437,9 +454,9 @@ async def test_checked_results_plan(
         conn = await db.connection()
         await perf.role(conn, "benchpress_app")
         for table, count in (
-            ("results", 20_000),
+            ("results", total),
             ("experiment_checks", 4),
-            ("check_results", 80_000),
+            ("check_results", total * 4),
         ):
             assert (
                 await db.scalar(
@@ -452,26 +469,49 @@ async def test_checked_results_plan(
         engine = cast(AsyncEngine, db.bind)
         captured: list[tuple[str, tuple[Any, ...]]] = []
 
+        statements: list[str] = []
+
         def capture(
             _: Any, _cursor: Any, sql: str, values: tuple[Any, ...], _ctx: Any, _multi: bool
         ) -> None:
-            if "FROM check_results cr" in sql:
+            statements.append(sql)
+            if any(
+                name in sql.lower()
+                for name in (
+                    "experiment_cells",
+                    "results ",
+                    "check_results",
+                    "budget_ledger",
+                    "experiment_checks",
+                )
+            ):
                 captured.append((sql, values))
 
-        for offset in (0, 4900):
+        for offset in (0, (rows - 1) // 100 * 100):
             elapsed: list[float] = []
+            sizes: list[int] = []
             target = next(iter(passed))
             endpoint = demo.experiment + f"/results?limit=100&offset={offset}&cell_id={target}"
             event.listen(engine.sync_engine, "before_cursor_execute", capture)
             try:
                 for _ in range(perf.REPEATS):
                     captured.clear()
+                    statements.clear()
                     start = perf_counter()
                     response = await demo.client.get(endpoint)
                     elapsed.append(perf_counter() - start)
                     assert response.status_code == 200 and len(captured) == 1
+                    # Includes fixed session and membership work, independent of matrix size.
+                    assert len(statements) == 6
+                    sizes.append(len(response.content))
                     page = response.json()
-                    assert len(page["items"]) == 100 and page["selected_cell_id"] == target
+                    assert len(page["items"]) == min(100, rows - offset)
+                    assert page["selected_cell_id"] == target
+                    assert len(page["latencies"]) == cells
+                    assert {
+                        summary["cell_id"]: (summary["observed"], summary["p50_ms"])
+                        for summary in page["latencies"]
+                    } == {cell_id: (rows, (rows - 1) // 2) for cell_id in passed}
                     assert all(
                         len(item["check_results"]) == 4
                         and item["evaluation_state"] == ("passed" if not offset else "failed")
@@ -480,7 +520,8 @@ async def test_checked_results_plan(
                     run = page["experiment"]
                     assert run["status"] == "completed" and run["open_reservations"] == 0
                     assert {c["id"]: c["quality"]["passed"] for c in run["cells"]} == passed
-                    assert all(c["quality"]["evaluated"] == 5000 for c in run["cells"])
+                    assert all(c["quality"]["evaluated"] == rows for c in run["cells"])
+                    assert Decimal(run["cost"]["nominal_usd"]) == Decimal("0.000016") * total
             finally:
                 event.remove(engine.sync_engine, "before_cursor_execute", capture)
             sql, params = captured[0]
@@ -488,6 +529,24 @@ async def test_checked_results_plan(
                 await conn.exec_driver_sql("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, params)
             ).scalar_one()
             nodes = perf.plan_summary(plan[0]["Plan"])
+            assert "percentile_disc" in sql
+            # Same statement and parameters without the latency work, for paired SQL timing.
+            start_pos = sql.index("count(*) FILTER (WHERE status='succeeded' AND latency_ms")
+            end_pos = sql.index(" AS p50_ms", start_pos)
+            control = sql[:start_pos] + "0 AS observed, NULL::integer" + sql[end_pos:]
+            baseline = (
+                await conn.exec_driver_sql(
+                    "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + control, params
+                )
+            ).scalar_one()
+            print(
+                f"control_ms={baseline[0]['Execution Time']} latency_ms={plan[0]['Execution Time']}"
+                f" temp_written={plan[0]['Plan']['Temp Written Blocks']}"
+            )
+            print(
+                f"cells={cells} bytes={max(sizes)} "
+                f"total_statements={len(statements)} summaries={len(captured)}"
+            )
             print(f"results plan offset={offset} " + json.dumps(nodes, separators=(",", ":")))
-            assert perf.report(f"FastAPI Results 20000/80000 offset={offset}", elapsed) < 2
+            assert perf.report(f"FastAPI Results {total}/{total * 4} offset={offset}", elapsed) < 2
     assert demo.methods == ["GET"]

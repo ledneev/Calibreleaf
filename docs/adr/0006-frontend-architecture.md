@@ -342,10 +342,18 @@ the section nor the list request exists.
   run in context and say its settings are unverified. A fake run can be retried with the
   same id while the input is unchanged. Editing it starts another launch.
 - Poll the run and its selected page of rows in one snapshot every `POLL_MS` (2 s) until
-  terminal. Configuration cards and the selected summary show quality and coverage from
-  integer counts. Show the separate pass rate among evaluated rows and mark partial runs.
-  Display a reason for each failed or unavailable check in row details. Runs without
-  checks show N/A. History opens the same run page. See ADR-0008 sections 3 and 4.
+  terminal. For a matrix, show one comparison table above the selected configuration's
+  responses (revision 2026-12-17, PR-5c). Keep the summary for a single configuration.
+  Show quality and coverage from integer counts, the separate pass rate among evaluated
+  rows and the successful call p50 with its sample size. Mark partial runs. Show reasons
+  for failed or unavailable checks in row details. Runs without checks show N/A.
+- Use replace navigation for `minQuality` (0 through 100 in steps of one, default 85),
+  `sort` (quality, cost, latency), `dir` and `promptVersion`. Start with quality descending.
+  Keep these options out of the request and its cache key. Keep missing metrics last.
+  Show when a filter hides a winner and offer Show all. Preserve the selected cell and
+  page while changing the view. Only a settled successful read can recommend.
+  A 403 or 404 hides all cached Results pages of this experiment until a successful
+  read confirms access in the current user, role, organization and experiment scope. History opens the same run page. See ADR-0008 sections 3 and 4.
 - Model output is untrusted text (ADR-0008 section 2): rendered as text only.
 - Stop goes through an AlertDialog with `closeUnlessBusy`, offered to the author and admins
   (mirrors `services/experiments.py` `cancel`, tested row by row). Below md the rows are list

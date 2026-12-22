@@ -52,7 +52,8 @@ import {
 } from "@/shared/ui/table";
 import { ResultDetails } from "./ResultDetails";
 import { QualitySummary, QualityBadge } from "./Quality";
-import { Configurations } from "./Configurations";
+import { ComparisonTable, Latency } from "./ComparisonTable";
+import { readView, viewParams } from "./comparison-search";
 import { RowCost, RunFinance, TotalFinance } from "./RunFinance";
 import { usage } from "./usage";
 import { canCancel } from "./permissions";
@@ -125,7 +126,20 @@ function Experiment({ experimentId }: { experimentId: string }) {
     },
   );
   const cache = useQueryClient();
-  const run = page.data?.experiment;
+  // Scope confirmation to the mounted identity, organization and experiment.
+  // A denial invalidates every cached page, including successes under a different key.
+  const [confirmed, setConfirmed] = useState(false);
+  const current =
+    page.isSuccess &&
+    page.isFetchedAfterMount &&
+    page.fetchStatus === "idle" &&
+    !page.isPlaceholderData &&
+    page.data.offset === offset;
+  const refused =
+    page.error instanceof ApiError && (page.error.status === 403 || page.error.status === 404);
+  if (confirmed && refused) setConfirmed(false);
+  if (!confirmed && current) setConfirmed(true);
+  const run = confirmed ? page.data?.experiment : undefined;
   const project = run?.project_id;
   const open = run?.open_reservations;
   const priced = run?.cells.some((c) => c.provider !== "fake");
@@ -135,7 +149,23 @@ function Experiment({ experimentId }: { experimentId: string }) {
     if (priced) void cache.invalidateQueries({ queryKey: getGetBudgetQueryKey(org.id) });
     void cache.invalidateQueries({ queryKey: getListProjectExperimentsQueryKey(org.id, project) });
   }, [cache, org.id, priced, project, terminal, open]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusCell = useRef<{ id: string; trigger: Element | null } | null>(null);
+  useLayoutEffect(() => {
+    if (
+      focusCell.current &&
+      !page.isPlaceholderData &&
+      page.data?.selected_cell_id === focusCell.current.id &&
+      !page.error
+    ) {
+      if (document.activeElement === focusCell.current.trigger) heading.current?.focus();
+      focusCell.current = null;
+    }
+  }, [page.data, page.isPlaceholderData, page.error, requested]);
   const { error } = page;
+  if (error instanceof IdentityChanged || (error instanceof ApiError && error.status === 401))
+    return <Loading />;
+
   if (!valid || (requested && error instanceof ApiError && error.status === 404))
     return (
       <div className={PAGE_PADDING}>
@@ -155,8 +185,7 @@ function Experiment({ experimentId }: { experimentId: string }) {
 
   if (error instanceof ApiError && error.status === 404) return <NotFoundPage kind="experiment" />;
   if (page.data === undefined) {
-    if (page.isPending || (error instanceof ApiError && error.status === 401)) return <Loading />;
-    if (error instanceof IdentityChanged) return <Loading />;
+    if (page.isPending) return <Loading />;
     return (
       <div className={PAGE_PADDING}>
         <Alert variant="destructive">
@@ -176,7 +205,36 @@ function Experiment({ experimentId }: { experimentId: string }) {
     (!page.isPlaceholderData && cell.id !== page.data.selected_cell_id)
   )
     return <NotFoundPage kind="experiment" />;
+  if (page.isSuccess && !page.isPlaceholderData && page.data.offset !== offset) {
+    return (
+      <Alert variant="destructive">
+        Unexpected response page.
+        <Button variant="secondary" onClick={() => void page.refetch()}>
+          Try again
+        </Button>
+      </Alert>
+    );
+  }
+  if (!confirmed) {
+    if (!error) return <Loading />;
+    // Retain pending Stop feedback without displaying private data from the cache.
+    return (
+      <section className={PAGE_PADDING}>
+        <Header experiment={experiment} restricted onStopped={() => void page.refetch()} />
+        {refused && <Alert variant="destructive">{errorMessage(error)}</Alert>}
+        <Alert role="status">{EXPERIMENT_MESSAGES.status_stale}</Alert>
+        <Button variant="secondary" onClick={() => void page.refetch()}>
+          Try again
+        </Button>
+      </section>
+    );
+  }
   const multi = experiment.cell_count > 1;
+  const materialized = Object.values(cell.counts).reduce((n, count) => n + count, 0);
+  const incompletePage =
+    current &&
+    (items.length !== Math.max(0, Math.min(PAGE_SIZE, materialized - offset)) ||
+      items.some((item, index) => item.item_idx !== offset + index));
   const switching = page.isPlaceholderData && cell.id !== page.data.selected_cell_id;
 
   return (
@@ -186,17 +244,51 @@ function Experiment({ experimentId }: { experimentId: string }) {
     >
       <Header experiment={experiment} onStopped={() => void page.refetch()} />
       {page.isRefetchError && <Alert role="status">{EXPERIMENT_MESSAGES.status_stale}</Alert>}
-      {multi && priced && <TotalFinance run={experiment} />}
+      {incompletePage && (
+        <Alert role="status">Incomplete response page. Reload to verify these results.</Alert>
+      )}
       {multi && (
-        <Configurations
-          experiment={experiment}
+        <ComparisonTable
+          page={page.data}
           selected={cell}
+          current={current && !incompletePage}
+          view={readView(params, experiment.cells)}
+          change={(view) => {
+            setParams(viewParams(params, view), { replace: true, preventScrollReset: true, state });
+          }}
           choose={(id) => {
-            show(id, 0);
+            if (id === cell.id && !page.isPlaceholderData) heading.current?.focus();
+            else {
+              focusCell.current = { id, trigger: document.activeElement };
+              show(id, id === cell.id ? offset : 0);
+            }
           }}
         />
       )}
-      {multi && <h2 className="text-title wrap-anywhere">{cellLabel(cell)}</h2>}
+      {multi && priced && <TotalFinance run={experiment} />}
+      {multi ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 tabIndex={-1} ref={heading} className="text-title wrap-anywhere">
+            {cell.provider} / {cellLabel(cell)}
+          </h2>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              (
+                document.getElementById("rows-" + cell.id) ??
+                document.getElementById("comparison-heading")
+              )?.focus()
+            }
+          >
+            Back to comparison
+          </Button>
+        </div>
+      ) : (
+        <div className="text-label">
+          Successful call p50 · <Latency page={page.data} cell={cell} />
+        </div>
+      )}
       <QualitySummary cell={cell} experiment={experiment} />
       {priced && <RunFinance cell={cell} terminal={isTerminal(cell.status)} />}
       {switching ? (
@@ -218,7 +310,15 @@ function Experiment({ experimentId }: { experimentId: string }) {
   );
 }
 
-function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStopped: () => void }) {
+function Header({
+  experiment,
+  onStopped,
+  restricted,
+}: {
+  experiment: ExperimentOut;
+  onStopped: () => void;
+  restricted?: boolean;
+}) {
   const org = useOrg();
   const me = useSessionData()?.user.id;
   const queryClient = useQueryClient();
@@ -293,6 +393,11 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
     });
   };
 
+  if (restricted)
+    return unconfirmed ? (
+      <Alert role="status">{EXPERIMENT_MESSAGES.cancel_unconfirmed}</Alert>
+    ) : null;
+
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -329,7 +434,7 @@ function Header({ experiment, onStopped }: { experiment: ExperimentOut; onStoppe
                 : String(experiment.cell_count) +
                   " configurations · " +
                   String(experiment.dataset_rows) +
-                  " rows each"}
+                  (experiment.dataset_rows === 1 ? " row each" : " rows each")}
             </span>
             <span>·</span>
             <span>{`Max output ${String(first?.max_output_tokens)} tokens`}</span>

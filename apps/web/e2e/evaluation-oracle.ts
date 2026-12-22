@@ -32,6 +32,7 @@ const CELLS = [
 ] as const;
 
 type Snapshot = {
+  observations: [string, string, number | null][];
   definitions: unknown[][];
   jobs: [string, number, string][];
   checks: unknown[][];
@@ -77,6 +78,99 @@ export function verifyJobs(org: string, id: string) {
   const states = jobs.map(([, , state]) => state).sort();
   expect(states).toEqual(["queued", "queued", "running", "running"]);
   return states;
+}
+
+function observations(db: Snapshot, page: ResultsPage) {
+  expect(page.latencies).toHaveLength(page.experiment.cell_count);
+  expect(db.observations).toHaveLength(db.results.length);
+  return page.experiment.cells.map((cell) => {
+    const times = db.observations
+      .filter(
+        ([id, status, ms]) => id === cell.id && status === "succeeded" && ms !== null && ms >= 0,
+      )
+      .flatMap(([, , ms]) => (ms === null ? [] : [ms]))
+      .sort((a, b) => a - b);
+    const median = times[Math.floor((times.length - 1) / 2)] ?? null;
+    expect(times.length).toBe(cell.counts.succeeded);
+    expect(page.latencies).toContainEqual({
+      cell_id: cell.id,
+      observed: times.length,
+      p50_ms: median,
+    });
+    return {
+      model: cell.model,
+      version: cell.version,
+      observed: times.length,
+      p50_ms: median,
+      times,
+    };
+  });
+}
+
+export function verifyTrade(org: string, page: ResultsPage) {
+  const run = page.experiment;
+  const db = database(org, run.id);
+  const latency = observations(db, page);
+  expect(db.definitions).toEqual(RULES.map((rule, i) => [i + 1, rule.kind]));
+  expect(run).toMatchObject({
+    status: "completed",
+    total: 20,
+    cell_count: 2,
+    open_reservations: 0,
+  });
+  expect(run.checks.map((c) => c.spec)).toEqual(RULES);
+  const expected: unknown[][] = [];
+  const outputs: unknown[][] = [];
+  const actuals: unknown[][] = [];
+  const totals = [];
+  for (const [model, passed, price] of [
+    ["offline-1", 6, "0.000016"],
+    ["offline-2", 9, "0.000032"],
+  ] as const) {
+    const c = run.cells.find((v) => v.model === model);
+    if (!c) throw Error("Missing model");
+    const amount = units(price) * 10n;
+    expect(c.status).toBe("completed");
+    expect(c.quality).toMatchObject({
+      evaluated: 10,
+      passed,
+      failed: 10 - passed,
+      planned: 10,
+      not_evaluated: 0,
+    });
+    expect(c.cost.state).toBe("measured");
+    expect(units(c.cost.nominal_usd)).toBe(amount);
+    expect(units(c.reserved_usd) - units(c.released_usd)).toBe(amount);
+    totals.push({ model, passed, nominal_usd: decimal(amount) });
+    for (let i = 0; i < 10; i++) {
+      outputs.push([model, 1, i, "succeeded", 1]);
+      actuals.push([model, 1, i, 1, "measured", units(price)]);
+      const pattern = i < passed ? PATTERNS[0] : PATTERNS[2];
+      pattern[1].forEach((detail, k) => {
+        expected.push([model, 1, i, k + 1, 1, detail === null, detail]);
+      });
+    }
+  }
+  identical("trade checks", db.checks, expected);
+  identical("trade results", db.results, outputs);
+  identical(
+    "trade actuals",
+    db.ledger
+      .filter((r) => r[2] === "actual")
+      .map((r) => [r[0], r[1], r[4], r[5], r[6], units(r[7])]),
+    actuals,
+  );
+  expect(units(run.cost.nominal_usd)).toBe(units("0.00048"));
+  expect(db.checks.filter((row) => row[5] === true)).toHaveLength(65);
+  return {
+    latency,
+    totals,
+    results: db.results.length,
+    checks: db.checks.length,
+    passedChecks: 65,
+    failedChecks: 15,
+    actual: run.cost.nominal_usd,
+  };
 }
 
 export async function verifyEvaluation(
@@ -128,6 +222,7 @@ export async function verifyEvaluation(
     const page = await read(run.id, cell.id);
     expect(page.selected_cell_id).toBe(cell.id);
     expect(page.experiment).toEqual(run);
+    const latency = observations(db, page).find((l) => l.model === model && l.version === version);
     const prefix = model.slice(-1) + " " + String(version) + " ";
     const size = stop ? (calls.includes(prefix + "0") ? 2 : 0) : 50;
     const positions = size ? 50 : 0;
@@ -208,6 +303,7 @@ export async function verifyEvaluation(
       status: cell.status,
       measured: cell.measured_usd,
       original: cell.reserved_usd,
+      latency,
       released: cell.released_usd,
     });
   }
