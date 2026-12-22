@@ -684,6 +684,7 @@ const OLD: VersionMetadata = {
   created_at: "2026-11-25T00:00:00Z",
   can_append: false,
   variables: ["question"],
+  has_literal_open_braces: false,
 };
 const NEW = { ...OLD, version: 2, id: "00000000-0000-4000-8000-0000000000f2" };
 

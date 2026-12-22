@@ -13,6 +13,7 @@ import { useRef, useState } from "react";
 import { errorMessage } from "@/shared/api/errors";
 import { useOrg } from "@/shared/org/org-context";
 import { useOrgRequest } from "@/shared/org/use-org-request";
+import { hasLiteralOpenBraces } from "./template";
 import { REQUEST_TIMEOUT_MS, uncertain } from "./use-run";
 
 const PAGE = 8;
@@ -124,6 +125,7 @@ export function useVersions(projectId: string, changed: () => void) {
         latest_version: saved.version.version,
         created_at: saved.version.created_at,
         variables: saved.version.variables,
+        has_literal_open_braces: hasLiteralOpenBraces(saved.version.user_template),
         can_append: true,
       };
       setSource(added);

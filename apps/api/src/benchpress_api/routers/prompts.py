@@ -97,8 +97,8 @@ async def list_prompt_versions(
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> PromptVersionPage:
     """Project versions in descending creation order. Message text requires an explicit read."""
-    rows = await prompts.list_versions(db, ctx, project_id, offset, limit + 1)
-    return PromptVersionPage(items=rows[:limit], has_more=len(rows) > limit)
+    items, has_more = await prompts.list_versions(db, ctx, project_id, offset, limit)
+    return PromptVersionPage(items=items, has_more=has_more)
 
 
 @router.get("/projects/{project_id}/prompt-versions/{version_id}")

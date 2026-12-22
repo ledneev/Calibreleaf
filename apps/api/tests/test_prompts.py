@@ -6,15 +6,19 @@ World in org A: alice owner, carol member. bob is the owner of B only.
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from time import perf_counter
+from typing import Any, cast
 
 import pytest
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from benchpress_api.main import create_app
 from benchpress_api.run_settings import RunSettings
+from benchpress_api.services import prompts
+from benchpress_api.services.prompt_template import has_literal_open_braces
 from benchpress_api.settings import Settings
 
 from world import SET_ORG, World, set_role, sign_in
@@ -181,7 +185,11 @@ async def test_version_race_and_project_scope(everyone: World, client: AsyncClie
         await client.post(base, json={"name": "Test", "user_template": "v1 {{a}}"}, headers=author)
     ).json()
     path = "/" + first["id"] + "/versions"
-    data = {"expected_version": 1, "system": "  private  ", "user_template": "v2 {{q}} {{q}}"}
+    data = {
+        "expected_version": 1,
+        "system": "  private  ",
+        "user_template": "v2 {{q}} {{q}} {{unused-field}}",
+    }
     results = await asyncio.gather(
         *[client.post(base + path, json=data, headers=author) for _ in range(2)]
     )
@@ -191,8 +199,10 @@ async def test_version_race_and_project_scope(everyone: World, client: AsyncClie
     for index, record in enumerate([second, first]):
         page = await client.get(listing, params={"limit": 1, "offset": index})
         assert "private" not in page.text and "user_template" not in page.text
+        assert "unused-field" not in page.text and "system" not in page.text
         assert page.json()["has_more"] == (index == 0)
         (item,) = page.json()["items"]
+        assert item["has_literal_open_braces"] is (index == 0)
         assert item["can_append"] and item["latest_version"] == 2
         assert item["version"] == 2 - index and item["variables"] == record["version"]["variables"]
         opened = await client.get(listing + "/" + item["id"])
@@ -201,12 +211,83 @@ async def test_version_race_and_project_scope(everyone: World, client: AsyncClie
     assert second["version"]["variables"] == ["q"]
     assert first["version"]["id"] != second["version"]["id"]
     other = await _project(client, everyone, author)
+    assert not (await client.get(listing.replace(project_id, other))).json()["items"]
     wrong = base.replace(project_id, other)
     assert (await client.post(wrong + path, json=data, headers=author)).status_code == 404
     assert (
         await client.get(listing.replace(project_id, other) + "/" + first["version"]["id"])
     ).status_code == 404
     assert (await client.delete(base.removesuffix("/prompts"), headers=author)).status_code == 204
+
+
+async def test_list_reads_one_page_of_user_templates_in_one_query(
+    everyone: World,
+    client: AsyncClient,
+    app: FastAPI,
+    app_sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = await sign_in(client, "carol@example.com")
+    project = await _project(client, everyone, headers)
+    base = _url(everyone, project)
+    first = await client.post(
+        base, headers=headers, json={"name": "Page", "user_template": "constant"}
+    )
+    assert first.status_code == 201
+    cap = RunSettings().prompt_text_max_bytes
+    async with app_sessions() as db, db.begin():
+        await db.execute(SET_ORG, {"v": str(everyone.org_a)})
+        # Include both an offset and a lookahead. Neither should bring back any text.
+        await db.execute(
+            text("""
+                INSERT INTO prompt_versions
+                    (id, org_id, prompt_id, version, system, user_template, variables, created_at)
+                SELECT gen_random_uuid(), :org, :prompt, n, '{{private system}}',
+                       repeat('x', :cap - 2) || CASE WHEN n % 2 = 0 THEN '{{' ELSE '}}' END,
+                       '{}', now() + n * interval '1 second'
+                FROM generate_series(2, 112) AS t(n)
+            """),
+            {"org": everyone.org_a, "prompt": uuid.UUID(first.json()["id"]), "cap": cap},
+        )
+
+    sizes: list[int] = []
+    queries = 0
+
+    def measure(template: str) -> bool:
+        sizes.append(len(template.encode()))
+        return has_literal_open_braces(template)
+
+    def count(_: Any, _cursor: Any, sql: str, _params: Any, _ctx: Any, _multi: bool) -> None:
+        nonlocal queries
+        if "prompt_versions" in sql.lower():
+            queries += 1
+
+    monkeypatch.setattr(prompts, "has_literal_open_braces", measure)
+    factory = cast(async_sessionmaker[AsyncSession], app.state.session_factory)
+    engine = factory.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        started = perf_counter()
+        response = await client.get(
+            base.removesuffix("/prompts") + "/prompt-versions", params={"limit": 100, "offset": 5}
+        )
+        elapsed = perf_counter() - started
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    assert response.status_code == 200
+    assert queries == 1
+    assert sizes == [cap] * 100
+    assert "private" not in response.text and "xxx" not in response.text
+    data = response.json()
+    assert data["has_more"]
+    assert [r["version"] for r in data["items"]] == list(range(107, 7, -1))
+    for row in data["items"]:
+        assert row["latest_version"] == 112
+        assert row["has_literal_open_braces"] is (row["version"] % 2 == 0)
+    print(
+        f"page_inputs queries={queries} templates={len(sizes)} bytes={sum(sizes)} "
+        f"response_bytes={len(response.content)} request_ms={elapsed * 1000:.1f}"
+    )
 
 
 async def test_append_rights_and_project_cascade(
