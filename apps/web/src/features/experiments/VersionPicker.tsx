@@ -11,6 +11,7 @@ import { errorMessage } from "@/shared/api/errors";
 import { Alert } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Checkbox } from "@/shared/ui/checkbox";
+import { fieldSummary } from "./template";
 import { versionLabel, type useVersions } from "./use-versions";
 
 export function VersionPicker({
@@ -67,6 +68,7 @@ export function VersionPicker({
                   label={
                     <span className="min-w-0 wrap-anywhere">
                       <span className="block font-medium">{versionLabel(item)}</span>
+                      <span className="block">{fieldSummary(item.variables)}</span>
                       <span className="block text-caption text-muted-foreground">
                         {new Date(item.created_at).toLocaleDateString()}{" "}
                         {missing.length > 0 && " · Missing columns " + missing.join(", ")}

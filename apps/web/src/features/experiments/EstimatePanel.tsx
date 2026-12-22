@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
@@ -35,6 +36,8 @@ export function EstimatePanel({
   error,
   busy,
   onLaunch,
+  inputs,
+  inputsBlocked,
   versions,
 }: {
   checks: Check[];
@@ -42,6 +45,8 @@ export function EstimatePanel({
   error: unknown;
   busy: boolean;
   onLaunch: () => void;
+  inputs: ReactNode;
+  inputsBlocked: boolean;
   versions: VersionMetadata[];
 }) {
   const org = useOrg();
@@ -204,11 +209,12 @@ export function EstimatePanel({
           </HelpLink>
         </Alert>
       )}
+      {quote && inputs}
       {quote && (
         <Button
           className="self-start"
           busy={busy}
-          disabled={keyBlocked || keys.isPending}
+          disabled={inputsBlocked || keyBlocked || keys.isPending}
           onClick={onLaunch}
         >
           Run experiment

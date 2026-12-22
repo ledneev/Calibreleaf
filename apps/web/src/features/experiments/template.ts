@@ -9,6 +9,15 @@ export function templateVariables(template: string): string[] {
   return [...new Set(Array.from(template.matchAll(VARIABLE), (m) => m[1] as string))];
 }
 
+export function fieldSummary(names: string[]) {
+  return names.length ? "Uses " + names.join(", ") + "." : "No dataset fields used.";
+}
+
+/** A column must occupy the entire variable name, including at the length boundary. */
+export function canReference(column: string): boolean {
+  return templateVariables("{{" + column + "}}")[0] === column;
+}
+
 /** A double opening brace in a single literal span survives one-pass substitution. */
 export function hasLiteralOpenBraces(template: string): boolean {
   let start = 0;

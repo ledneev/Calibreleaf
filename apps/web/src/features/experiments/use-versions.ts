@@ -13,7 +13,7 @@ import { useRef, useState } from "react";
 import { errorMessage } from "@/shared/api/errors";
 import { useOrg } from "@/shared/org/org-context";
 import { useOrgRequest } from "@/shared/org/use-org-request";
-import { hasLiteralOpenBraces } from "./template";
+import { hasLiteralOpenBraces, templateVariables } from "./template";
 import { REQUEST_TIMEOUT_MS, uncertain } from "./use-run";
 
 const PAGE = 8;
@@ -21,13 +21,62 @@ export function versionLabel(version: Pick<VersionMetadata, "name" | "version" |
   return version.name + " · v" + String(version.version) + " · " + version.id.slice(0, 8);
 }
 
-export function useVersions(projectId: string, changed: () => void) {
+function sameFields(a: string[], b: string[]) {
+  return a.length === b.length && a.every((name, i) => name === b[i]);
+}
+
+function inspect(
+  version: { user_template: string; variables: string[] },
+  draft = version.user_template,
+) {
+  const fields = templateVariables(version.user_template);
+  return {
+    literal: hasLiteralOpenBraces(version.user_template),
+    // A quick run was checked against the draft, before it had a version ID.
+    variables:
+      draft === version.user_template && sameFields(fields, version.variables) ? fields : null,
+  };
+}
+
+function status(item: VersionMetadata, text?: ReturnType<typeof inspect>) {
+  // Older servers omit the flag. Only explicit Open or a save supplies the full text.
+  const flag = item.has_literal_open_braces;
+  const known = typeof flag === "boolean";
+  if (text) {
+    if (
+      (known && flag !== text.literal) ||
+      !text.variables ||
+      !sameFields(item.variables, text.variables)
+    )
+      return "conflict";
+    return text.literal;
+  }
+  return known ? flag : "unknown";
+}
+
+export function useVersions(projectId: string, changed: (editorOnly?: boolean) => void) {
   const { id: orgId } = useOrg();
   const request = useOrgRequest();
   const cache = useQueryClient();
   const [offset, setOffset] = useState(0);
   const list = useListPromptVersions(orgId, projectId, { limit: PAGE, offset });
-  const [selected, setSelected] = useState<VersionMetadata[]>([]);
+  const [picked, setSelected] = useState<VersionMetadata[]>([]);
+  const [inspected, setInspected] = useState(new Map<string, ReturnType<typeof inspect>>());
+  // Keep the selection across pages. Reconcile before rendering a launch button, even
+  // on a background refresh, without replacing an editor draft or losing a known flag.
+  const selected = picked.map((item) => {
+    const current = list.data?.items.find((row) => row.id === item.id);
+    if (!current) return item;
+    if (
+      typeof current.has_literal_open_braces === "boolean" ||
+      typeof item.has_literal_open_braces !== "boolean"
+    )
+      return current;
+    return sameFields(item.variables, current.variables)
+      ? item
+      : { ...current, has_literal_open_braces: item.has_literal_open_braces };
+  });
+  if (selected.some((item, i) => item !== picked[i])) setSelected(selected);
   const [source, setSource] = useState<VersionMetadata | null>(null);
   const [template, setTemplate] = useState("");
   const [system, setSystem] = useState("");
@@ -82,7 +131,7 @@ export function useVersions(projectId: string, changed: () => void) {
     flight.current = true;
     setBusy(item?.id ?? action);
     setProblem(null);
-    if (!automatic) changed();
+    if (!automatic) changed(action === "open");
     const options = {
       signal: AbortSignal.any([scope.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
       retryCsrf: false as const,
@@ -97,6 +146,8 @@ export function useVersions(projectId: string, changed: () => void) {
           detail.project_id !== projectId
         )
           return null;
+        const fields = inspect(detail.version);
+        setInspected((previous) => new Map(previous).set(item.id, fields));
         setSource(item);
         setTemplate(detail.version.user_template);
         setSystem(detail.version.system);
@@ -117,6 +168,7 @@ export function useVersions(projectId: string, changed: () => void) {
             )
           : await createPrompt(orgId, projectId, { name, ...text }, options);
       if (!scope.current()) return null;
+      const fields = inspect(saved.version, template);
       const added: VersionMetadata = {
         id: saved.version.id,
         prompt_id: saved.id,
@@ -125,16 +177,17 @@ export function useVersions(projectId: string, changed: () => void) {
         latest_version: saved.version.version,
         created_at: saved.version.created_at,
         variables: saved.version.variables,
-        has_literal_open_braces: hasLiteralOpenBraces(saved.version.user_template),
+        has_literal_open_braces: fields.literal,
         can_append: true,
       };
+      setInspected((previous) => new Map(previous).set(added.id, fields));
       setSource(added);
-      setSelected(automatic ? [added] : [...selected, added]);
+      setSelected((previous) => (automatic ? [added] : [...previous, added]));
       setQuick(automatic);
       setDirty(false);
       setOffset(0);
       refresh();
-      return added.id;
+      return status(added, fields) === "conflict" ? null : added.id;
     } catch (error) {
       if (!scope.current()) return null;
       if (error instanceof ApiError && (error.status === 403 || error.status === 404))
@@ -172,6 +225,7 @@ export function useVersions(projectId: string, changed: () => void) {
       setOffset(offset + PAGE);
     },
     selected,
+    status: (item: VersionMetadata) => status(item, inspected.get(item.id)),
     source,
     template,
     system,
@@ -193,4 +247,30 @@ export function useVersions(projectId: string, changed: () => void) {
       return id ? [id] : null;
     },
   };
+}
+
+type Versions = ReturnType<typeof useVersions>;
+
+export function launchInputs(versions: Versions, quotedIds?: string[]) {
+  if (!quotedIds && versions.needsSave && versions.canQuick) {
+    if (!versions.template) return [];
+    return [
+      {
+        id: "draft",
+        label: "New prompt",
+        variables: templateVariables(versions.template),
+        status: hasLiteralOpenBraces(versions.template),
+      },
+    ];
+  }
+  const ids = quotedIds ?? versions.selected.map((v) => v.id);
+  return ids.map((id) => {
+    const item = versions.selected.find((v) => v.id === id);
+    return {
+      id,
+      label: item ? versionLabel(item) : id,
+      variables: item?.variables,
+      status: item ? versions.status(item) : ("unknown" as const),
+    };
+  });
 }
