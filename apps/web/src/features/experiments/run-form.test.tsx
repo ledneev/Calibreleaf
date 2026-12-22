@@ -925,8 +925,14 @@ describe("prompt inputs", () => {
       const run = panel.getByRole("button", { name: "Run" });
       expect(run).toBeDisabled();
       expect(panel.queryByRole("checkbox", confirmation)).toBeNull();
+      // An older page cannot resolve a conflict, even across a deselection.
+      list({ ...item, has_literal_open_braces: undefined });
+      await act(() => queryClient.refetchQueries({ queryKey: versionKey }));
       await userEvent.click(choice);
       await userEvent.click(choice);
+      expect(run).toBeDisabled();
+      expect(panel.getByText(/details disagree/)).toBeVisible();
+      expect(panel.queryByRole("checkbox", confirmation)).toBeNull();
       await userEvent.click(run);
       expect(launches).toHaveLength(0);
       list(item.id === OLD.id ? OLD : mixed);

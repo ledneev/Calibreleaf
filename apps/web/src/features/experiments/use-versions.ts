@@ -38,9 +38,11 @@ function inspect(
   };
 }
 
-function status(item: VersionMetadata, text?: ReturnType<typeof inspect>) {
-  // Older servers omit the flag. Only explicit Open or a save supplies the full text.
-  const flag = item.has_literal_open_braces;
+type VersionFacts = { listed?: boolean; text?: ReturnType<typeof inspect> };
+
+function status(item: VersionMetadata, { listed, text }: VersionFacts = {}) {
+  const flag =
+    typeof item.has_literal_open_braces === "boolean" ? item.has_literal_open_braces : listed;
   const known = typeof flag === "boolean";
   if (text) {
     if (
@@ -61,22 +63,34 @@ export function useVersions(projectId: string, changed: (editorOnly?: boolean) =
   const [offset, setOffset] = useState(0);
   const list = useListPromptVersions(orgId, projectId, { limit: PAGE, offset });
   const [picked, setSelected] = useState<VersionMetadata[]>([]);
-  const [inspected, setInspected] = useState(new Map<string, ReturnType<typeof inspect>>());
-  // Keep the selection across pages. Reconcile before rendering a launch button, even
-  // on a background refresh, without replacing an editor draft or losing a known flag.
-  const selected = picked.map((item) => {
-    const current = list.data?.items.find((row) => row.id === item.id);
-    if (!current) return item;
-    if (
-      typeof current.has_literal_open_braces === "boolean" ||
-      typeof item.has_literal_open_braces !== "boolean"
-    )
-      return current;
-    return sameFields(item.variables, current.variables)
-      ? item
-      : { ...current, has_literal_open_braces: item.has_literal_open_braces };
-  });
+  const [facts, setFacts] = useState(new Map<string, VersionFacts>());
+  const rows = list.data?.items ?? [];
+  const selected = picked.map((item) => rows.find((row) => row.id === item.id) ?? item);
   if (selected.some((item, i) => item !== picked[i])) setSelected(selected);
+
+  // A legacy page or a deselection cannot resolve a contradiction. Keep the last
+  // reported flag alongside the inspection for IDs used within this form.
+  const updates = rows.filter(
+    (item) =>
+      (selected.includes(item) || facts.has(item.id)) &&
+      typeof item.has_literal_open_braces === "boolean" &&
+      facts.get(item.id)?.listed !== item.has_literal_open_braces,
+  );
+  if (updates.length) {
+    const next = new Map(facts);
+    for (const item of updates) {
+      next.set(item.id, { ...next.get(item.id), listed: item.has_literal_open_braces });
+    }
+    setFacts(next);
+  }
+  const remember = (item: VersionMetadata, text: ReturnType<typeof inspect>) => {
+    setFacts((previous) =>
+      new Map(previous).set(item.id, {
+        listed: previous.get(item.id)?.listed ?? item.has_literal_open_braces,
+        text,
+      }),
+    );
+  };
   const [source, setSource] = useState<VersionMetadata | null>(null);
   const [template, setTemplate] = useState("");
   const [system, setSystem] = useState("");
@@ -146,8 +160,7 @@ export function useVersions(projectId: string, changed: (editorOnly?: boolean) =
           detail.project_id !== projectId
         )
           return null;
-        const fields = inspect(detail.version);
-        setInspected((previous) => new Map(previous).set(item.id, fields));
+        remember(item, inspect(detail.version));
         setSource(item);
         setTemplate(detail.version.user_template);
         setSystem(detail.version.system);
@@ -180,14 +193,14 @@ export function useVersions(projectId: string, changed: (editorOnly?: boolean) =
         has_literal_open_braces: fields.literal,
         can_append: true,
       };
-      setInspected((previous) => new Map(previous).set(added.id, fields));
+      remember(added, fields);
       setSource(added);
       setSelected((previous) => (automatic ? [added] : [...previous, added]));
       setQuick(automatic);
       setDirty(false);
       setOffset(0);
       refresh();
-      return status(added, fields) === "conflict" ? null : added.id;
+      return status(added, { text: fields }) === "conflict" ? null : added.id;
     } catch (error) {
       if (!scope.current()) return null;
       if (error instanceof ApiError && (error.status === 403 || error.status === 404))
@@ -225,7 +238,7 @@ export function useVersions(projectId: string, changed: (editorOnly?: boolean) =
       setOffset(offset + PAGE);
     },
     selected,
-    status: (item: VersionMetadata) => status(item, inspected.get(item.id)),
+    status: (item: VersionMetadata) => status(item, facts.get(item.id)),
     source,
     template,
     system,
