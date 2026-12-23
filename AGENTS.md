@@ -1,6 +1,6 @@
-# BenchPress
+# Calibreleaf
 
-BenchPress is a multi-tenant platform for comparing LLM quality, cost, and latency. React and Vite live in `apps/web`, FastAPI and Alembic in `apps/api`, and the OpenAPI client in `packages/api-client`.
+Calibreleaf (formerly BenchPress) is a multi-tenant platform for comparing LLM quality, cost, and latency. React and Vite live in `apps/web`, FastAPI and Alembic in `apps/api`, and the OpenAPI client in `packages/api-client`.
 
 ## Working agreement
 
@@ -16,5 +16,5 @@ BenchPress is a multi-tenant platform for comparing LLM quality, cost, and laten
 
 - Use Node 24, `corepack pnpm` on Windows, and `uv sync --locked` from the root. Run `uv run ruff check .`, `uv run ruff format --check .`, `uv run pyright`, and `uv run pytest` for Python.
 - Run web lint, typecheck, test, and build. Run the matching api-client lint and typecheck. Generate the contract with `pnpm --filter api-client generate` and verify that the committed output matches.
-- Use `benchpress serve` for the API and apply Alembic migrations to a selected database. Use the existing Playwright e2e smoke with test data. See `README.md` and the runbook for local service setup.
+- Use `benchpress serve` for the API and apply Alembic migrations to a selected database. Use the existing Playwright e2e smoke with test data. See [Quick start](README.md#quick-start), [development](docs/development.md), [operations](docs/operations.md) and the [runbook](docs/codex-workflow.md) for local service setup.
 - Show the actual demo or checks for the requested outcome. State the result, affected files, and limits of verification. Keep `docs/journal/` entries separate for parallel work.

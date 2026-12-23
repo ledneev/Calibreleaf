@@ -1,8 +1,9 @@
-# <BenchPress>
+# Calibreleaf
 
-A multi-tenant platform for evaluating LLM features: users upload datasets and quality criteria,
-the platform runs N models x M prompts in the background and reports quality / cost / latency,
-so they can pick the cheapest model that passes their tests.
+Calibreleaf (formerly BenchPress) is a multi-tenant platform for comparing LLM quality, cost
+and latency. Users run models and prompt versions on a shared dataset and inspect the results
+against their checks. See [Quick start](README.md#quick-start), [development and testing](docs/development.md)
+and [operations and safeguards](docs/operations.md).
 
 ## Working agreement
 - Reply to the user in Russian. Code, comments, commit messages: English.

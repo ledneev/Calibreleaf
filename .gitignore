@@ -36,3 +36,15 @@ CLAUDE.local.md
 # Playwright (apps/web e2e): report and traces of a run
 playwright-report/
 test-results/
+
+# Local Calibreleaf brand sources
+/Calibreleaf-Brand-Kit.zip
+/Calibreleaf-Brand-Kit/
+/Calibreleaf-Brand-Guidelines.md
+
+# Local diagnostics and Playwright state
+/*.log
+/trace.zip
+/apps/web/blob-report/
+/apps/web/playwright/.auth/
+/apps/web/e2e/.auth/
