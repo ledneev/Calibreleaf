@@ -4,13 +4,15 @@ Compare models and prompt versions on the same dataset. See which configurations
 
 A cheaper model may fail more examples. A change to a prompt may fix one case and break another. Calibreleaf applies the same checks to every configuration and lets you inspect the answers behind each score.
 
+The default setup offers only the local `fake` echo model. The comparison below uses two simulated models and synthetic prices.
+
 [Quick start](#quick-start) · [Development](docs/development.md) · [Operations](docs/operations.md) · [Architecture decisions](docs/adr/)
 
 ## Compare results
 
 ![Four configurations sorted by quality. One clears the selected threshold and earns Best value.](docs/assets/screenshots/comparison.png)
 
-*Offline example with two simulated models, two prompt versions and synthetic prices. Only `offline-1` with prompt v1 clears the 55% minimum, passing 30 of 50 examples.*
+*Both models ran two prompt versions on the same 50 examples. Only `offline-1` with prompt v1 cleared the 55% minimum, passing 30 of 50.*
 
 Set **Minimum quality** and compare coverage, nominal cost and p50 latency. **Best value** marks every eligible configuration tied for the lowest measured nominal cost at or above the threshold. Incomplete evaluations cannot win. Use **View rows** to investigate failures.
 
@@ -128,7 +130,7 @@ Both rows should pass. To see a mismatch, change only the second expected answer
 ## Current status
 
 - **Implemented.** Project datasets, immutable prompt versions, background runs, deterministic checks, comparison, experiment history, organization keys and nominal budgets.
-- **Offline verification.** The default development catalog offers only `fake`, which echoes the rendered prompt. The [financial browser suite](docs/development.md#offline-browser-tests) runs against simulated provider responses. Internal nominal amounts can differ from provider invoices.
+- **Offline verification.** The [financial browser suite](docs/development.md#offline-browser-tests) runs against simulated provider responses. Internal nominal amounts can differ from provider invoices.
 - **Future work.** Availability of live models requires separate catalog review and deployment approval. The Groq adapter is implemented. Launches are disabled by default, and the [bundled price snapshot](apps/api/src/benchpress_api/providers/prices.json) has no active models.
 
 ## Documentation
@@ -136,4 +138,4 @@ Both rows should pass. To see a mismatch, change only the second expected answer
 - [Development and testing](docs/development.md) · [Operations and safeguards](docs/operations.md)
 - [OpenAPI contract](docs/adr/0002-openapi-contract.md) · [Job queue](docs/adr/0003-background-jobs.md) · [Authentication and tenant isolation](docs/adr/0004-authentication.md)
 - [Frontend architecture](docs/adr/0006-frontend-architecture.md) · [Experiments and runs](docs/adr/0008-experiments-and-runs.md) · [Frontend rules](docs/frontend-rules.md)
-- [Working with Codex](docs/codex-workflow.md) · [Engineering journal in Russian](docs/journal/)
+- [Working with Codex](docs/codex-workflow.md) · [Engineering journal in Russian](docs/journal/) · [Journal archive](docs/journal.md)

@@ -105,7 +105,7 @@ See the [frontend rules](frontend-rules.md) and [CI workflow](../.github/workflo
 
 ## Offline browser tests
 
-Use synthetic accounts and a fresh, migrated, [isolated database](#database-isolation) for each suite. Stop any other worker that you started on that queue. Playwright starts its own servers and workers. Run the suites sequentially after resource-intensive checks. The default preview and API ports are 4173 and 8000. Override them with `BENCHPRESS_E2E_WEB_PORT` and `BENCHPRESS_WEB_API_PORT` if needed.
+Use synthetic accounts and a fresh, migrated, [isolated database](#database-isolation) for each suite. Ensure no other worker consumes its queue. If the queue is in use, choose a fresh Compose project and port. Playwright starts its own servers and workers. Run the suites sequentially after resource-intensive checks. The default preview and API ports are 4173 and 8000. Override them with `BENCHPRESS_E2E_WEB_PORT` and `BENCHPRESS_WEB_API_PORT` if needed.
 
 1. Install the pinned Chromium browser with `corepack pnpm --filter web exec playwright install chromium`. CI uses `--with-deps chromium` to install system libraries too.
 2. Run `corepack pnpm --filter web e2e` on the disposable smoke database. This includes the provider key flow with a local substitute for the provider.
