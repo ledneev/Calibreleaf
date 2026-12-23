@@ -1,6 +1,10 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { getGetExperimentQueryKey, getListModelsQueryKey } from "api-client";
+import {
+  getGetExperimentQueryKey,
+  getListModelsQueryKey,
+  getListPromptVersionsQueryKey,
+} from "api-client";
 import type {
   DatasetOut,
   EstimateOut,
@@ -22,6 +26,7 @@ import { routes } from "@/router";
 import { renderRoutes, sessionOf, settle, USER_A, USER_B } from "@/test/harness";
 import { server } from "@/test/msw-server";
 import { RUN_MESSAGES } from "./messages";
+import { templateVariables } from "./template";
 import { sameLaunch } from "./checks";
 
 type ExperimentIn = Extract<CreateExperimentBody, { models: unknown }>;
@@ -169,7 +174,7 @@ function setup({
             version: 1,
             system: body.system ?? "",
             user_template: body.user_template,
-            variables: [],
+            variables: templateVariables(body.user_template),
             created_at: "2026-11-25T00:00:00Z",
           },
         },
@@ -684,6 +689,7 @@ const OLD: VersionMetadata = {
   created_at: "2026-11-25T00:00:00Z",
   can_append: false,
   variables: ["question"],
+  has_literal_open_braces: false,
 };
 const NEW = { ...OLD, version: 2, id: "00000000-0000-4000-8000-0000000000f2" };
 
@@ -710,6 +716,7 @@ function matrixForm({ cells = 4, calls = 8 } = {}) {
     ),
     http.get(PROJECT_API + "/prompt-versions/:id", ({ params }) => {
       reads.push(String(params.id));
+      const item = params.id === NEW.id ? NEW : OLD;
       return HttpResponse.json<PromptOut>({
         id: OLD.prompt_id,
         name: OLD.name,
@@ -717,10 +724,10 @@ function matrixForm({ cells = 4, calls = 8 } = {}) {
         created_by: USER_B.id,
         created_at: OLD.created_at,
         version: {
-          id: OLD.id,
-          version: 1,
+          id: item.id,
+          version: item.version,
           system: "",
-          user_template: "Original {{question}}",
+          user_template: item === OLD ? "Original {{question}}" : "{{question}} {{q-a}}",
           variables: OLD.variables,
           created_at: OLD.created_at,
         },
@@ -750,6 +757,432 @@ function matrixForm({ cells = 4, calls = 8 } = {}) {
   );
   return { ...api, selections, reads };
 }
+
+describe("prompt inputs", () => {
+  const confirmation = { name: /I intend to send double braces as text/ };
+  const consent = () => screen.getByRole("checkbox", confirmation);
+  const oldServer = { ...OLD, has_literal_open_braces: undefined };
+  const mixed = { ...NEW, has_literal_open_braces: true };
+  const versionKey = getListPromptVersionsQueryKey(ORG_ID, PROJECT_ID);
+
+  function list(...items: unknown[]) {
+    server.use(
+      http.get(PROJECT_API + "/prompt-versions", () =>
+        HttpResponse.json({ items, has_more: false }),
+      ),
+    );
+  }
+
+  test("a reference removes only its own suggestion and still blocks a conflicting input", async () => {
+    const { launches } = matrixForm();
+    const panel = within(await form());
+    await userEvent.click(await panel.findByRole("button", { name: "Add check" }));
+    const column = panel.getByRole("combobox", { name: /Expected column/ });
+    await userEvent.selectOptions(column, "question");
+    const prompt = panel.getByRole("textbox", { name: "Prompt" });
+    expect(prompt).not.toHaveAccessibleDescription(/\{\{question\}\}/);
+    expect(prompt).toHaveAccessibleDescription(/\{\{score\}\}/);
+    await userEvent.click(panel.getByRole("checkbox", { name: /Saved · v2/ }));
+    await userEvent.click(panel.getByRole("button", { name: "Run" }));
+    expect(await panel.findByText(/selected prompt uses this column/)).toBeVisible();
+    expect(launches).toHaveLength(0);
+    await userEvent.selectOptions(column, "score");
+    expect(prompt).toHaveAccessibleDescription(/\{\{question\}\}/);
+  });
+
+  test("a constant has no prompt inputs even when the static system message contains braces", async () => {
+    const { launches, prompts } = setup();
+    list({ ...NEW, variables: ["missing"] });
+    const panel = within(await form());
+    expect(await panel.findByRole("checkbox", { name: /Missing columns missing/ })).toBeDisabled();
+    await typeText(panel.getByLabelText(/System message/), "{{ x }}");
+    await typeText(panel.getByLabelText("Prompt"), "Constant");
+    expect(panel.getByLabelText("Prompt")).toHaveAccessibleDescription(/No dataset fields used/);
+    expect(panel.queryByRole("checkbox", confirmation)).toBeNull();
+    await userEvent.click(panel.getByRole("button", { name: "Run" }));
+    await waitFor(() => {
+      expect(launches).toHaveLength(1);
+    });
+    expect(prompts[0]?.system).toBe("{{ x }}");
+  });
+
+  test("opening a different version never substitutes it for the checked one", async () => {
+    const { launches, reads } = matrixForm();
+    list(mixed, OLD);
+    const panel = within(await form());
+    const v2 = await panel.findByRole("checkbox", { name: /Saved · v2/ });
+    await userEvent.click(v2);
+    await userEvent.click(panel.getByRole("button", { name: /Open Saved · v1/ }));
+    await panel.findByDisplayValue("Original {{question}}");
+    expect(consent()).toHaveAccessibleDescription(/Saved · v2 .*Uses question/);
+    await userEvent.click(panel.getByRole("button", { name: "Run" }));
+    expect(launches).toHaveLength(0);
+    await userEvent.click(v2);
+    await userEvent.click(panel.getByRole("checkbox", { name: /Saved · v1/ }));
+    await userEvent.click(panel.getByRole("button", { name: /Open Saved · v2/ }));
+    await panel.findByDisplayValue("{{question}} {{q-a}}");
+    expect(reads).toEqual([OLD.id, NEW.id]);
+    expect(panel.queryByRole("checkbox", confirmation)).toBeNull();
+    await userEvent.click(panel.getByRole("button", { name: "Run" }));
+    await waitFor(() => {
+      expect(launches).toHaveLength(1);
+    });
+    expect(launches[0]?.prompt_version_ids).toEqual([OLD.id]);
+  });
+  test.each([false, true])(
+    "Open verifies an unknown quoted version without replacing the estimate, literal=%s",
+    async (literal) => {
+      const { launches, selections, reads, queryClient } = matrixForm();
+      const version = literal ? NEW : OLD;
+      const unknown = { ...version, has_literal_open_braces: undefined };
+      list(unknown);
+      const panel = within(await form());
+      const selected = await panel.findByRole("checkbox", { name: /Saved · v/ });
+      await userEvent.click(selected);
+      expect(panel.getByRole("button", { name: "Run" })).toBeDisabled();
+      expect(panel.getByText(/Use Open in Saved versions/)).toBeVisible();
+      await userEvent.click(panel.getByRole("checkbox", { name: "groq / synthetic-model" }));
+      await userEvent.click(panel.getByRole("button", { name: "Get estimate" }));
+      const launch = await panel.findByRole("button", { name: "Run experiment" });
+      expect(launch).toBeDisabled();
+      expect(panel.queryByRole("checkbox", confirmation)).toBeNull();
+      await userEvent.click(launch);
+      expect(launches).toHaveLength(0);
+      expect(reads).toEqual([]);
+      await userEvent.click(panel.getByRole("button", { name: /Open Saved/ }));
+      await waitFor(() => {
+        expect(launch).toBeEnabled();
+      });
+      expect(reads).toEqual([version.id]);
+      expect(selected).toBeChecked();
+      await act(() => queryClient.refetchQueries({ queryKey: versionKey }));
+      if (literal) {
+        await userEvent.click(launch);
+        expect(consent()).toHaveFocus();
+        expect(launches).toHaveLength(0);
+        await userEvent.keyboard(" ");
+      } else {
+        expect(panel.queryByRole("checkbox", confirmation)).toBeNull();
+      }
+      expect(selections).toHaveLength(1);
+      expect(panel.getByText("Estimated reserve")).toBeVisible();
+      await userEvent.click(launch);
+      await waitFor(() => {
+        expect(launches).toHaveLength(1);
+      });
+      expect(launches[0]).toMatchObject({
+        prompt_version_ids: [version.id],
+        estimate_fingerprint: QUOTE.fingerprint,
+      });
+    },
+  );
+
+  test.each([false, true])(
+    "a refreshed page verifies a selected version without Open, literal=%s",
+    async (literal) => {
+      const { queryClient, reads, launches } = matrixForm();
+      list(oldServer);
+      const panel = within(await form());
+      const selected = await panel.findByRole("checkbox", { name: /Saved · v1/ });
+      await userEvent.click(selected);
+      const run = panel.getByRole("button", { name: "Run" });
+      expect(run).toBeDisabled();
+      await userEvent.click(panel.getByRole("textbox", { name: "Name" }));
+      await userEvent.keyboard("{Enter}");
+      expect(launches).toHaveLength(0);
+      list({ ...OLD, has_literal_open_braces: literal });
+      await act(() => queryClient.refetchQueries({ queryKey: versionKey }));
+      await waitFor(() => {
+        expect(run).toBeEnabled();
+      });
+      expect(selected).toBeChecked();
+      if (literal) expect(consent()).not.toBeChecked();
+      else expect(panel.queryByRole("checkbox", confirmation)).toBeNull();
+      list(oldServer);
+      await act(() => queryClient.refetchQueries({ queryKey: versionKey }));
+      expect(run).toBeEnabled();
+      if (literal) expect(consent()).not.toBeChecked();
+      await typeText(panel.getByLabelText("Prompt"), "Unsaved");
+      list(OLD);
+      await act(() => queryClient.refetchQueries({ queryKey: versionKey }));
+      expect(panel.getByLabelText("Prompt")).toHaveValue("Unsaved");
+      expect(run).toBeDisabled();
+      expect(reads).toEqual([]);
+    },
+  );
+
+  test.each([{ ...OLD, has_literal_open_braces: true }, NEW, { ...OLD, variables: ["score"] }])(
+    "a conflict between the list and the explicit text blocks launch until resolved %#",
+    async (item) => {
+      const { queryClient, launches } = matrixForm();
+      list(item);
+      const panel = within(await form());
+      const choice = await panel.findByRole("checkbox", { name: /Saved · v/ });
+      await userEvent.click(choice);
+      if (item.has_literal_open_braces) await userEvent.click(consent());
+      await userEvent.click(panel.getByRole("button", { name: /Open Saved/ }));
+      expect(await panel.findByText(/details disagree/)).toBeVisible();
+      const run = panel.getByRole("button", { name: "Run" });
+      expect(run).toBeDisabled();
+      expect(panel.queryByRole("checkbox", confirmation)).toBeNull();
+      // An older page cannot resolve a conflict, even across a deselection.
+      list({ ...item, has_literal_open_braces: undefined });
+      await act(() => queryClient.refetchQueries({ queryKey: versionKey }));
+      await userEvent.click(choice);
+      await userEvent.click(choice);
+      expect(run).toBeDisabled();
+      expect(panel.getByText(/details disagree/)).toBeVisible();
+      expect(panel.queryByRole("checkbox", confirmation)).toBeNull();
+      await userEvent.click(run);
+      expect(launches).toHaveLength(0);
+      list(item.id === OLD.id ? OLD : mixed);
+      await act(() => queryClient.refetchQueries({ queryKey: versionKey }));
+      await waitFor(() => {
+        expect(run).toBeEnabled();
+      });
+      if (item.id === NEW.id) expect(consent()).not.toBeChecked();
+    },
+  );
+  test("a literal quick run requires consent before save and reuses the body after a lost response", async () => {
+    const { prompts, launches, lookups } = setup({
+      launch: [() => HttpResponse.error(), (body) => HttpResponse.json(experimentOf(body))],
+    });
+    const panel = within(await form());
+    await typeText(panel.getByLabelText("Prompt"), "{{q-a}}");
+    const run = panel.getByRole("button", { name: "Run" });
+    await userEvent.click(panel.getByLabelText("Name"));
+    await userEvent.keyboard("{Enter}");
+    expect(consent()).toHaveFocus();
+    expect(prompts).toEqual([]);
+    expect(launches).toEqual([]);
+    await userEvent.keyboard(" ");
+    await userEvent.type(panel.getByLabelText("Name"), "!");
+    expect(consent()).not.toBeChecked();
+    await userEvent.click(consent());
+    await userEvent.click(run);
+    await panel.findByText(RUN_MESSAGES.not_created);
+    expect(launches).toHaveLength(1);
+    expect(lookups).toEqual([launches[0]?.id]);
+    expect(consent()).not.toBeChecked();
+    await userEvent.click(run);
+    expect(launches).toHaveLength(1);
+    await userEvent.click(consent());
+    await userEvent.click(run);
+    await waitFor(() => {
+      expect(launches).toHaveLength(2);
+    });
+    expect(launches[1]).toEqual(launches[0]);
+    expect(prompts).toHaveLength(1);
+  });
+
+  test("confirmation follows the selected warnings, not the editor or another estimate", async () => {
+    const { queryClient, launches, selections } = matrixForm();
+    list(mixed, OLD);
+    const panel = await selectMatrix();
+    await userEvent.click(panel.getByRole("button", { name: "Get estimate" }));
+    const launch = () => panel.getByRole("button", { name: "Run experiment" });
+    await panel.findByRole("checkbox", confirmation);
+    await userEvent.click(consent());
+    await userEvent.click(panel.getByRole("button", { name: /Open Saved · v1/ }));
+    await panel.findByDisplayValue("Original {{question}}");
+    expect(consent()).toBeChecked();
+    await userEvent.click(panel.getByRole("button", { name: "Refresh estimate" }));
+    await waitFor(() => {
+      expect(selections).toHaveLength(2);
+    });
+    expect(await panel.findByRole("checkbox", confirmation)).not.toBeChecked();
+    await userEvent.click(panel.getByRole("checkbox", { name: /Saved · v1/ }));
+    expect(panel.queryByRole("button", { name: "Run experiment" })).toBeNull();
+    await userEvent.click(panel.getByRole("button", { name: "Get estimate" }));
+    await userEvent.click(await panel.findByRole("checkbox", confirmation));
+    list(NEW, OLD);
+    await act(() => queryClient.refetchQueries({ queryKey: versionKey }));
+    await waitFor(() => {
+      expect(panel.queryByRole("checkbox", confirmation)).toBeNull();
+    });
+    list(mixed, OLD);
+    await act(() => queryClient.refetchQueries({ queryKey: versionKey }));
+    expect(await panel.findByRole("checkbox", confirmation)).not.toBeChecked();
+    await userEvent.click(launch());
+    expect(launches).toHaveLength(0);
+    expect(selections).toHaveLength(3);
+  });
+
+  test("a late Open cannot check the same version on a different dataset", async () => {
+    const { router, launches } = matrixForm();
+    list(oldServer);
+    let resolve!: (response: Response) => void;
+    const pending = new Promise<Response>((ready) => {
+      resolve = ready;
+    });
+    let reads = 0;
+    server.use(
+      http.get(PROJECT_API + "/prompt-versions/:id", () => {
+        reads++;
+        return pending;
+      }),
+    );
+    const first = within(await form());
+    await userEvent.click(await first.findByRole("button", { name: /Open Saved/ }));
+    await waitFor(() => {
+      expect(reads).toBe(1);
+    });
+    const other = DATASET_ID.slice(0, -1) + "2";
+    server.use(
+      http.get(`/api/orgs/${ORG_ID}/datasets/${other}/items`, () =>
+        HttpResponse.json<ItemsPage>({ dataset: { ...dataset, id: other }, offset: 0, items: [] }),
+      ),
+    );
+    await act(() => router.navigate(PATH.replace(DATASET_ID, other)));
+    const panel = within(await form());
+    await userEvent.click(await panel.findByRole("checkbox", { name: /Saved · v1/ }));
+    resolve(
+      HttpResponse.json({
+        id: OLD.prompt_id,
+        project_id: PROJECT_ID,
+        version: { id: OLD.id, system: "", user_template: "{{question}}", variables: ["question"] },
+      }),
+    );
+    await settle();
+    expect(panel.getByLabelText("Prompt")).toHaveValue("");
+    expect(panel.getByRole("button", { name: "Run" })).toBeDisabled();
+    expect(panel.getByText(/Use Open in Saved versions/)).toBeVisible();
+    expect(launches).toHaveLength(0);
+  });
+
+  test("saving an edited version as a new prompt verifies only the new ID", async () => {
+    const { prompts, launches } = matrixForm();
+    list(OLD);
+    const panel = within(await form());
+    await userEvent.click(await panel.findByRole("button", { name: /Open Saved/ }));
+    await typeText(await panel.findByDisplayValue("Original {{question}}"), " {{ x }}");
+    await userEvent.click(panel.getByRole("button", { name: "Save as new prompt" }));
+    expect(await panel.findByRole("checkbox", confirmation)).not.toBeChecked();
+    expect(consent()).toHaveAccessibleDescription(/Tickets run · v1/);
+    expect(panel.getByRole("checkbox", { name: /Saved · v1/ })).not.toBeChecked();
+    expect(prompts).toHaveLength(1);
+    expect(launches).toHaveLength(0);
+  });
+
+  test("a quick save cannot substitute a different template and launch it immediately", async () => {
+    const { launches } = matrixForm();
+    list();
+    server.use(
+      http.post(PROJECT_API + "/prompts", () =>
+        HttpResponse.json(
+          {
+            id: OLD.prompt_id,
+            name: OLD.name,
+            project_id: PROJECT_ID,
+            version: {
+              id: OLD.id,
+              version: 1,
+              system: "",
+              created_at: OLD.created_at,
+              user_template: "{{question}} {{q-a}}",
+              variables: OLD.variables,
+            },
+          },
+          { status: 201 },
+        ),
+      ),
+    );
+    await fillAndRun("{{question}}");
+    const panel = within(await form());
+    expect(await panel.findByText(/details disagree/)).toBeVisible();
+    expect(panel.getByRole("button", { name: "Run" })).toBeDisabled();
+    expect(launches).toHaveLength(0);
+  });
+
+  test("a changed warning cannot block replay of an already submitted priced body", async () => {
+    pricedEndpoints();
+    const { launches, queryClient } = setup({
+      models: [GROQ],
+      launch: [() => HttpResponse.error(), (body) => HttpResponse.json(experimentOf(body))],
+    });
+    list({ ...OLD, has_literal_open_braces: true });
+    server.use(
+      http.get(PROJECT_API + "/prompt-versions/:id", () =>
+        HttpResponse.json({
+          id: OLD.prompt_id,
+          project_id: PROJECT_ID,
+          version: {
+            id: OLD.id,
+            system: "",
+            user_template: "{{question}} {{q-a}}",
+            variables: OLD.variables,
+          },
+        }),
+      ),
+    );
+    const panel = within(await form());
+    await userEvent.click(panel.getByRole("checkbox", { name: "groq / synthetic-model" }));
+    await userEvent.click(await panel.findByRole("checkbox", { name: /Saved · v1/ }));
+    await userEvent.click(panel.getByRole("button", { name: /Open Saved/ }));
+    await panel.findByDisplayValue("{{question}} {{q-a}}");
+    await userEvent.click(panel.getByRole("button", { name: "Get estimate" }));
+    await userEvent.click(await panel.findByRole("checkbox", confirmation));
+    await userEvent.click(panel.getByRole("button", { name: "Run experiment" }));
+    const retry = await screen.findByRole("button", { name: "Retry original launch" });
+    // The refreshed flag now contradicts the opened text. This would block a new launch.
+    list(OLD);
+    await act(() => queryClient.refetchQueries({ queryKey: versionKey }));
+    expect(launches).toHaveLength(1);
+    expect(screen.queryByRole("checkbox", confirmation)).toBeNull();
+    await userEvent.click(retry);
+    await waitFor(() => {
+      expect(launches).toHaveLength(2);
+    });
+    expect(launches[1]).toEqual(launches[0]);
+    expect(launches[0]?.estimate_fingerprint).toBe(QUOTE.fingerprint);
+  });
+
+  test("suggests only complete variable names, while reference columns keep their own rules", async () => {
+    setup();
+    server.use(
+      http.get(`/api/orgs/${ORG_ID}/datasets/:datasetId/items`, () =>
+        HttpResponse.json<ItemsPage>({
+          dataset: { ...dataset, columns: ["user question", "user_question", "right answer"] },
+          offset: 0,
+          items: [
+            { "user question": "Red", user_question: "Red", "right answer": "echo: red" },
+            { "user question": "Blue", user_question: "Blue", "right answer": "echo: blue" },
+          ],
+        }),
+      ),
+    );
+    const panel = within(await form());
+    const prompt = panel.getByRole("textbox", { name: "Prompt" });
+    expect(prompt).toHaveAccessibleDescription(/\{\{user_question\}\}/);
+    expect(prompt).not.toHaveAccessibleDescription(/\{\{user question\}\}/);
+    await userEvent.click(await panel.findByRole("button", { name: "Add check" }));
+    const column = panel.getByRole("combobox", { name: /Expected column/ });
+    await userEvent.selectOptions(column, "right answer");
+    expect(column).toHaveValue("right answer");
+    await userEvent.selectOptions(column, "user_question");
+    expect(prompt).toHaveAccessibleDescription(/same text for every row/);
+    expect(prompt).toHaveAccessibleDescription(/rename it in your file and upload a new dataset/);
+  });
+
+  test("selecting a mixed version without Open cannot launch silently", async () => {
+    const { launches, reads } = matrixForm();
+    server.use(
+      http.get(PROJECT_API + "/prompt-versions", () =>
+        HttpResponse.json({ items: [{ ...OLD, has_literal_open_braces: true }], has_more: false }),
+      ),
+    );
+    const panel = within(await form());
+    await userEvent.click(await panel.findByRole("checkbox", { name: /Saved · v1/ }));
+    expect(panel.getByRole("textbox", { name: "Prompt" })).toHaveValue("");
+    await userEvent.click(panel.getByRole("button", { name: "Run" }));
+    await settle();
+    expect(reads).toHaveLength(0);
+    expect(launches).toHaveLength(0);
+    expect(
+      panel.getByRole("checkbox", { name: /I intend to send double braces as text/ }),
+    ).toHaveFocus();
+  });
+});
 
 async function selectMatrix() {
   const panel = within(await form());

@@ -14,7 +14,7 @@ from benchpress_api.models import Prompt, PromptVersion
 from benchpress_api.repositories import projects as project_repo
 from benchpress_api.run_settings import RunSettings
 from benchpress_api.services import projects
-from benchpress_api.services.prompt_template import variables
+from benchpress_api.services.prompt_template import has_literal_open_braces, variables
 from benchpress_api.tenancy import OrgContext
 
 _PROJECT_FK = "fk_prompts_org_id_projects"
@@ -150,13 +150,15 @@ class VersionMetadata:
     variables: list[str]
     created_at: datetime
     can_append: bool
+    has_literal_open_braces: bool
 
 
 async def list_versions(
     db: AsyncSession, ctx: OrgContext, project_id: uuid.UUID, offset: int, limit: int
-) -> list[VersionMetadata]:
+) -> tuple[list[VersionMetadata], bool]:
     await projects.get(db, ctx, project_id)
-    rows = await db.execute(
+    # Keep the lookahead and the latest-version window free of message text.
+    candidates = (
         select(
             PromptVersion.id,
             Prompt.id.label("prompt_id"),
@@ -170,12 +172,36 @@ async def list_versions(
         .join(
             Prompt, (Prompt.id == PromptVersion.prompt_id) & (Prompt.org_id == PromptVersion.org_id)
         )
-        .where(Prompt.org_id == ctx.org_id, Prompt.project_id == project_id)
+        .where(
+            Prompt.org_id == ctx.org_id,
+            PromptVersion.org_id == ctx.org_id,
+            Prompt.project_id == project_id,
+        )
         .order_by(PromptVersion.created_at.desc(), PromptVersion.id.desc())
         .offset(offset)
-        .limit(limit)
+        .limit(limit + 1)
+        .subquery()
     )
-    return [
+    # Count at most limit + 1 metadata rows, then read only this page's templates.
+    page = (
+        select(candidates, func.count().over().label("size_with_lookahead"))
+        .order_by(candidates.c.created_at.desc(), candidates.c.id.desc())
+        .limit(limit)
+        .subquery()
+    )
+    rows = (
+        await db.execute(
+            select(page, PromptVersion.user_template)
+            .join(
+                PromptVersion,
+                (PromptVersion.org_id == ctx.org_id)
+                & (PromptVersion.prompt_id == page.c.prompt_id)
+                & (PromptVersion.id == page.c.id),
+            )
+            .order_by(page.c.created_at.desc(), page.c.id.desc())
+        )
+    ).all()
+    items = [
         VersionMetadata(
             row.id,
             row.prompt_id,
@@ -185,9 +211,11 @@ async def list_versions(
             row.variables,
             row.created_at,
             projects.can_modify(ctx, row.created_by),
+            has_literal_open_braces(row.user_template),
         )
         for row in rows
     ]
+    return items, bool(rows) and rows[0].size_with_lookahead > limit
 
 
 async def get_version(

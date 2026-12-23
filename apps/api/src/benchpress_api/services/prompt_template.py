@@ -22,6 +22,16 @@ def variables(template: str) -> list[str]:
     return list(dict.fromkeys(m[1] for m in VARIABLE.finditer(template)))
 
 
+def has_literal_open_braces(template: str) -> bool:
+    """Only inspect literal spans of the user template. Do not join spans across a match."""
+    start = 0
+    for match in VARIABLE.finditer(template):
+        if template.find("{{", start, match.start()) != -1:
+            return True
+        start = match.end()
+    return template.find("{{", start) != -1
+
+
 def value_text(value: Scalar | None) -> str:
     """How a dataset value is written into a prompt: a string as is, a number or a boolean
     as JSON text, null (or a column the item does not have) as nothing."""

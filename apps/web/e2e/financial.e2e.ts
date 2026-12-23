@@ -123,14 +123,14 @@ async function savePool(page: Page, amount: string, password: string) {
   await reauthIfNeeded(page, password, "Budget pool saved.");
 }
 
-async function estimate(page: Page, dataset: string, caseName: string) {
+async function estimate(page: Page, dataset: string, caseName: string, template = "{{question}}") {
   await page.goto(dataset);
   await page.getByRole("checkbox", { name: "groq / synthetic-model" }).check();
   await page
     .getByLabel("Name", { exact: true })
     .first()
     .fill("Offline " + caseName);
-  await page.getByLabel("Prompt", { exact: true }).fill(caseName + " {{question}}");
+  await page.getByLabel("Prompt", { exact: true }).fill(caseName + " " + template);
   await page.getByLabel("Max output tokens").fill("16");
   await page.getByRole("button", { name: "Get estimate" }).click();
   await expect(page.getByText("Estimated reserve", { exact: true })).toBeVisible();
@@ -296,6 +296,7 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
   expect(datasetResponse.status()).toBe(201);
   const dataset = (await datasetResponse.json()) as { id: string };
   const datasetPath = pageRoot + "/projects/" + project.id + "/datasets/" + dataset.id;
+  const consent = member.getByRole("checkbox", { name: /I intend to send double braces as text/ });
 
   await test.step("estimate saves one prompt and holds nothing; a later budget change yields a real 409", async () => {
     const promptPosts: string[] = [];
@@ -303,12 +304,16 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
       if (req.method() === "POST" && req.url().endsWith("/prompts")) promptPosts.push(req.method());
     });
     const before = await budget(member, org);
-    await estimate(member, datasetPath, "BLOCKED");
+    const blockedTemplate = "{{question}} {{ q }}";
+    await estimate(member, datasetPath, "BLOCKED", blockedTemplate);
+    await consent.check();
     await member.getByRole("button", { name: "Refresh estimate" }).click();
     await expect(member.getByRole("button", { name: "Refresh estimate" })).not.toHaveAttribute(
       "aria-busy",
       "true",
     );
+    await expect(consent).not.toBeChecked();
+    await consent.check();
     expect(promptPosts).toHaveLength(1);
     expect(await budget(member, org)).toEqual(before);
     await savePool(owner, "0", password);
@@ -323,7 +328,9 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     const rejected = response.request().postDataJSON() as CreateExperimentBody;
     expect((await member.request.get(apiRoot + "/experiments/" + rejected.id)).status()).toBe(404);
     await expect(member.getByText("Insufficient organization budget")).toBeVisible();
-    await expect(member.getByLabel("Prompt", { exact: true })).toHaveValue("BLOCKED {{question}}");
+    await expect(member.getByLabel("Prompt", { exact: true })).toHaveValue(
+      "BLOCKED " + blockedTemplate,
+    );
     expect(calls("BLOCKED")).toBe(0);
     await member.setViewportSize({ width: 320, height: 900 });
     expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -483,7 +490,50 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
   });
 
   await test.step("a reload can open the saved run without confirming the lost request body", async () => {
-    await estimate(member, datasetPath, "RECOVERY");
+    const counts = { saves: 0, estimates: 0, launches: 0 };
+    member.on("request", (req) => {
+      if (req.method() !== "POST") return;
+      const path = new URL(req.url()).pathname;
+      if (path.endsWith("/prompts")) counts.saves++;
+      if (path === launchPath + "/estimate") counts.estimates++;
+      if (path === launchPath) counts.launches++;
+    });
+    const pricing = member.waitForResponse(
+      (response) => new URL(response.url()).pathname === launchPath + "/estimate",
+    );
+    await estimate(member, datasetPath, "RECOVERY", "{{question}} {{customer-id}}");
+    const response = await pricing;
+    const price = (await response.json()) as EstimateOut;
+    const selection = response.request().postDataJSON() as { prompt_version_ids: string[] };
+    const run = member.getByRole("button", { name: "Run experiment" });
+    await expect(run).toBeEnabled();
+    await member.setViewportSize({ width: 320, height: 900 });
+    await run.press("Enter");
+    await expect(consent).toBeFocused();
+    await expect(consent).toBeInViewport({ ratio: 1 });
+    expect(
+      await consent.evaluate(
+        (el) =>
+          el.getBoundingClientRect().top >
+          (document.querySelector("header")?.getBoundingClientRect().bottom ?? 0),
+      ),
+    ).toBe(true);
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320,
+    );
+    await member.screenshot({ path: info.outputPath("priced-confirm-320.png") });
+    expect(counts).toEqual({ saves: 1, estimates: 1, launches: 0 });
+    expect(calls("RECOVERY")).toBe(0);
+    await member.keyboard.press("Space");
+    await expect(consent).toBeChecked();
+    await member.setViewportSize({ width: 1440, height: 900 });
+    await member.emulateMedia({ colorScheme: "dark" });
+    await member.screenshot({
+      path: info.outputPath("priced-confirm-1440-dark.png"),
+      fullPage: true,
+    });
+    await member.emulateMedia({ colorScheme: "light" });
+    expect(counts).toEqual({ saves: 1, estimates: 1, launches: 0 });
     let committed: CreateExperimentBody | undefined;
     let pendingUrl = "";
     const intercept = "**" + launchPath;
@@ -505,6 +555,7 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     await member.getByRole("button", { name: "Run experiment" }).click();
     await expect.poll(() => committed?.id).toBeTruthy();
     if (!committed) throw new Error("No launch POST captured");
+    expect(committed).toMatchObject({ ...selection, estimate_fingerprint: price.fingerprint });
     // Open the bookmarked recovery URL in a fresh document, eliminating any in-memory retry data.
     expect(new URL(pendingUrl).searchParams.get("pendingRun")).toBe(committed.id);
     await expect(member.getByText(/Run not confirmed yet/)).toBeVisible();
@@ -527,6 +578,7 @@ test("internal budget, priced launch, settlement and reload through FastAPI and 
     await expect(member).toHaveURL(new RegExp("/experiments/" + committed.id + "$"));
     await expect(member.getByText("Completed", { exact: true })).toBeVisible();
     expect(calls("RECOVERY")).toBe(2);
+    expect(counts).toEqual({ saves: 1, estimates: 1, launches: 1 });
   });
 
   await test.step("lost PUT response keeps the original operation id", async () => {

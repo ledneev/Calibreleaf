@@ -2,7 +2,12 @@
 
 import pytest
 
-from benchpress_api.services.prompt_template import render, value_text, variables
+from benchpress_api.services.prompt_template import (
+    has_literal_open_braces,
+    render,
+    value_text,
+    variables,
+)
 
 
 def test_variables_are_unique_and_in_first_seen_order() -> None:
@@ -67,3 +72,26 @@ def test_estimate_reads_each_value_once_for_repeated_utf8_placeholders(
     layout = prompt_template.PromptSize.compile(system, template)
     assert layout.rendered_bytes(data) == expected
     assert calls == 3
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("", False),
+        ("constant", False),
+        ("{{a}}{{_b9}}{{a}}", False),
+        ("{{{q}}}", False),
+        ("{{" + "a" * 64 + "}}", False),
+        ('{"outer":{"value":true}}', False),
+        ("{{q}} {{user question}}", True),
+        ("{{ q }}{{q}}", True),
+        ("{{a}}{{customer-id}}{{b}}", True),
+        ("{{вопрос}}", True),
+        ("{{9q}}", True),
+        ("{{" + "a" * 65 + "}}", True),
+        ("{{unfinished", True),
+        ("{{{{q}}}}", True),
+    ],
+)
+def test_literal_open_braces_only_in_original_spans(source: str, expected: bool) -> None:
+    assert has_literal_open_braces(source) is expected

@@ -5709,6 +5709,10 @@
           "can_append": {
             "type": "boolean",
             "title": "Can Append"
+          },
+          "has_literal_open_braces": {
+            "type": "boolean",
+            "title": "Has Literal Open Braces"
           }
         },
         "type": "object",
@@ -5720,7 +5724,8 @@
           "latest_version",
           "variables",
           "created_at",
-          "can_append"
+          "can_append",
+          "has_literal_open_braces"
         ],
         "title": "VersionMetadata"
       },

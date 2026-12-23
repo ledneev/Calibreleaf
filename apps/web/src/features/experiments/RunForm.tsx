@@ -27,9 +27,10 @@ import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { Checkbox } from "@/shared/ui/checkbox";
 import { ReplaceDraft, VersionPicker } from "./VersionPicker";
-import { useVersions, versionLabel } from "./use-versions";
+import { launchInputs, useVersions, versionLabel } from "./use-versions";
 import { Spinner } from "@/shared/ui/spinner";
 import { Textarea } from "@/shared/ui/textarea";
+import { PromptHint, PromptInputs } from "./PromptInputs";
 import { EstimatePanel } from "./EstimatePanel";
 import { CheckEditor } from "./CheckEditor";
 import { checkProblems, requestSizes, type Check } from "./checks";
@@ -152,8 +153,11 @@ function Form({
     String(Math.min(DEFAULT_MAX_OUTPUT_TOKENS, first.max_output_tokens)),
   );
   const [problems, setProblems] = useState<ReturnType<typeof check>>({});
-  const clear = () => {
+  const confirmation = useRef<HTMLInputElement>(null);
+  const clear = (editorOnly = false) => {
     setProblems({});
+    if (editorOnly) return;
+    if (confirmation.current) confirmation.current.checked = false;
     launch.changed();
   };
   const versions = useVersions(projectId, clear);
@@ -173,6 +177,16 @@ function Form({
   const oversized =
     run && (cells > run.max_cells_per_experiment || calls > run.max_calls_per_experiment);
   const quote = launch.quote?.estimate;
+  const inputs = launchInputs(versions, launch.quote?.body.prompt_version_ids);
+  const blocked = inputs.some((item) => typeof item.status !== "boolean");
+  const needsConfirmation = inputs.some((item) => item.status === true);
+  const verified = () => {
+    if (locked || blocked) return false;
+    if (!needsConfirmation || confirmation.current?.checked) return true;
+    confirmation.current?.focus({ preventScroll: true });
+    confirmation.current?.scrollIntoView({ block: "center" });
+    return false;
+  };
   const label = name.normalize("NFC").trim();
   const criteriaProblems = checkProblems(
     checks,
@@ -237,7 +251,7 @@ function Form({
       maxOutputTokens: Number(tokens),
     };
     if (priced) launch.estimate(input);
-    else launch.fake(input);
+    else if (verified()) launch.fake(input);
   };
   const save = (append: boolean) => {
     if (!locked && validate(true)) versions.save(label, append);
@@ -254,8 +268,19 @@ function Form({
     !checksBlocked &&
     launch.check !== "different_launch" &&
     versionCount > 0 &&
-    (!versions.needsSave || versions.canQuick);
-  const hintColumns = columns.length ? columns.map((c) => "{{" + c + "}}").join(", ") : "none";
+    (!versions.needsSave || versions.canQuick) &&
+    (priced || !blocked);
+  const promptInputs = launch.pendingId === null && (
+    <PromptInputs
+      key={JSON.stringify([
+        launch.quote?.body.id,
+        inputs.map(({ id, status, variables }) => [id, status, variables]),
+      ])}
+      items={inputs}
+      locked={locked}
+      confirmation={!blocked && needsConfirmation && (!priced || quote) ? confirmation : null}
+    />
+  );
   return (
     <form
       noValidate
@@ -331,7 +356,8 @@ function Form({
           </div>
           <Field
             label="Prompt"
-            hint={"Use a column in double braces. Available columns include " + hintColumns + "."}
+            className="min-w-0 wrap-anywhere"
+            hint={<PromptHint columns={columns} checks={checks} template={template} />}
             error={
               problems.template ??
               (serverField?.field === "template" ? serverField.text : undefined)
@@ -350,7 +376,11 @@ function Form({
               />
             )}
           </Field>
-          <Field label="System message (optional)" error={problems.system}>
+          <Field
+            label="System message (optional)"
+            hint="This text stays the same for every row. Double braces are always sent as text here."
+            error={problems.system}
+          >
             {(c) => (
               <Textarea
                 {...c}
@@ -512,6 +542,7 @@ function Form({
             {RUN_MESSAGES[launch.check]}
           </Alert>
         )}
+        {!quote && promptInputs}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="submit"
@@ -536,7 +567,11 @@ function Form({
             busy={locked}
             versions={versions.selected}
             error={launch.error}
-            onLaunch={launch.launch}
+            inputs={promptInputs}
+            inputsBlocked={blocked}
+            onLaunch={() => {
+              if (verified()) launch.launch();
+            }}
           />
         )}
       </div>

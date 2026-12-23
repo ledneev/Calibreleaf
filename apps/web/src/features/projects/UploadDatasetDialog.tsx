@@ -233,7 +233,7 @@ export function UploadDatasetDialog({
           event.preventDefault();
         }}
       >
-        <form className="flex flex-col gap-4" onSubmit={submit}>
+        <form className="flex min-w-0 flex-col gap-4" onSubmit={submit}>
           <Field label="File" error={fileError}>
             {(control) => (
               <Input
@@ -249,7 +249,7 @@ export function UploadDatasetDialog({
             )}
           </Field>
           {summary !== null && (
-            <p role="status" className="text-label text-muted-foreground">
+            <p role="status" className="min-w-0 wrap-anywhere text-label text-muted-foreground">
               {summary}
             </p>
           )}

@@ -645,6 +645,7 @@ export interface VersionMetadata {
   variables: string[];
   created_at: string;
   can_append: boolean;
+  has_literal_open_braces: boolean;
 }
 
 export interface PromptVersionPage {
