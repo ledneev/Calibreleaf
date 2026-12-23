@@ -1,6 +1,9 @@
-# BenchPress development with Codex
+# Calibreleaf development with Codex
 
-Start Codex in a trusted local BenchPress checkout. Use a dedicated checkout when another session is active. The project selects full filesystem and network access under the local account and disables Codex command approval prompts. Keep credentials and tool configuration protected. Shell environment filtering limits inherited variables. Codex retains the local account's access to credential files and services. Use disposable test data and keep real secret values out of agent inputs, logs, diffs, and evidence.
+Calibreleaf retains the earlier BenchPress name in commands and packages.
+See [Quick start](../README.md#quick-start), [development and testing](development.md) and [operations and safeguards](operations.md).
+
+Start Codex in a trusted local Calibreleaf checkout. Use a dedicated checkout when another session is active. The project selects full filesystem and network access under the local account and disables Codex command approval prompts. Keep credentials and tool configuration protected. Shell environment filtering limits inherited variables. Codex retains the local account's access to credential files and services. Use disposable test data and keep real secret values out of agent inputs, logs, diffs, and evidence.
 
 ## Development
 
